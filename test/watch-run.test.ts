@@ -19,6 +19,7 @@ writeFileSync("build/version.json", JSON.stringify({ v }));
 `;
 const APP = `import http from "node:http";
 import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(PIDS, process.pid + "\\n");
 http.createServer((req, res) => {
   appendFileSync("app.log", req.url + "\\n");
   res.writeHead(200, { "content-type": "application/json" }).end(readFileSync("build/version.json"));
@@ -52,7 +53,8 @@ async function project(layout: Layout) {
   // Outside the project: a file the reporter writes there would be a change to the app.
   const runs = path.join(await mkdtemp(path.join(os.tmpdir(), "slicetest-watch-runs-")), "runs.jsonl");
   await writeFile(path.join(dir, "build.mjs"), BUILD);
-  await writeFile(path.join(dir, "app.mjs"), APP);
+  const pids = path.join(path.dirname(runs), "pids");
+  await writeFile(path.join(dir, "app.mjs"), APP.replace("PIDS", JSON.stringify(pids)));
   await writeFile(path.join(dir, "src.txt"), "1\n");
   await writeFile(path.join(dir, "v.scenario.yaml"), SCENARIO);
   await writeFile(path.join(dir, "reporter.mjs"), REPORTER.replace(JSON.stringify("RUNS"), JSON.stringify(runs)));
@@ -68,7 +70,7 @@ export default ${
     };
 `,
   );
-  return { dir, runs };
+  return { dir, runs, pids };
 }
 
 async function readRuns(file: string): Promise<Run[]> {
@@ -87,7 +89,7 @@ async function waitForRun(file: string, n: number, output: () => string): Promis
 
 describe.each(["file", "worker", "projects"] as const)("--watch, %s", (layout) => {
   test("a change to the app's source rebuilds it, restarts it and reruns the scenarios", async () => {
-    const { dir, runs } = await project(layout);
+    const { dir, runs, pids } = await project(layout);
     const vitest = path.join(repo, "node_modules/vitest/vitest.mjs");
     const child = spawn(process.execPath, [vitest, "--config", path.join(dir, "vitest.config.mjs"), "--watch"], { cwd: repo, env: { ...process.env, CI: "" } });
     let output = "";
@@ -124,6 +126,14 @@ describe.each(["file", "worker", "projects"] as const)("--watch, %s", (layout) =
       if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
       else child.kill();
       await exited;
+      // On Windows a worker ends without stopping its app.scope: worker app (see worker-scope.test.ts), so no tree holds it.
+      for (const pid of (await readFile(pids, "utf8").catch(() => "")).split("\n").filter(Boolean)) {
+        try {
+          process.kill(Number(pid));
+        } catch {
+          // Already gone.
+        }
+      }
       await rm(dir, { recursive: true, force: true, maxRetries: 10 });
       await rm(path.dirname(runs), { recursive: true, force: true });
     }
