@@ -52,3 +52,27 @@ test("--retry, --shuffle and --seed become Vitest's retry and sequence options",
   expect(() => runOptions({ shuffle: true, seed: "-1" })).toThrow('--seed takes a positive whole number, got "-1"');
   expect(parseCliArgs(["--shuffle", "--seed", "7", "--retry", "1"]).values).toMatchObject({ shuffle: true, seed: "7", retry: "1" });
 });
+
+test("--failed runs the files and names that failed last, and refuses filters of its own", async () => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const { updateLastFailed, namePattern } = await import("../src/last-failed.js");
+  const { failedSelection } = await import("../src/cli-run.js");
+  const root = await mkdtemp(path.join(os.tmpdir(), "slicetest-cli-failed-"));
+  try {
+    expect(await failedSelection(root, { failed: true }, [])).toEqual({ message: "slicetest: no scenario failed in the last run, so there is nothing to run again." });
+    const file = path.join(root, "a.scenario.yaml");
+    await writeFile(file, "");
+    await updateLastFailed(root, [{ file, name: "checkout", state: "failed" }]);
+    expect(await failedSelection(root, { failed: true }, [])).toEqual({ filters: [file], name: namePattern(["checkout"]), message: "slicetest: running the 1 scenario(s) that failed last time." });
+    expect(await failedSelection(root, {}, ["polls"])).toEqual({ filters: ["polls"] });
+    await expect(failedSelection(root, { failed: true, name: "x" }, [])).rejects.toThrow("slicetest: --failed chooses the scenarios itself; leave out -t and file filters");
+    await expect(failedSelection(root, { failed: true }, ["polls"])).rejects.toThrow("leave out -t and file filters");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("--failed is an option", () => {
+  expect(parseCliArgs(["--failed"]).values.failed).toBe(true);
+});

@@ -1,0 +1,124 @@
+# slicetest（日本語）
+
+[English README](README.md) · [Getting started (English)](docs/getting-started.md) · [不具合報告・質問](https://github.com/revo1290/slicetest/issues/new/choose) · [貢献ガイド](CONTRIBUTING.md)
+
+ユニットテストと E2E テストの間を埋めるテストツールです。アプリの言語やフレームワークは問いません。
+
+slicetest はアプリを本物のプロセスとして起動し、本物の Postgres（または MySQL、SQLite）と、アプリが呼び出す外部サービスのスタブにつなぎます。1 つのシナリオで、HTTP レスポンス・データベースの行・外部 API への呼び出しの 3 つをまとめて確認できます。
+
+```yaml
+# scenarios/polls.scenario.yaml
+scenarios:
+  - name: 投票を作ると保存され、Slack に通知される
+    steps:
+      - stub: slack
+        on: POST /hook
+        reply: { status: 200 }
+
+      - request: POST /polls
+        json: { title: 犬派か猫派か, a: 犬, b: 猫 }
+        expect: { status: 201 }
+
+      - db: polls
+        expect: { rows: [{ title: 犬派か猫派か }] }
+
+      - received: slack
+        call: POST /hook
+        when: { json: { text: "New poll: 犬派か猫派か" } }
+```
+
+ブラウザもモックした DB も、アプリへのフックも使いません。アプリ側に必要なのは、ポート番号・データベース URL・外部サービスのベース URL を環境変数から読むことだけです。（アプリがメモリに持つ状態だけは手当てが要る場合があります: [シナリオ間の状態](docs/state-isolation.md)）
+
+この README は概要と入門です。設定項目・API・各チェックの保証範囲の詳細は [英語版 README](README.md) と [docs/](docs/) にあります。
+
+## はじめかた
+
+```sh
+npm i -D slicetest vitest   # package.json がないプロジェクト（Python、Go など）では先に npm init -y
+npx slicetest init --run
+```
+
+`init --run` は次の 3 つを順に行い、手当てが必要なところで止まります。
+
+1. **ファイルを書く。** `slicetest.config.yaml`（アプリの起動方法、データベース、マイグレーション、スタブ）と `scenarios/smoke.scenario.yaml`。`init` が推測した内容は出力と設定ファイル先頭のコメントに列挙されるので、まずそこを確認してください。
+2. **実行に必要なものを確認する**（`slicetest doctor`）。コンテナランタイムやデータベースサーバー、マイグレーション、アプリを起動するコマンド、仕様ファイルなど。`✗` が出たらそこで止まり、何をすればよいかを表示します。直したら `npx slicetest` を実行してください。
+3. **シナリオを実行する。** 初回の実行が失敗しても設定ファイルは残り、原因が出力に表示されます。よくある原因は、アプリが `PORT` からポートを読んでいない（`{{app.port}}` で待ち受ける必要があります）、`ready` のパスにアプリが応答しない、マイグレーションのコマンドに別の環境変数が要る、などです。
+
+`--run` を付けない `init` はファイルを書くだけです。残りは `npx slicetest doctor` と `npx slicetest` です。
+
+コンテナのデータベースには Docker か Podman が必要です。SQLite なら何も要りません。既存の Postgres サーバーを使う場合は `SLICETEST_DATABASE_URL` を設定してください。
+
+`init` が認識するのは Node（npm / Bun / pnpm / Yarn）、Deno、Phoenix、Django、FastAPI、Flask、Rails、Laravel、Symfony、PHP、Spring Boot、ASP.NET Core、Go、Rust と、主要なマイグレーションツール（Atlas、Prisma、Alembic、Django、Rails、Laravel、Doctrine、EF Core、Ecto、Drizzle、Knex、SQL ファイル）です。実際に動かして確認しているスタックは [Compatibility](README.md#compatibility-and-releases) にあります。
+
+## 日々の流れ
+
+```sh
+npx slicetest --watch    # シナリオを保存するとそのファイルを、アプリのソースを保存すると全シナリオを再実行
+npx slicetest --failed   # 前回失敗したシナリオだけを実行
+npx slicetest polls -t 投票   # ファイル名とシナリオ名で絞り込み
+```
+
+**`--watch`** はシナリオファイルの変更に加えて、アプリ自身のソースの変更でも再実行します（言語は問いません）。対象は `app` と各 `services` の `cwd` 配下のファイルで、ビルド成果物・キャッシュ・ログ（`node_modules`、`__pycache__`、`target`、`build`、`dist`、`tmp`、`log`、`*.log`、SQLite のファイルなど）、git が無視するファイル、テストファイル、実行時に書かれるファイル（`--diagrams`、`--output-file`）は除きます。変更があると `app.build` をやり直し、アプリを起動し直してから全シナリオを実行します。ビルドが失敗している間は、古いビルドで実行せずに全シナリオがビルドの出力付きで失敗します。マイグレーションと設定ファイルの変更は再実行では反映できない（テンプレート DB は実行ごとに 1 回だけマイグレーションする）ため、その旨を表示します。`--watch` を起動し直すと反映されます。
+
+**`--failed`** は前回の実行で失敗したシナリオだけを実行します。失敗した実行の最後には `Run only those again with: npx slicetest --failed` と表示されます。成功したシナリオは一覧から外れ、実行されなかったシナリオはそのまま残ります。アプリが起動できなかったファイルは、そのファイルの全シナリオが失敗として扱われます。
+
+## シナリオが失敗したとき
+
+失敗した手順のファイル名と行番号に加えて、そのシナリオの間に起きたことが表示されます。
+
+```
+--- slicetest ---
+stub calls with no matching route:
+  mail: POST /send
+    closest route POST /send: json.to: expected "a@example.com", got "b@example.com"
+
+requests to the app:
+  POST /signup → 500 (14ms)  {"error":"internal"}
+
+database changes during this scenario:
+  users: 1 inserted
+    + {"id":1,"email":"a@example.com","verified":false}
+
+app output during this scenario:
+TypeError: Cannot read properties of undefined (reading 'email')
+-----------------
+```
+
+どのルートにも一致しなかったスタブ呼び出しには、いちばん近いルートと最初の違い（メソッド、パス、ヘッダー、JSON のフィールドと値など）を示します。アプリの出力はそのシナリオの分だけ、データベースはリセット直後からの差分だけを表示します。
+
+## 主な機能
+
+- **1 シナリオで 3 つの境界を確認**: HTTP レスポンス、実 DB の行、外部 API への呼び出し。
+- **`changes`（`db.changes()`）**: シナリオ中に追加・更新・削除されたすべての行の差分。想定外の書き込みも検出できます。
+- **提供元の OpenAPI 仕様と照合されるスタブ**: 仕様にない応答を返すスタブはテストを失敗させます（仕様が正しく網羅的であることが前提です）。
+- **実サービスを一度記録し、オフラインで再生**: `SLICETEST_RECORD=1` や HAR ファイルの取り込み。
+- **`npx slicetest record`**: プロキシ経由でアプリを操作すると、その流れが YAML シナリオになります。
+- **`npx slicetest gen`**: OpenAPI 仕様に書かれた応答ごとのシナリオの雛形。
+- **メール・認証・Webhook**: アプリが送る SMTP をプロセス内で受信、任意のクレームでトークンを発行する OpenID 発行者、各社の署名付き Webhook。
+- **Postgres / MySQL / SQLite** で同じシナリオと同じヘルパー。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。
+- **GitHub Actions**: 失敗した YAML の手順を PR の該当行に注釈し、ジョブサマリーに失敗の一覧と OpenAPI カバレッジを出します。設定は不要です。
+
+各機能の書き方は [英語版 README](README.md) を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。
+
+## TypeScript で書く場合
+
+YAML の代わりに Vitest のテストとして書くこともできます。`vitest.config.ts` に `slicetest()` を加えると、同じ `slicetest.config.yaml` を読みます。
+
+```ts
+import { expect } from "vitest";
+import { scenario } from "slicetest";
+
+scenario("投票を作ると保存され、Slack に通知される", async ({ http, db, stub }) => {
+  stub("slack").on("POST", "/hook").reply(200, "ok");
+
+  const res = await http.post("/polls", { title: "犬派か猫派か", a: "犬", b: "猫" });
+
+  expect(res).toHaveStatus(201);
+  await expect(db).toHaveRow("polls", { title: "犬派か猫派か" });
+  expect(stub("slack")).toHaveReceived("POST", "/hook", { json: { text: "New poll: 犬派か猫派か" } });
+});
+```
+
+## フィードバック
+
+不具合報告・機能提案・質問は [Issues](https://github.com/revo1290/slicetest/issues/new/choose) で受け付けています。日本語でお気軽にどうぞ。投稿方法は [貢献ガイド](CONTRIBUTING.md) をご覧ください。

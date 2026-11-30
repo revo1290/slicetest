@@ -12,6 +12,8 @@ const shared = globalThis as { __slicetestRuntime?: Promise<Runtime> };
 
 beforeAll(async () => {
   const options = inject("slicetestOptions");
+  const buildError = inject("slicetestWatch")?.buildError;
+  if (buildError) throw new Error(buildError);
   if (options.app.scope === "worker") {
     const starting = (shared.__slicetestRuntime ??= Runtime.start(options, inject("slicetestDb")));
     starting.catch(() => {

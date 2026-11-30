@@ -18,6 +18,7 @@ import { mergeRecordings, type Recording } from "./recording.js";
 import { applySqlFiles, sqlMigrationFiles } from "./sql-migrations.js";
 import "./provided.js";
 import { markSetupFailed } from "./setup-state.js";
+import { updateLastFailed } from "./last-failed.js";
 
 const exec = promisify(execFile);
 
@@ -52,8 +53,33 @@ export default async function setup(project: TestProject) {
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
+      await recordResults(project, opts.root);
     }
   };
+}
+
+/** Remembers which scenarios failed, for `npx slicetest --failed`, and says how to run only those. */
+async function recordResults(project: TestProject, root: string) {
+  try {
+    const modules = project.vitest.state.getTestModules().filter((m) => m.project.name === project.name);
+    const results = modules.flatMap((m) => {
+      // A file whose setup failed (the app didn't start) reports its scenarios as skipped, not failed.
+      const setupFailed = m.state() === "failed";
+      return [...m.children.allTests()].map((t) => {
+        const state = t.result().state;
+        const failed = state === "skipped" && setupFailed && t.options.mode === "run";
+        // moduleId uses "/" on Windows too; the list holds native paths, as the CLI passes them on.
+        return { file: path.resolve(m.moduleId), name: t.name, state: failed ? "failed" : state };
+      });
+    });
+    if (!results.length) return;
+    await updateLastFailed(root, results);
+    const failed = results.filter((r) => r.state === "failed").length;
+    if (failed && process.env.SLICETEST_CLI) process.stdout.write(`\nslicetest: ${failed} scenario(s) failed. Run only those again with: npx slicetest --failed\n`);
+  } catch (e) {
+    // Never fail a run over the convenience list; say why it wasn't kept.
+    process.stderr.write(`slicetest: couldn't record the failed scenarios for --failed: ${(e as Error).message}\n`);
+  }
 }
 
 /** Start (or reuse) the database server and migrate a template database for the workers to clone. */

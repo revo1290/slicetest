@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/revo1290/slicetest/actions/workflows/ci.yml/badge.svg)](https://github.com/revo1290/slicetest/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/slicetest)](https://www.npmjs.com/package/slicetest) [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Report a bug / 不具合報告](https://github.com/revo1290/slicetest/issues/new/choose) · [Contributing / 貢献ガイド](CONTRIBUTING.md)
+[日本語の README](README.ja.md) · [Getting started](docs/getting-started.md) · [Report a bug / 不具合報告](https://github.com/revo1290/slicetest/issues/new/choose) · [Contributing / 貢献ガイド](CONTRIBUTING.md)
 
 Tests that sit between unit tests and end-to-end tests, for apps written in any language or framework.
 
@@ -58,9 +58,13 @@ The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASC
 ## Quick start
 
 ```sh
-npx slicetest init   # detects your stack, writes slicetest.config.yaml and a first scenario
-npx slicetest        # starts Postgres, migrates, starts your app, runs scenarios/*.scenario.yaml
+npx slicetest init --run   # detects your stack, writes slicetest.config.yaml and a first scenario,
+                           # checks what a run needs (doctor) and runs it
+npx slicetest --watch      # then: edit the app or a scenario, and the scenarios run again
+npx slicetest --failed     # or: run only what failed last time
 ```
+
+`init` without `--run` only writes the files; `npx slicetest doctor` and `npx slicetest` are the other two steps. When `doctor` finds something to fix, `init --run` stops there and says what; when the first run fails, the config stays and the output says why. A walk-through from an empty project to a scenario of your own is in [Getting started](docs/getting-started.md).
 
 `init` recognises Node (`npm start`, or Bun, pnpm or Yarn from the lockfile), Deno, Phoenix, Django, FastAPI, Flask, Rails, Laravel, Symfony, plain PHP, Spring Boot, ASP.NET Core, Go (the main package at the root or in `cmd/<name>`) and Rust apps (both compiled once before the workers start); Atlas, Prisma, Alembic, Django, Rails, Laravel, Doctrine, EF Core, Ecto, Drizzle, Knex and plain SQL migrations (golang-migrate, goose, sqlx, Diesel and dbmate layouts in `migrations/`, `db/migrations/` or `sql/migrations/`); and an `openapi.yaml`. If there's a `compose.yaml` / `docker-compose.yml`, its database service sets `db.image` (and `db.engine: mysql` for MySQL or MariaDB), and Redis, Valkey, Mongo, Elasticsearch, MinIO, RabbitMQ and other services with a port become [`containers`](#containers-redis-search-s3-and-other-dependencies), with a reset command where one is known and the usual variable (`REDIS_URL`, `S3_ENDPOINT`, …) passed to the app. A mail catcher there (Mailpit, MailHog, MailDev, smtp4dev, …) or a mail library in the dependencies turns on [`mail`](#mail-catch-what-the-app-sends). SQLite is picked up from Prisma's provider, Rails' `database.yml`, Django's settings or a SQLite driver, with `DATABASE_URL` in the form the framework reads (`file:…`, `sqlite3:…`). And third-party API URLs in `.env.example` (`STRIPE_API_BASE=https://api.stripe.com`) become stubs [recorded from that service](#recording-a-real-service), with the variable pointed at the stub, while local addresses, databases and your own URLs are left alone. Token issuer settings there (`OIDC_ISSUER`, `AUTH0_DOMAIN`, `JWKS_URL`, `JWT_AUDIENCE`, …) turn on [`auth`](#auth-a-real-openid-issuer-tokens-with-any-claims) and point at slicetest's issuer instead of becoming stubs. A Django project whose settings name their own database gets a small `slicetest_settings.py` that imports them and swaps in the test database, so neither `migrate` nor the app can reach yours; settings that read `DATABASE_URL` are left alone. SQLAlchemy projects on psycopg 3, asyncpg or PyMySQL get a `DATABASE_URL` that names the driver. It lists every guess as a comment in the config so you know what to check. Which of these are run for real, rather than only detected, is in [Compatibility](#compatibility-and-releases).
 
@@ -776,7 +780,7 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 | Option | Default | |
 |---|---|---|
 | `app.command` | (required) | Shell command. May use `{{app.port}}` and the other placeholders. |
-| `app.build` | none | Shell command run once per run before the app starts, while the database starts, e.g. `npm run build` for `next start`. It gets `app.env`'s literal values (Next.js inlines `NEXT_PUBLIC_*` at build time), not those with placeholders. Not repeated in watch mode. Services take `build` too. |
+| `app.build` | none | Shell command run once per run before the app starts, while the database starts, e.g. `npm run build` for `next start`. It gets `app.env`'s literal values (Next.js inlines `NEXT_PUBLIC_*` at build time), not those with placeholders. In watch mode it runs again after a change to the app's source, before the rerun. Services take `build` too. |
 | `db` | Postgres in a container | Database options (below), or `false` for an app without a database: nothing is started, `{{db.*}}` aren't set and `db.*` in scenarios explains that it's off. `slicetest init` writes `false` when it finds no migrations, no database service and no database library. |
 | `app.env` | `{ PORT, DATABASE_URL }` | Values may use `{{app.port}}`, `{{db.url}}` (`postgresql://…`, `mysql://…`, `sqlite:////…`), `{{stub.<name>}}`. For apps that don't take one URL, or a SQLAlchemy URL with a driver (`postgresql+psycopg://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}`): `{{db.jdbcUrl}}` (`jdbc:postgresql://…`), `{{db.adoNet}}` (an ADO.NET connection string, `Host=…;Port=…;Database=…;Username=…;Password=…`, for .NET's `ConnectionStrings__Default`), `{{db.host}}`, `{{db.port}}`, `{{db.name}}`, `{{db.user}}`, `{{db.password}}`. The rest of `process.env` is inherited. |
 | `app.cwd` | vitest root | |
@@ -962,7 +966,8 @@ stubs: [slack]
 ```sh
 npx slicetest                 # every *.scenario.yaml under the config's directory
 npx slicetest polls -t voting # filter by file and scenario name
-npx slicetest --watch
+npx slicetest --watch         # re-run on changes to scenarios and to the app's own source (any language)
+npx slicetest --failed        # only the scenarios that failed the last time they ran
 npx slicetest list --tag smoke # what would run: file, line, tags, steps (--json for tools)
 npx slicetest -u              # rewrite `snapshot: true` snapshots that no longer match
 npx slicetest --reporter junit --output-file reports/slicetest.xml   # GitLab, Jenkins, CircleCI test reports
@@ -972,6 +977,18 @@ npx slicetest --shuffle --seed 1791208846  # that order again
 npx slicetest --retry 2       # run a failing scenario up to twice more (each attempt after a fresh reset)
 npx slicetest --version       # the installed version; an unknown option names the nearest one
 ```
+
+### Watch mode, and running only what failed
+
+`--watch` reruns a scenario file when you save it, as Vitest does, and also when the app's own source changes, whatever its language: every file under the `cwd` of `app` and of each of `services` counts, except what builds, runs and tools write there (`node_modules`, `__pycache__`, `target`, `build`, `dist`, `bin`, `obj`, `tmp`, `log`, `.venv`, `vendor`, `*.log`, SQLite files, snapshots, …), files git ignores, test files and scenarios (Vitest reruns those itself), and what the run writes (`--diagrams`, `--output-file`). After such a change, `app.build` (and each service's `build`) runs again, the app is started fresh for the rerun, and every scenario runs:
+
+```
+slicetest: app/handlers.py changed; restarting the app and rerunning
+```
+
+When the rebuild fails, every scenario fails with the build's output until the next change fixes it, rather than running against the previous build. A change to the migrations (`db.migrate`'s `sql`, `atlas` directory or `inputs`) or to the config file can't be applied by a rerun, because the template database is migrated once per run; slicetest says so, and the next `npx slicetest --watch` picks it up.
+
+After every run, slicetest remembers which scenarios failed (in `node_modules/.cache/slicetest/last-failed.json`) and ends a failing run with `Run only those again with: npx slicetest --failed`. `--failed` runs only those, with the same filters as `-t`: a scenario that passes leaves the list, one that wasn't run keeps its place, and when the app couldn't start, every scenario of that file counts as failed. It can't be combined with `-t` or file filters; `--tag`, `--retry` and `--watch` work with it.
 
 ### Scenarios from your OpenAPI spec: `npx slicetest gen`
 

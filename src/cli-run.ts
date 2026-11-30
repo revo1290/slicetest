@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { failedRun } from "./last-failed.js";
 import { parseArgs } from "node:util";
 import { editDistance } from "./config.js";
 
@@ -55,7 +56,21 @@ const OPTIONS = {
   retry: { type: "string" },
   shuffle: { type: "boolean" },
   seed: { type: "string" },
+  failed: { type: "boolean" },
+  run: { type: "boolean" },
 } as const;
+
+/**
+ * The file filters and `-t` pattern of a run: with `--failed`, those of the scenarios that failed last
+ * (`message` says what is run, or that nothing is; then `filters` is absent and nothing should run).
+ */
+export async function failedSelection(root: string, flags: { failed?: boolean; name?: string }, positionals: string[]): Promise<{ filters?: string[]; name?: string; message?: string }> {
+  if (!flags.failed) return { filters: positionals, ...(flags.name !== undefined ? { name: flags.name } : {}) };
+  if (flags.name !== undefined || positionals.length) throw new Error("slicetest: --failed chooses the scenarios itself; leave out -t and file filters");
+  const failed = await failedRun(root);
+  if (!failed) return { message: "slicetest: no scenario failed in the last run, so there is nothing to run again." };
+  return { filters: failed.files, name: failed.pattern, message: `slicetest: running the ${failed.count} scenario(s) that failed last time.` };
+}
 
 /** parseArgs, with its errors worded for this CLI (and a guess at a misspelt option). */
 export function parseCliArgs(argv: string[]) {
