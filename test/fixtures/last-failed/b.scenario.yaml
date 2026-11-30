@@ -1,0 +1,5 @@
+scenarios:
+  - name: passes too
+    steps:
+      - request: GET /ok
+        expect: { status: 200 }

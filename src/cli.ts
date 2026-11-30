@@ -8,12 +8,12 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
-import { compatStart, packageVersion, parseCliArgs, runOptions } from "./cli-run.js";
+import { compatStart, failedSelection, packageVersion, parseCliArgs, runOptions } from "./cli-run.js";
 import { CONFIG_NAMES, type SlicetestOptions } from "./config.js";
 
 
 const HELP = `Usage: slicetest [filters...] [options]
-       slicetest init [--force]
+       slicetest init [--force] [--run]
        slicetest gen [--spec <file>] [--out <dir>] [--uncovered] [--force]
        slicetest doctor [--config <file>]
        slicetest record [--out <file>] [--port <n>]
@@ -21,7 +21,8 @@ const HELP = `Usage: slicetest [filters...] [options]
        slicetest list [filters...] [--tag <tag>] [-t <pattern>] [--json]
 
 Runs *.scenario.yaml files against your app, as configured in slicetest.config.yaml.
-\`slicetest init\` looks at the project and writes a starting config and scenario.
+\`slicetest init\` looks at the project and writes a starting config and scenario;
+with --run it goes on to \`slicetest doctor\` and a first run.
 \`slicetest gen\` writes scenario skeletons for the documented responses of the
 app's OpenAPI spec; with --uncovered, only for those the last run didn't produce.
 \`slicetest doctor\` checks the config, the container runtime or database server,
@@ -38,6 +39,7 @@ Options:
   -c, --config <file>  Config file (default: ${CONFIG_NAMES.join(" / ")} in the current directory)
   -w, --watch          Re-run on changes
   -t, --name <pattern> Only run scenarios whose name matches
+      --failed         Only run the scenarios that failed the last time they ran
       --tag <tag>      Only run scenarios with this tag (repeat for any of several;
                        !tag leaves those out), like SLICETEST_TAGS=smoke,!slow
       --spec <file>    gen: OpenAPI file (default: \`openapi\` from the config)
@@ -48,6 +50,7 @@ Options:
       --upstream <url> import: the real service's base URL for --stub
       --uncovered      gen: only responses the last run didn't cover
       --force          init, gen: overwrite existing files
+      --run            init: then check with doctor and run the scenarios
   -u, --update         Rewrite snapshots (\`snapshot: true\` steps) that no longer match
       --reporter <name> Vitest reporter: default, verbose, dot, junit, json, tap,
                        github-actions (repeat for several)
@@ -91,12 +94,30 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(HELP);
     return;
   }
+  if (values.run && positionals[0] !== "init") throw new Error("slicetest: --run goes with init (npx slicetest init --run); a plain npx slicetest already runs the scenarios");
   if (positionals[0] === "init") {
     const { init } = await import("./init.js");
     const { files, notes } = await init(process.cwd(), { force: values.force });
-    process.stdout.write(
-      `Created ${files.join(", ")}.\n\nWhat was detected (check these in the config):\n${notes.map((n) => `  - ${n}`).join("\n")}\n\nNext: npx slicetest\n`,
-    );
+    process.stdout.write(`Created ${files.join(", ")}.\n\nWhat was detected (check these in the config):\n${notes.map((n) => `  - ${n}`).join("\n")}\n`);
+    if (!values.run) {
+      process.stdout.write("\nNext: npx slicetest doctor checks what a run needs, then npx slicetest runs the scenarios.\n(npx slicetest init --run does all three.)\n");
+      return;
+    }
+    const configPath = path.resolve(CONFIG_NAMES[0]!);
+    process.stdout.write("\nChecking what a run needs (npx slicetest doctor):\n");
+    const { doctor, formatChecks } = await import("./doctor.js");
+    const checks = await doctor(configPath);
+    process.stdout.write(formatChecks(checks));
+    if (checks.some((c) => c.status === "fail")) {
+      process.stdout.write(`\nFix the ✗ above (in ${CONFIG_NAMES[0]} or your machine), then run npx slicetest.\n`);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write("\nRunning the scenarios (npx slicetest):\n");
+    await runScenarios(configPath, values, []);
+    if (process.exitCode) {
+      process.stdout.write(`\nThe config is written, but the first run failed; the output above says why. Fix ${CONFIG_NAMES[0]} (or the app) and run npx slicetest again.\n`);
+    }
     return;
   }
 
@@ -169,14 +190,24 @@ export async function main(argv = process.argv.slice(2)) {
     process.exitCode = 1;
     return;
   }
-  const { include, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig;
   if (positionals[0] === "record") {
+    const { include: _, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig;
     const { record } = await import("./record-cli.js");
     await record(configPath, options, { out: values.out, port: values.port ? Number(values.port) : 0 });
     return;
   }
+  await runScenarios(configPath, values, positionals);
+}
 
+/** The scenarios of the config at `configPath`, run through Vitest: what plain `npx slicetest` does. */
+async function runScenarios(configPath: string, values: ReturnType<typeof parseCliArgs>["values"], positionals: string[]) {
+  const { include, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig;
+
+  const selection = await failedSelection(path.dirname(configPath), values, positionals);
+  if (selection.message) process.stdout.write(`${selection.message}\n`);
+  if (!selection.filters) return;
   // Workers inherit the environment; a relative directory is taken from where the command runs.
+  process.env.SLICETEST_CLI = "1";
   if (values.diagrams) process.env.SLICETEST_DIAGRAMS = path.resolve(values.diagrams);
   if (values.tag?.length) process.env.SLICETEST_TAGS = values.tag.join(",");
   const vitestNode = await import("vitest/node");
@@ -190,17 +221,17 @@ export async function main(argv = process.argv.slice(2)) {
   const start = compatStart(vitestNode);
   const run = runOptions(values);
   const vitest = await start(
-    positionals,
+    selection.filters,
     {
       config: false,
       root: path.dirname(configPath),
       include: include ?? [YAML_SCENARIOS],
       watch: !!values.watch,
       run: !values.watch,
-      testNamePattern: values.name,
+      testNamePattern: selection.name,
       ...run,
     },
-    { plugins: [slicetestPlugin(options, { include: include ?? [YAML_SCENARIOS] })] },
+    { plugins: [slicetestPlugin(options, { include: include ?? [YAML_SCENARIOS], configFile: configPath })] },
   );
   if (!values.watch) await vitest?.close();
 }

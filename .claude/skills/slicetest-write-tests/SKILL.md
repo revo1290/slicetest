@@ -81,6 +81,8 @@ scenarios:
 ```sh
 npx slicetest                    # YAML scenarios via the CLI
 npx slicetest polls -t voting    # filter by file and scenario name
+npx slicetest --failed           # only the scenarios that failed last time
+npx slicetest --watch            # rerun on changes to scenarios and to the app's source
 npx vitest run                   # TypeScript scenarios via the Vitest plugin
 ```
 

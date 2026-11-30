@@ -1,0 +1,9 @@
+scenarios:
+  - name: passes
+    steps:
+      - request: GET /ok
+        expect: { status: 200 }
+  - name: fails (with a+b?) in its name
+    steps:
+      - request: GET /maybe
+        expect: { status: 201 }
