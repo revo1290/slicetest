@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -119,9 +119,12 @@ describe.each(["file", "worker", "projects"] as const)("--watch, %s", (layout) =
       expect(fourth.tests.map((t) => t.state), JSON.stringify(fourth)).toEqual(["passed"]);
       expect(output).toContain("slicetest: src.txt changed; rebuilding and rerunning");
     } finally {
-      child.kill();
-      await new Promise((r) => child.once("exit", r));
-      await rm(dir, { recursive: true, force: true });
+      const exited = new Promise((r) => child.once("exit", r));
+      // On Windows kill() ends Vitest alone; the app of a worker would keep its cwd, the project, open.
+      if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+      else child.kill();
+      await exited;
+      await rm(dir, { recursive: true, force: true, maxRetries: 10 });
       await rm(path.dirname(runs), { recursive: true, force: true });
     }
   }, 120_000);

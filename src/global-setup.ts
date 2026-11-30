@@ -68,7 +68,8 @@ async function recordResults(project: TestProject, root: string) {
       return [...m.children.allTests()].map((t) => {
         const state = t.result().state;
         const failed = state === "skipped" && setupFailed && t.options.mode === "run";
-        return { file: m.moduleId, name: t.name, state: failed ? "failed" : state };
+        // moduleId uses "/" on Windows too; the list holds native paths, as the CLI passes them on.
+        return { file: path.resolve(m.moduleId), name: t.name, state: failed ? "failed" : state };
       });
     });
     if (!results.length) return;
