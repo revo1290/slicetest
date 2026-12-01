@@ -1221,7 +1221,7 @@ claude mcp add slicetest -- npx slicetest mcp                  # Claude Code, fr
 claude mcp add slicetest -- npx slicetest mcp --config api/slicetest.config.yaml
 ```
 
-Clients configured with JSON take `{ "mcpServers": { "slicetest": { "command": "npx", "args": ["slicetest", "mcp"] } } }`. The server finds `slicetest.config.yaml` in the directory the client starts it in, or `--config`.
+Clients configured with JSON take `{ "mcpServers": { "slicetest": { "command": "npx", "args": ["slicetest", "mcp"] } } }`. The server finds `slicetest.config.yaml` in the directory the client starts it in, or `--config`. MCP clients may start a server with only a few of their environment variables (the SDK's own client passes `PATH`, `HOME` and a handful more), so give `SLICETEST_DB_SERVER`, `SLICETEST_DATABASE_URL` and the like in the client's `env` setting (`claude mcp add -e SLICETEST_DB_SERVER=local slicetest -- npx slicetest mcp`), or put them in the config (`db.server`, `db.url`).
 
 Contributors: see [`AGENTS.md`](AGENTS.md).
 

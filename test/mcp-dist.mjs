@@ -14,7 +14,8 @@ const out = path.join(root, "test/fixtures/record/recorded/mcp.scenario.yaml");
 await rm(path.dirname(out), { recursive: true, force: true });
 
 const client = new Client({ name: "mcp-dist", version: "1" });
-await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--config", config], cwd: root, stderr: "inherit" }));
+// The SDK passes a server only a few variables (PATH, HOME, …) unless told; the job's SLICETEST_DB_SERVER must reach it.
+await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--config", config], cwd: root, env: { ...process.env }, stderr: "inherit" }));
 const call = async (name, args = {}) => {
   const res = await client.callTool({ name, arguments: args });
   const text = res.content.map((c) => c.text).join("");
