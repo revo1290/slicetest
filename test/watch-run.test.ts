@@ -78,6 +78,19 @@ async function readRuns(file: string): Promise<Run[]> {
   return (await readFile(file, "utf8")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Run);
 }
 
+async function startedApps(file: string) {
+  return (await readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number);
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function waitForRun(file: string, n: number, output: () => string): Promise<Run> {
   for (let i = 0; i < 600; i++) {
     const runs = await readRuns(file);
@@ -120,20 +133,20 @@ describe.each(["file", "worker", "projects"] as const)("--watch, %s", (layout) =
       const fourth = await waitForRun(runs, 4, () => output);
       expect(fourth.tests.map((t) => t.state), JSON.stringify(fourth)).toEqual(["passed"]);
       expect(output).toContain("slicetest: src.txt changed; rebuilding and rerunning");
+
+      // Each run ends its workers; on Windows that runs no handler of theirs, and their apps piled up run after run.
+      const started = await startedApps(pids);
+      expect(started).toHaveLength(3);
+      for (let i = 0; i < 50 && started.slice(0, -1).some(alive); i++) await new Promise((r) => setTimeout(r, 100));
+      expect(started.slice(0, -1).filter(alive), "apps of earlier runs still running").toEqual([]);
     } finally {
       const exited = new Promise((r) => child.once("exit", r));
       // On Windows kill() ends Vitest alone; the app of a worker would keep its cwd, the project, open.
       if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
       else child.kill();
       await exited;
-      // On Windows a worker ends without stopping its app.scope: worker app (see worker-scope.test.ts), so no tree holds it.
-      for (const pid of (await readFile(pids, "utf8").catch(() => "")).split("\n").filter(Boolean)) {
-        try {
-          process.kill(Number(pid));
-        } catch {
-          // Already gone.
-        }
-      }
+      // Left only when the check above failed; they would keep the project open.
+      for (const pid of await startedApps(pids)) if (alive(pid)) process.kill(pid);
       await rm(dir, { recursive: true, force: true, maxRetries: 10 });
       await rm(path.dirname(runs), { recursive: true, force: true });
     }

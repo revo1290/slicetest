@@ -105,6 +105,11 @@ export class App {
     });
     const app = new App(child, port, key === "app" ? "app" : key.replace(/^service\./, "service "));
     running.add(app);
+    if (child.pid !== undefined) {
+      reaper.add(child.pid);
+      // A gone shell can't be walked to its children any more, and Windows may give its pid to another process.
+      if (WINDOWS) child.once("exit", () => reaper.delete(child.pid!));
+    }
     try {
       await app.#waitReady(opts);
       app.#listened = (await probePort(port, 0)) === "open";
@@ -208,6 +213,7 @@ export class App {
     if (WINDOWS) {
       if (!this.#exit) killTree(pid);
       await this.settle(KILL_GRACE_MS);
+      reaper.delete(pid);
       return;
     }
     if (!this.#exit) {
@@ -217,6 +223,7 @@ export class App {
       clearTimeout(timer);
     }
     killGroup(pid, "SIGKILL");
+    reaper.delete(pid);
   }
 
   /** Synchronous last resort for process exit. */
@@ -272,6 +279,47 @@ const running = new Set<App>();
 onProcessExit(() => {
   for (const app of running) app.killNow();
 });
+
+/**
+ * Ends the apps this process leaves behind when it goes without running any handler: Windows ends a Vitest
+ * worker with TerminateProcess, elsewhere SIGKILL does the same. A process of its own sees its stdin close then.
+ */
+const reaper = (() => {
+  let child: ChildProcess | undefined;
+  const send = (line: string) => {
+    if (!child) {
+      // Without NODE_OPTIONS: an --inspect or --require there is meant for the tests, not for this script.
+      child = spawn(process.execPath, ["-e", REAPER], { stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, NODE_OPTIONS: "" }, windowsHide: true });
+      child.on("error", () => {});
+      child.stdin!.on("error", () => {});
+      child.unref();
+      (child.stdin as unknown as { unref(): void }).unref();
+    }
+    child.stdin!.write(line + "\n");
+  };
+  return { add: (pid: number) => send(`+${pid}`), delete: (pid: number) => send(`-${pid}`) };
+})();
+
+// Ignores signals: a Ctrl+C or hangup reaches it with the worker, which may still have apps to leave behind.
+const REAPER = `const { spawnSync } = require("node:child_process");
+const pids = new Set();
+let rest = "";
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => {});
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  const lines = (rest + chunk).split("\\n");
+  rest = lines.pop();
+  for (const l of lines) l[0] === "+" ? pids.add(l.slice(1)) : pids.delete(l.slice(1));
+});
+const end = () => {
+  for (const pid of pids) {
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    else try { process.kill(-Number(pid), "SIGKILL"); } catch {}
+  }
+  process.exit();
+};
+for (const e of ["end", "close", "error"]) process.stdin.on(e, end);
+`;
 
 /** Windows: terminate the shell and everything it started. Synchronous so it also works on process exit. */
 function killTree(pid: number) {
