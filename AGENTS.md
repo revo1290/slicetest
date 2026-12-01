@@ -16,6 +16,7 @@ Guidance for coding agents (and humans) contributing to this repository. For wha
   - `recording.ts` — recorded stubs (`upstream`, `SLICETEST_RECORD`).
   - `record.ts`, `record-session.ts`, `record-cli.ts` — `slicetest record`: the proxy and scenario builder, the one-scenario test file the session runs as, and the CLI side. `test/record-dist.mjs` checks the round trip against `dist/`.
   - `session.ts`, `session-file.ts`, `session-cli.ts`, `session-report.ts` — `slicetest session`: the worker side (one long scenario serving a control URL; per-request reports from `Runtime.mark()` / `since()`; source changes by `watch.ts`'s rules), the test file it runs as, the CLI side (`start` runs `session serve` detached and writes `node_modules/.cache/slicetest/session.json`), and the report's type and text. `test/session-dist.mjs` checks start → request → save → stop → replay against `dist/`.
+  - `mcp.ts` — `slicetest mcp`: the session commands as MCP tools over stdio (the SDK's low-level `Server`, plain JSON Schema, no zod). It maps tool arguments to `runSessionAction()` in `session-cli.ts`; keep the logic there. `@modelcontextprotocol/sdk` is an optional peer dependency, loaded only by this command. `test/mcp-dist.mjs` drives the built server over stdio.
   - `watch.ts` — which changes in watch mode are the app's source (rerun after `build`) or need a new run; the plugin's `AppWatch` in `vitest.ts` drives it. `last-failed.ts` — the list behind `--failed`, written at the end of each run by `global-setup.ts`.
   - `ci.ts` — GitHub Actions annotations and job summary (failed YAML steps are collected from workers in a temp dir and printed by `global-setup.ts`).
   - `mail.ts` — the in-process SMTP server and MIME decoding behind `mail: true`.
@@ -25,7 +26,7 @@ Guidance for coding agents (and humans) contributing to this repository. For wha
 - `docs/` — `guarantees.md` (what each check does and doesn't catch) and `state-isolation.md` (what is reset between scenarios, parallelism). Keep them in step with the code: `test/isolation.test.ts` pins the second.
 - `schema/scenario.schema.json` — JSON Schema for `*.scenario.yaml`. Published with the package.
 - `test/` — unit tests; `test/fixtures/` holds small apps used to test failure modes, contracts and services. `test/stacks/` makes real projects with each framework's own generator and takes them from `slicetest init` to a passing run with the packed package.
-- `examples/` — a Node, a Python and a Spring Boot app with the same API. The same scenarios run against all three; the Spring one is separate (`test:spring`, its own CI job) so `npm test` needs no Java. `examples/comparison` has the same checks written with JUnit + Testcontainers + WireMock, a measurement script and the data; change either suite and rerun `measure.mjs` and `diagnose.mjs`, or the numbers in its README are stale.
+- `examples/` — a Node, a Python and a Spring Boot app with the same API. The same scenarios run against all three; the Spring one is separate (`test:spring`, its own CI job) so `npm test` needs no Java. `examples/agent-loop` runs the session loop on a mistaken change (`demo.mjs`) and measures a check by a session request against one by a run (`measure.mjs`, raw data in `results/`); rerun it when the session or the startup path changes, or its README's numbers are stale. `examples/comparison` has the same checks written with JUnit + Testcontainers + WireMock, a measurement script and the data; change either suite and rerun `measure.mjs` and `diagnose.mjs`, or the numbers in its README are stale.
 
 ## Commands
 
@@ -34,7 +35,7 @@ npm ci
 npm run typecheck
 npm test            # unit tests + both example apps + services and MySQL fixtures (needs Docker or Podman, Atlas, Python)
 npx vitest run --project unit   # unit tests only
-npm run test:dist   # build, then run the examples and the CLI (record, session, init --run, --failed) against dist/
+npm run test:dist   # build, then run the examples and the CLI (record, session, mcp, init --run, --failed) against dist/
 npm run test:spring # the same scenarios against examples/spring-boot-api (needs JDK 21 and Maven)
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains and network; name the stacks you have, `npm run test:stacks -- django-stock go`)
 npm run test:comparison # examples/comparison: the JUnit + Testcontainers + WireMock suite and the slicetest one (with Podman, set DOCKER_HOST and TESTCONTAINERS_RYUK_DISABLED=true)

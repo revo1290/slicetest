@@ -153,6 +153,28 @@ scenario("投票を作ると保存され、Slack に通知される", async ({ h
 });
 ```
 
+## コーディングエージェントと使う
+
+バックエンドを変更するエージェントが、ブラウザで画面を確かめるのと同じように、変更を動かして何が起きたかを見られます。手順は上の `slicetest session` です。
+
+1. `session start` を 1 回。アプリ・データベース・スタブは動いたままになります（PostgreSQL が入っていれば Docker は要りません）。
+2. `session request POST /polls --json '…'` を送り、レポート全体を読む。レスポンス、書かれた行、スタブへの呼び出し、SQL、アプリの出力。別テーブルへの余計な行、2 回呼ばれた外部サービス、同じ形の SQL の `×20` が、テストを書く前に見えます。
+3. コードを直してもう一度送る。ソースが変わるとセッションがアプリを起動し直します。
+4. `session save <名前>` で保存し、期待値を要件と照らして見直してから `npx slicetest <名前>` で実行する。
+
+外から観測するので、エージェントがアプリの内部をモックして通すことはできません。ただし期待値が正しいかは保証しません（[レポートが示すもの・示さないもの](docs/guarantees.md#slicetest-session-reports)、英語）。[`examples/agent-loop`](examples/agent-loop/README.md) に、間違いを含む変更をこの手順で見つけて直す実例と、確認 1 回の所要時間（セッションのリクエストと毎回の実行、Node / Python / Spring、Docker あり／なし）の実測値があります。
+
+**スキル**: [`.claude/skills/slicetest-write-tests`](.claude/skills/slicetest-write-tests/SKILL.md) は、このループとシナリオの書き方を Claude Code（やスキルを読むエージェント）に教えます。プロジェクトの `.claude/skills/` にコピーしてください。CLI とスキルは MCP のツール定義よりエージェントのトークンを使わないので、こちらを主な入口にしています。
+
+**MCP**: `npx slicetest mcp` は同じ操作を stdio の MCP ツール（`session_start`、`session_request`、`session_stub`、`session_make`、`session_db`、`session_reset`、`session_save`、`session_status`、`session_stop`）として出します。中身は CLI と同じコードで、返すテキストも同じです（`format: "json"` で構造化データ）。任意の peer dependency である MCP SDK が要ります。
+
+```sh
+npm i -D @modelcontextprotocol/sdk
+claude mcp add slicetest -- npx slicetest mcp      # Claude Code。プロジェクトのディレクトリで
+```
+
+JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "command": "npx", "args": ["slicetest", "mcp"] } } }` です。サーバーはクライアントが起動したディレクトリの `slicetest.config.yaml`（または `--config`）を使います。
+
 ## フィードバック
 
 不具合報告・機能提案・質問は [Issues](https://github.com/revo1290/slicetest/issues/new/choose) で受け付けています。日本語でお気軽にどうぞ。投稿方法は [貢献ガイド](CONTRIBUTING.md) をご覧ください。

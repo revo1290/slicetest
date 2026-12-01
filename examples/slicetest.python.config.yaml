@@ -1,0 +1,17 @@
+# The same scenarios against the Python app: `npx slicetest --config examples/slicetest.python.config.yaml`.
+# Needs python-api/.venv with psycopg[binary] (python3 -m venv python-api/.venv && python-api/.venv/bin/pip install "psycopg[binary]").
+# The command is the POSIX venv path; on Windows it is python-api\.venv\Scripts\python.exe.
+app:
+  command: python-api/.venv/bin/python python-api/server.py
+  env:
+    PORT: "{{app.port}}"
+    DATABASE_URL: "{{db.url}}"
+    SLACK_WEBHOOK_URL: "{{stub.slack}}/hook"
+  ready: { path: /health }
+db:
+  migrate: { sql: migrations/20260929000000_init.sql }
+  seed: seed.sql
+  queries: true
+stubs:
+  - { name: slack, openapi: slack.openapi.yaml }
+openapi: { spec: openapi.yaml, minCoverage: 100 }

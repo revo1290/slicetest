@@ -77,6 +77,101 @@ export function sessionFile(root: string) {
   return path.join(root, "node_modules", ".cache", "slicetest", "session.json");
 }
 
+/** One session command, as the CLI and the MCP server both give it. */
+export type SessionAction =
+  | { command: "start" }
+  | { command: "stop" }
+  | { command: "status" }
+  | { command: "reset" }
+  | { command: "request"; method: string; path: string; json?: unknown; form?: string; body?: string; headers?: Record<string, string>; auth?: true | Record<string, unknown> }
+  | { command: "stub"; name: string; method: string; path: string; status?: number; body?: unknown; headers?: Record<string, string>; times?: number }
+  | { command: "make"; table: string; rows?: Record<string, unknown> | Record<string, unknown>[]; count?: number }
+  | { command: "db"; table?: string; sql?: string; where?: Record<string, unknown>; limit?: number }
+  | { command: "save"; name: string; out?: string; force?: boolean };
+
+/** What a command returns: `value` for `--format json` and tools, `text` as the CLI prints it, `ok` false for a request without a response. */
+export interface SessionResult {
+  value: unknown;
+  text: string;
+  ok: boolean;
+}
+
+/** Run one session command for the config at `configPath`. Usage errors and a missing session throw. */
+export async function runSessionAction(configPath: string, action: SessionAction): Promise<SessionResult> {
+  const root = path.dirname(configPath);
+  const done = (value: unknown, text: string, ok = true): SessionResult => ({ value, text, ok });
+  if (action.command === "start") {
+    const state = await startSession(configPath);
+    const { token: _, ...shown } = state;
+    return done(shown, `Session running. The app is at ${state.app}.\nSend requests with: npx slicetest session request GET /path\nStop it with: npx slicetest session stop\n`);
+  }
+  if (action.command === "stop") {
+    const stopped = await stopSession(root);
+    return done({ stopped }, stopped ? "Session stopped.\n" : "No session was running.\n");
+  }
+
+  const state = await readState(root);
+  if (!state) throw new Error(`slicetest session: no session is running for ${path.relative(process.cwd(), configPath) || configPath}. Start one with: npx slicetest session start`);
+  const call = <T>(name: string, payload: Record<string, unknown> = {}) => control<T>(state, name, payload);
+
+  switch (action.command) {
+    case "status": {
+      const status = await call<{ url: string; app: string; stubs: Record<string, string>; steps: number }>("status");
+      const stubs = Object.entries(status.stubs).map(([n, u]) => `  stub ${n}: ${u}`);
+      return done(
+        { ...status, pid: state.pid, log: state.log },
+        `Session running (pid ${state.pid}). The app is at ${status.app}.\n${stubs.length ? `${stubs.join("\n")}\n` : ""}${status.steps} step(s) since start or the last reset. Log: ${state.log}\n`,
+      );
+    }
+    case "request": {
+      const { command: _, ...payload } = action;
+      if (!payload.method || !payload.path) throw new Error("slicetest session: request needs a method and a path, e.g. npx slicetest session request POST /polls --json '{\"title\":\"Tea?\"}'");
+      if ([payload.json, payload.form, payload.body].filter((v) => v !== undefined).length > 1) throw new Error("slicetest session: give one body: json, form or body");
+      const report = await call<RequestReport>("request", payload);
+      return done(report, formatReport(report), !!report.response);
+    }
+    case "stub": {
+      const { command: _, ...payload } = action;
+      if (!payload.name || !payload.method || !payload.path) throw new Error("slicetest session: stub needs a stub name, a method and a path, e.g. npx slicetest session stub slack POST /hook --status 200");
+      const result = await call<{ stub: string; routes: string[] }>("stub", payload);
+      return done(result, `Stub ${result.stub} answers: ${result.routes.join(", ")}\n`);
+    }
+    case "make": {
+      const { command: _, ...payload } = action;
+      if (!payload.table) throw new Error("slicetest session: make needs a table, e.g. npx slicetest session make polls '{\"title\":\"Tea?\"}'");
+      const result = await call<{ rows: unknown[] }>("make", payload);
+      return done(result, `${result.rows.map((r) => `${payload.table}: ${JSON.stringify(r)}`).join("\n")}\n`);
+    }
+    case "db": {
+      const { command: _, ...payload } = action;
+      const result = await call<{ rows: unknown[] }>("db", payload);
+      return done(result, result.rows.length ? `${result.rows.map((r) => JSON.stringify(r)).join("\n")}\n` : "(no rows)\n");
+    }
+    case "reset":
+      return done(await call("reset"), "Reset: the database is back to the migrated schema (and seed), stubs and cookies are cleared.\n");
+    case "save": {
+      const { command: _, ...payload } = action;
+      if (!payload.name) throw new Error("slicetest session: save needs a name, e.g. npx slicetest session save polls-create");
+      const result = await call<{ file: string; run: string; summary: { requests: number; stubs: number; tables: string[]; unanswered: string[] } }>("save", payload);
+      const s = result.summary;
+      return done(
+        result,
+        `Wrote ${path.relative(process.cwd(), result.file)}: ${s.requests} request(s), changes in ${s.tables.length ? s.tables.join(", ") : "no tables"}.\n` +
+          (s.unanswered.length ? `Calls no stub answered (see the file's header): ${s.unanswered.join(", ")}\n` : "") +
+          "Its expectations are what the app answered: review them before committing.\n" +
+          `Run it with: ${result.run}\n`,
+      );
+    }
+  }
+}
+
+/** The config a session command is for: `--config`, else the first of CONFIG_NAMES in the current directory. */
+export function sessionConfig(file?: string) {
+  const configPath = file ? path.resolve(file) : CONFIG_NAMES.map((n) => path.resolve(n)).find((p) => existsSync(p));
+  if (!configPath || !existsSync(configPath)) throw new Error(`slicetest session: no config found${file ? ` at ${file}` : ""}. Run "npx slicetest init" to create ${CONFIG_NAMES[0]}, or pass --config <file>.`);
+  return configPath;
+}
+
 /** `npx slicetest session …`. */
 export async function sessionCommand(argv: string[]) {
   let parsed;
@@ -92,57 +187,38 @@ export async function sessionCommand(argv: string[]) {
     return;
   }
   if (values.format !== undefined && values.format !== "json" && values.format !== "text") throw new Error(`slicetest session: --format takes json or text, got "${values.format}"`);
-  const asJson = values.format === "json";
-  const configPath = values.config ? path.resolve(values.config) : CONFIG_NAMES.map((n) => path.resolve(n)).find((p) => existsSync(p));
-  if (!configPath || !existsSync(configPath)) throw new Error(`slicetest session: no config found${values.config ? ` at ${values.config}` : ""}. Run "npx slicetest init" to create ${CONFIG_NAMES[0]}, or pass --config <file>.`);
-  const root = path.dirname(configPath);
-  const print = (value: unknown, text: string) => process.stdout.write(asJson ? `${JSON.stringify(value, null, 2)}\n` : text);
-
+  const configPath = sessionConfig(values.config);
   if (command === "serve") return serveFromEnv(configPath);
-  if (command === "start") {
-    const state = await startSession(configPath);
-    print(state, `Session running. The app is at ${state.app}.\nSend requests with: npx slicetest session request GET /path\nStop it with: npx slicetest session stop\n`);
-    return;
-  }
-  if (command === "stop") {
-    const stopped = await stopSession(root);
-    print({ stopped }, stopped ? "Session stopped.\n" : "No session was running.\n");
-    return;
-  }
+  const result = await runSessionAction(configPath, cliAction(command, args, values));
+  process.stdout.write(values.format === "json" ? `${JSON.stringify(result.value, null, 2)}\n` : result.text);
+  if (!result.ok) process.exitCode = 1;
+}
 
-  const state = await readState(root);
-  if (!state) throw new Error(`slicetest session: no session is running for ${path.relative(process.cwd(), configPath) || configPath}. Start one with: npx slicetest session start`);
-  const call = <T>(action: string, payload: Record<string, unknown> = {}) => control<T>(state, action, payload);
-
+function cliAction(command: string, args: string[], values: ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof OPTIONS }>>["values"]): SessionAction {
   switch (command) {
-    case "status": {
-      const status = await call<{ url: string; app: string; stubs: Record<string, string>; steps: number }>("status");
-      const stubs = Object.entries(status.stubs).map(([n, u]) => `  stub ${n}: ${u}`);
-      print({ ...status, pid: state.pid, log: state.log }, `Session running (pid ${state.pid}). The app is at ${status.app}.\n${stubs.length ? `${stubs.join("\n")}\n` : ""}${status.steps} step(s) since start or the last reset. Log: ${state.log}\n`);
-      return;
-    }
+    case "start":
+    case "stop":
+    case "status":
+    case "reset":
+      return { command };
     case "request": {
-      const [method, target] = args;
-      if (!method || !target) throw new Error("slicetest session: request needs a method and a path, e.g. npx slicetest session request POST /polls --json '{\"title\":\"Tea?\"}'");
-      if ([values.json, values.form, values.body].filter((v) => v !== undefined).length > 1) throw new Error("slicetest session: give one body: --json, --form or --body");
-      const report = await call<RequestReport>("request", {
+      const [method = "", target = ""] = args;
+      return {
+        command,
         method,
         path: target,
         headers: headers(values.header),
         ...(values.json !== undefined ? { json: json(values.json, "--json") } : {}),
         ...(values.form !== undefined ? { form: values.form } : {}),
         ...(values.body !== undefined ? { body: values.body } : {}),
-        ...(values.auth || values.claims ? { auth: values.claims ? json(values.claims, "--claims") : true } : {}),
-      });
-      print(report, formatReport(report));
-      if (!report.response) process.exitCode = 1;
-      return;
+        ...(values.auth || values.claims ? { auth: values.claims ? (json(values.claims, "--claims") as Record<string, unknown>) : true } : {}),
+      };
     }
     case "stub": {
-      const [name, method, route] = args;
-      if (!name || !method || !route) throw new Error("slicetest session: stub needs a stub name, a method and a path, e.g. npx slicetest session stub slack POST /hook --status 200");
+      const [name = "", method = "", route = ""] = args;
       if (values.json !== undefined && values.body !== undefined) throw new Error("slicetest session: give the reply one body: --json or --body");
-      const result = await call<{ stub: string; routes: string[] }>("stub", {
+      return {
+        command,
         name,
         method,
         path: route,
@@ -150,46 +226,21 @@ export async function sessionCommand(argv: string[]) {
         ...(values.json !== undefined ? { body: json(values.json, "--json") } : values.body !== undefined ? { body: values.body } : {}),
         ...(values.header?.length ? { headers: headers(values.header) } : {}),
         ...(values.times !== undefined ? { times: whole(values.times, "--times") } : {}),
-      });
-      print(result, `Stub ${result.stub} answers: ${result.routes.join(", ")}\n`);
-      return;
+      };
     }
     case "make": {
-      const [table, rows] = args;
-      if (!table) throw new Error("slicetest session: make needs a table, e.g. npx slicetest session make polls '{\"title\":\"Tea?\"}'");
-      const result = await call<{ rows: unknown[] }>("make", { table, ...(rows !== undefined ? { rows: json(rows, "the row") } : {}), ...(values.count !== undefined ? { count: whole(values.count, "--count") } : {}) });
-      print(result, `${result.rows.map((r) => `${table}: ${JSON.stringify(r)}`).join("\n")}\n`);
-      return;
+      const [table = "", rows] = args;
+      return { command, table, ...(rows !== undefined ? { rows: json(rows, "the row") as Record<string, unknown> } : {}), ...(values.count !== undefined ? { count: whole(values.count, "--count") } : {}) };
     }
-    case "db": {
-      const [table] = args;
-      const result = await call<{ rows: unknown[] }>("db", {
-        ...(values.sql !== undefined ? { sql: values.sql } : { table }),
-        ...(values.where !== undefined ? { where: json(values.where, "--where") } : {}),
+    case "db":
+      return {
+        command,
+        ...(values.sql !== undefined ? { sql: values.sql } : { table: args[0] }),
+        ...(values.where !== undefined ? { where: json(values.where, "--where") as Record<string, unknown> } : {}),
         ...(values.limit !== undefined ? { limit: whole(values.limit, "--limit") } : {}),
-      });
-      print(result, result.rows.length ? `${result.rows.map((r) => JSON.stringify(r)).join("\n")}\n` : "(no rows)\n");
-      return;
-    }
-    case "reset": {
-      const result = await call("reset");
-      print(result, "Reset: the database is back to the migrated schema (and seed), stubs and cookies are cleared.\n");
-      return;
-    }
-    case "save": {
-      const [name] = args;
-      if (!name) throw new Error("slicetest session: save needs a name, e.g. npx slicetest session save polls-create");
-      const result = await call<{ file: string; run: string; summary: { requests: number; stubs: number; tables: string[]; unanswered: string[] } }>("save", { name, ...(values.out ? { out: path.resolve(values.out) } : {}), ...(values.force ? { force: true } : {}) });
-      const s = result.summary;
-      print(
-        result,
-        `Wrote ${path.relative(process.cwd(), result.file)}: ${s.requests} request(s), changes in ${s.tables.length ? s.tables.join(", ") : "no tables"}.\n` +
-          (s.unanswered.length ? `Calls no stub answered (see the file's header): ${s.unanswered.join(", ")}\n` : "") +
-          "Its expectations are what the app answered: review them before committing.\n" +
-          `Run it with: ${result.run}\n`,
-      );
-      return;
-    }
+      };
+    case "save":
+      return { command, name: args[0] ?? "", ...(values.out ? { out: path.resolve(values.out) } : {}), ...(values.force ? { force: true } : {}) };
     default:
       throw new Error(`slicetest session: unknown command "${command}" (see npx slicetest session --help)`);
   }
