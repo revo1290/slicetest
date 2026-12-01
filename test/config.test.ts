@@ -35,6 +35,10 @@ test.each([
   [{ ...valid, auth: { claims: ["admin"] } }, "auth.claims must be a mapping"],
   [{ ...valid, db: { engine: "sqlite", queries: true } }, "db.queries needs a database server"],
   [{ ...valid, db: { engine: "oracle" } }, 'db.engine must be "postgres", "mysql" or "sqlite", got "oracle"'],
+  [{ ...valid, db: { server: "docker" } }, 'db.server must be "auto", "container" or "local", got "docker"'],
+  [{ ...valid, db: { server: "local", url: "postgres://x/y" } }, "db.server doesn't apply with db.url: slicetest starts no server then"],
+  [{ ...valid, db: { engine: "sqlite", server: "local" } }, "db.server doesn't apply to sqlite"],
+  [{ ...valid, db: { engine: "mysql", server: "local" } }, 'db.server "local" starts PostgreSQL from its installed binaries; for mysql, use a container or db.url'],
   [{ ...valid, stub: ["slack"] }, 'unknown key stub; did you mean "stubs"?'],
   [{ ...valid, strictstubs: true }, 'unknown key strictstubs; did you mean "strictStubs"?'],
   [{ ...valid, servers: {} }, 'unknown key servers; did you mean "services"?'],
@@ -91,6 +95,24 @@ test("picks the engine from db.engine or the URL, and only uses SLICETEST_DATABA
   } finally {
     if (saved === undefined) delete process.env.SLICETEST_DATABASE_URL;
     else process.env.SLICETEST_DATABASE_URL = saved;
+  }
+});
+
+test("db.server defaults to SLICETEST_DB_SERVER, then auto; the variable applies to postgres only", () => {
+  const saved = process.env.SLICETEST_DB_SERVER;
+  try {
+    delete process.env.SLICETEST_DB_SERVER;
+    expect(resolveOptions(valid, "/").db.server).toBe("auto");
+    expect(resolveOptions({ ...valid, db: { server: "container" } }, "/").db.server).toBe("container");
+    process.env.SLICETEST_DB_SERVER = "local";
+    expect(resolveOptions(valid, "/").db.server).toBe("local");
+    expect(resolveOptions({ ...valid, db: { server: "container" } }, "/").db.server).toBe("container");
+    expect(resolveOptions({ ...valid, db: { engine: "mysql" } }, "/").db.server).toBe("auto");
+    process.env.SLICETEST_DB_SERVER = "podman";
+    expect(() => resolveOptions(valid, "/")).toThrow('SLICETEST_DB_SERVER must be "auto", "container" or "local", got "podman"');
+  } finally {
+    if (saved === undefined) delete process.env.SLICETEST_DB_SERVER;
+    else process.env.SLICETEST_DB_SERVER = saved;
   }
 });
 

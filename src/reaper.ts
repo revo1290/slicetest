@@ -1,11 +1,17 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
-/** An app's shell (its pid, and when it was spawned), or a container (its id, and the Docker host it runs on). */
-export type Leftover = { kind: "app"; id: string; startedAt: number } | { kind: "container"; id: string; dockerHost?: string };
+/**
+ * An app's shell (its pid, and when it was spawned), a container (its id, and the Docker host it runs on), or a
+ * local PostgreSQL cluster (its directory, stopped with `pg_ctl` as the user it runs as, then removed).
+ */
+export type Leftover =
+  | { kind: "app"; id: string; startedAt: number }
+  | { kind: "container"; id: string; dockerHost?: string }
+  | { kind: "postgres"; id: string; pgCtl: string; uid?: number; gid?: number };
 
 /**
- * Ends the apps and containers this process leaves behind when it goes without running any handler: Windows ends
- * a Vitest worker with TerminateProcess, elsewhere SIGKILL does the same. A process of its own sees its stdin close then.
+ * Ends the apps, containers and database servers this process leaves behind when it goes without running any handler:
+ * Windows ends a Vitest worker with TerminateProcess, elsewhere SIGKILL does the same. A process of its own sees its stdin close then.
  */
 export const reaper = (() => {
   let child: ChildProcess | undefined;
@@ -36,8 +42,11 @@ export const reaper = (() => {
 // tree leads to it. Those are found by their parent's pid, created between the shell's start and the worker's end:
 // a process created outside that window has that parent pid only because Windows reused it.
 const REAPER = `const { spawnSync } = require("node:child_process");
+const { rmSync } = require("node:fs");
+const path = require("node:path");
 const shells = new Map();
 const containers = new Map();
+const clusters = new Map();
 let rest = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
@@ -45,7 +54,7 @@ process.stdin.on("data", (chunk) => {
   rest = lines.pop();
   for (const line of lines) {
     const m = JSON.parse(line);
-    const held = m.kind === "app" ? shells : containers;
+    const held = m.kind === "app" ? shells : m.kind === "postgres" ? clusters : containers;
     if (m.add) held.set(m.id, m);
     else held.delete(m.id);
   }
@@ -74,6 +83,11 @@ function end() {
     for (const cli of ["docker", "podman"]) {
       if (spawnSync(cli, ["rm", "-f", c.id], { stdio: "ignore", timeout: 10000, windowsHide: true, env }).status === 0) break;
     }
+  }
+  for (const c of clusters.values()) {
+    const as = c.uid === undefined ? {} : { uid: c.uid, gid: c.gid };
+    spawnSync(c.pgCtl, ["stop", "-D", path.join(c.id, "data"), "-m", "immediate", "-w", "-t", "30"], { cwd: c.id, stdio: "ignore", timeout: 40000, windowsHide: true, ...as });
+    try { rmSync(c.id, { recursive: true, force: true, maxRetries: 5 }); } catch {}
   }
   process.exit();
 }

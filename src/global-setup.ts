@@ -9,7 +9,7 @@ import type { ResolvedOptions } from "./config.js";
 import { annotation, appendSummary, failureAnnotations, failureSummary, onGitHub, repoPath, yamlFailures } from "./ci.js";
 import { interpolate } from "./app.js";
 import { connectionVars } from "./connection.js";
-import { configureContainerRuntime } from "./container-runtime.js";
+import { startServer } from "./db-server.js";
 import { engineFor } from "./drivers/index.js";
 import type { Admin, Engine } from "./drivers/index.js";
 import { coverageCacheFile } from "./gen.js";
@@ -91,10 +91,9 @@ async function startDatabase(opts: ResolvedOptions, builds: Promise<void>) {
   if (opts.db.url) {
     adminUrl = opts.db.url;
   } else {
-    if (!engine.local) configureContainerRuntime();
-    const container = await engine.startContainer(opts.db.image, opts.db.reuse);
-    adminUrl = container.url;
-    if (!opts.db.reuse) stopContainer = container.stop;
+    const server = await startServer(engine, opts.db);
+    adminUrl = server.url;
+    if (!opts.db.reuse) stopContainer = server.stop;
   }
 
   // Unique per run and project, so parallel runs and projects sharing one server never collide.

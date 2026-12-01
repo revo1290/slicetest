@@ -7,7 +7,8 @@ Guidance for coding agents (and humans) contributing to this repository. For wha
 - `src/` — the package. Entry points: `index.ts` (`slicetest`), `vitest.ts` (`slicetest/vitest`), `yaml.ts` (`slicetest/yaml`), `cli.ts` (the `slicetest` bin).
   - `scenario.ts`, `runtime.ts`, `setup-file.ts`, `global-setup.ts` — Vitest integration and per-run / per-worker / per-file lifecycle.
   - `app.ts` — starting, watching and restarting the app and `services`.
-  - `reaper.ts` — a detached process per worker that ends the apps and containers a worker leaves when it is killed without running its handlers (how Vitest ends workers on Windows).
+  - `db-server.ts` — how a run gets its database server without `db.url` (`db.server`: a container, or PostgreSQL installed on the machine when no container runtime answers). `drivers/local-postgres.ts` finds the installed binaries and runs a throwaway cluster with `initdb` / `pg_ctl` (as an unprivileged user under root).
+  - `reaper.ts` — a detached process per worker (and per run, for a local PostgreSQL cluster) that ends the apps, containers and clusters a process leaves when it is killed without running its handlers (how Vitest ends workers on Windows).
   - `db.ts`, `drivers/` — the `db` helper. Everything engine-specific lives behind `Driver` / `Engine` in `drivers/driver.ts` (`postgres.ts`, `mysql.ts`, `sqlite.ts`); keep `db.ts` engine-agnostic. `factory.ts` builds `db.make()` rows from `Driver.describe()`. SQLite uses the built-in `node:sqlite` and needs no container (`Engine.local`). `mysql2` is an optional peer dependency, loaded only when `db.engine` is `mysql`.
   - `stub.ts`, `http.ts`, `matchers.ts`, `openapi.ts` — stubs, the HTTP client, matchers, contract checks and coverage.
   - `yaml.ts`, `yaml-runtime.ts` — YAML scenario parsing and execution.
@@ -38,7 +39,7 @@ npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, L
 npm run test:comparison # examples/comparison: the JUnit + Testcontainers + WireMock suite and the slicetest one (with Podman, set DOCKER_HOST and TESTCONTAINERS_RYUK_DISABLED=true)
 ```
 
-Prerequisites for the full suite: Docker or Podman (or `SLICETEST_DATABASE_URL` pointing at a Postgres server), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]` installed. CI (`.github/workflows/ci.yml`) runs on Linux and Windows.
+Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server; the MySQL and `containers` fixtures still need a container runtime), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]` installed. CI (`.github/workflows/ci.yml`) runs on Linux and Windows.
 
 ## Working rules
 
