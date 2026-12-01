@@ -5,6 +5,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { ResolvedProcess } from "./config.js";
 import { onProcessExit } from "./exit.js";
+import { reaper } from "./reaper.js";
 
 type ProcessOptions = ResolvedProcess;
 
@@ -107,9 +108,9 @@ export class App {
     const app = new App(child, port, key === "app" ? "app" : key.replace(/^service\./, "service "));
     running.add(app);
     if (child.pid !== undefined) {
-      reaper.add(child.pid, startedAt);
+      reaper.add({ kind: "app", id: String(child.pid), startedAt });
       // A gone shell can't be walked to its children any more, and Windows may give its pid to another process.
-      if (WINDOWS) child.once("exit", () => reaper.delete(child.pid!));
+      if (WINDOWS) child.once("exit", () => reaper.delete("app", String(child.pid)));
     }
     try {
       await app.#waitReady(opts);
@@ -214,7 +215,7 @@ export class App {
     if (WINDOWS) {
       if (!this.#exit) killTree(pid);
       await this.settle(KILL_GRACE_MS);
-      reaper.delete(pid);
+      reaper.delete("app", String(pid));
       return;
     }
     if (!this.#exit) {
@@ -224,7 +225,7 @@ export class App {
       clearTimeout(timer);
     }
     killGroup(pid, "SIGKILL");
-    reaper.delete(pid);
+    reaper.delete("app", String(pid));
   }
 
   /** Synchronous last resort for process exit. */
@@ -280,72 +281,6 @@ const running = new Set<App>();
 onProcessExit(() => {
   for (const app of running) app.killNow();
 });
-
-/**
- * Ends the apps this process leaves behind when it goes without running any handler: Windows ends a Vitest
- * worker with TerminateProcess, elsewhere SIGKILL does the same. A process of its own sees its stdin close then.
- */
-const reaper = (() => {
-  let child: ChildProcess | undefined;
-  const send = (line: string) => {
-    if (!child) {
-      child = spawn(process.execPath, ["-e", REAPER], {
-        stdio: ["pipe", "ignore", "ignore"],
-        // Without NODE_OPTIONS: an --inspect or --require there is meant for the tests, not for this script.
-        env: { ...process.env, NODE_OPTIONS: "" },
-        // Not attached: Windows ends a process's attached children with it (libuv's job object), and a terminal's Ctrl+C reaches them.
-        detached: true,
-        windowsHide: true,
-      });
-      child.on("error", () => {});
-      child.stdin!.on("error", () => {});
-      child.unref();
-      (child.stdin as unknown as { unref(): void }).unref();
-    }
-    child.stdin!.write(line + "\n");
-  };
-  return { add: (pid: number, startedAt: number) => send(`+${pid} ${startedAt}`), delete: (pid: number) => send(`-${pid}`) };
-})();
-
-// Windows: the job object ends the shell with the worker, and what the shell started is left with no parent, so no
-// tree leads to it. Those are found by their parent's pid, created between the shell's start and the worker's end:
-// a process created outside that window has that parent pid only because Windows reused it.
-const REAPER = `const { spawnSync } = require("node:child_process");
-const shells = new Map();
-let rest = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  const lines = (rest + chunk).split("\\n");
-  rest = lines.pop();
-  for (const l of lines) {
-    const [pid, startedAt] = l.slice(1).split(" ");
-    if (l[0] === "+") shells.set(pid, Number(startedAt));
-    else shells.delete(pid);
-  }
-});
-function orphans(ended) {
-  const filter = [...shells.keys()].map((p) => "ProcessId=" + p + " OR ParentProcessId=" + p).join(" OR ");
-  const script = "Get-CimInstance Win32_Process -Filter '" + filter + "' | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }";
-  const out = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true }).stdout || "";
-  const found = [];
-  for (const line of out.split(/\\r?\\n/)) {
-    const [pid, parent, created] = line.trim().split(" ");
-    const startedAt = shells.has(pid) ? shells.get(pid) : shells.get(parent);
-    if (startedAt !== undefined && Number(created) >= startedAt - 1000 && Number(created) <= ended) found.push(pid);
-  }
-  return found;
-}
-function end() {
-  const ended = Date.now();
-  if (process.platform === "win32") {
-    if (shells.size) for (const pid of orphans(ended)) spawnSync("taskkill", ["/pid", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  } else {
-    for (const pid of shells.keys()) try { process.kill(-Number(pid), "SIGKILL"); } catch {}
-  }
-  process.exit();
-}
-for (const e of ["end", "close", "error"]) process.stdin.on(e, end);
-`;
 
 /** Windows: terminate the shell and everything it started. Synchronous so it also works on process exit. */
 function killTree(pid: number) {

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -25,3 +26,15 @@ test("an app.scope: worker app doesn't outlive a worker that is killed without r
   expect(output).toContain("Worker exited unexpectedly");
   await expectGone(Number(await readFile(pidFile, "utf8")));
 }, 60_000);
+
+// Windows runners can't run Linux containers. Ryuk off, as with Podman: it would remove the container in its own time.
+test.skipIf(process.platform === "win32")("a container of an app.scope: worker run doesn't outlive a worker that is killed without running its handlers", async () => {
+  const output = await runFailingFixture("worker-containers", { TESTCONTAINERS_RYUK_DISABLED: "true" });
+  expect(output).toContain("Worker exited unexpectedly");
+  const id = (await readFile(path.join(import.meta.dirname, "fixtures/worker-containers/container.log"), "utf8")).trim();
+  const running = () => spawnSync("docker", ["inspect", "--format", "{{.State.Running}}", id], { encoding: "utf8" }).stdout.trim() === "true";
+  for (let i = 0; i < 150 && running(); i++) await new Promise((r) => setTimeout(r, 100));
+  const left = running();
+  if (left) spawnSync("docker", ["rm", "-f", id]);
+  expect(left, `container ${id} was still running after the run`).toBe(false);
+}, 120_000);
