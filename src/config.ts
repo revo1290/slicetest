@@ -181,6 +181,12 @@ export interface DbOptions {
   /** Image used when no `url` is given. Default `postgres:17-alpine`, or `mysql:8.4` for MySQL. */
   image?: string;
   /**
+   * How to start the server when no `url` is given: `auto` (default) uses a container, or PostgreSQL installed
+   * on the machine when there is no container runtime; `container` and `local` use only that. Defaults to the
+   * `SLICETEST_DB_SERVER` environment variable. `local` is for Postgres only.
+   */
+  server?: "auto" | "container" | "local";
+  /**
    * Use an existing server instead of starting a container. Must point at a superuser (root) connection.
    * Defaults to the `SLICETEST_DATABASE_URL` environment variable, which is handy in CI.
    */
@@ -249,7 +255,7 @@ export interface ResolvedOptions {
   strictStubs: boolean;
   workers?: number;
   auth: AuthOptions | false;
-  db: Required<Pick<DbOptions, "engine" | "image" | "schemas" | "keep" | "reuse">> & Omit<DbOptions, "engine" | "image" | "schemas" | "keep" | "reuse"> & {
+  db: Required<Pick<DbOptions, "engine" | "image" | "server" | "schemas" | "keep" | "reuse">> & Omit<DbOptions, "engine" | "image" | "server" | "schemas" | "keep" | "reuse"> & {
     /** `db: false`: the app has no database. */
     none?: boolean;
   };
@@ -336,6 +342,10 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
   const engine = db.engine ?? (isMysql(db.url ?? env ?? "") ? "mysql" : "postgres");
   // The environment variable names one server for the whole CI job; a project on the other engine starts its own.
   const url = engine === "sqlite" ? undefined : (db.url ?? (env && isMysql(env) === (engine === "mysql") ? env : undefined));
+  // Like SLICETEST_DATABASE_URL, the variable is for a whole CI job: projects it doesn't apply to ignore it.
+  const envServer = process.env.SLICETEST_DB_SERVER || undefined;
+  if (envServer !== undefined && !SERVERS.includes(envServer as never)) throw new Error(`slicetest: SLICETEST_DB_SERVER must be ${SERVERS.map((v) => `"${v}"`).join(", ").replace(/, ([^,]*)$/, " or $1")}, got ${JSON.stringify(envServer)}`);
+  const server = db.server ?? (engine === "postgres" ? (envServer as DbOptions["server"]) : undefined) ?? "auto";
   return {
     image: engine === "mysql" ? "mysql:8.4" : engine === "sqlite" ? "" : "postgres:17-alpine",
     schemas: ["public"],
@@ -343,15 +353,18 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
     ...db,
     engine,
     url,
+    server,
     reuse: db.reuse ?? (!url && !process.env.CI),
   };
 }
+
+const SERVERS = ["auto", "container", "local"] as const;
 
 export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "services", "containers", "mail", "offline", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
 export const APP_KEYS = ["command", "build", "cwd", "env", "ready", "readyTimeout", "scope", "restart", "reset", "idle", "baseEnv"] as const;
 export const STUB_KEYS = ["name", "openapi", "autoReply", "upstream", "recordings", "hosts"] as const satisfies readonly (keyof StubOptions)[];
 export const CONTAINER_KEYS = ["image", "port", "env", "command", "ready", "reset"] as const satisfies readonly (keyof ContainerOptions)[];
-export const DB_KEYS = ["engine", "image", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
+export const DB_KEYS = ["engine", "image", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
 
 export function editDistance(a: string, b: string) {
   const row = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -479,6 +492,13 @@ function validate(opts: SlicetestOptions) {
   if (dbOpts?.neon !== undefined && typeof dbOpts.neon !== "boolean") fail(`db.neon must be true or false, got ${JSON.stringify(dbOpts.neon)}`);
   if (dbOpts?.neon && (engine === "mysql" || engine === "sqlite")) fail("db.neon is Neon's protocol for Postgres; it doesn't apply to " + engine);
   if (engine === "sqlite" && dbOpts?.queries) fail("db.queries needs a database server (postgres or mysql): an SQLite app opens the file directly, so there is no connection to read");
+  const server = dbOpts?.server;
+  if (server !== undefined) {
+    if (!SERVERS.includes(server)) fail(`db.server must be "auto", "container" or "local", got ${JSON.stringify(server)}`);
+    if (engine === "sqlite") fail("db.server doesn't apply to sqlite: there is no server, slicetest opens the database files itself");
+    if (dbOpts?.url) fail("db.server doesn't apply with db.url: slicetest starts no server then. Remove one of them");
+    if (server === "local" && engine === "mysql") fail('db.server "local" starts PostgreSQL from its installed binaries; for mysql, use a container or db.url');
+  }
   if (engine === "sqlite" && dbOpts?.url) fail("db.url doesn't apply to sqlite: slicetest creates the database files itself and passes them to the app as {{db.url}} / {{db.path}}");
   const seed = dbOpts?.seed;
   if (seed !== undefined && !(typeof seed === "string" ? seed : Array.isArray(seed) && seed.length > 0 && seed.every((f) => typeof f === "string" && f))) {

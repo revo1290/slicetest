@@ -9,7 +9,12 @@ const healthy: Probes = {
   database: async () => {},
   command: async () => "atlas version v0.38.0",
   resolvePackage: () => true,
+  localPostgres: async () => ({ looked: ["PATH"] }),
 };
+const noRuntime = async () => {
+  throw new Error("Could not find a working container runtime strategy");
+};
+const pg16 = async () => ({ install: { bin: "/usr/lib/postgresql/16/bin", version: "16.15", major: 16 }, looked: ["PATH", "/usr/lib/postgresql/*/bin"] });
 
 async function project(config: string, files: Record<string, string> = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-doctor-"));
@@ -20,9 +25,10 @@ async function project(config: string, files: Record<string, string> = {}) {
   return path.join(dir, "slicetest.config.yaml");
 }
 
-// The Windows CI job sets SLICETEST_DATABASE_URL, which the config picks up; these tests choose their own.
+// A CI job may set these, which the config picks up; these tests choose their own.
 beforeEach(() => {
   vi.stubEnv("SLICETEST_DATABASE_URL", "");
+  vi.stubEnv("SLICETEST_DB_SERVER", "");
   return () => vi.unstubAllEnvs();
 });
 
@@ -61,6 +67,7 @@ test("problems come with what to do about them", async () => {
       throw new Error("ENOENT");
     },
     resolvePackage: (name) => name !== "mysql2",
+    localPostgres: healthy.localPostgres,
   }, { PATH: "" });
   const byLabel = Object.fromEntries(checks.map((c) => [c.label, c]));
   expect(byLabel["no container runtime"]).toMatchObject({ status: "fail", detail: expect.stringContaining("SLICETEST_DATABASE_URL") });
@@ -125,4 +132,48 @@ test("a command given by a relative path is looked for next to the app, not on P
   const checks = await doctor(missing, healthy, { PATH: "" });
   expect(summary(checks)).toContain("warn app: ./gradlew not found");
   expect(checks.find((c) => c.label === "app: ./gradlew not found")?.detail).toContain("relative to");
+});
+
+test("without a container runtime, an installed PostgreSQL is used, with a warning when its version differs from db.image", async () => {
+  const config = await project("app: { command: node server.js }\n");
+  const checks = await doctor(config, { ...healthy, containerRuntime: noRuntime, localPostgres: pg16 }, { PATH: path.dirname(process.execPath) });
+  expect(summary(checks).slice(2, 4)).toEqual(["ok postgres 16.15 from /usr/lib/postgresql/16/bin (no container runtime)", "warn db.image is postgres:17-alpine, the local PostgreSQL is 16"]);
+  expect(checks[2]!.detail).toContain("db.server: local");
+  expect(checks[3]!.detail).toContain("install PostgreSQL 17");
+  expect(formatChecks(checks)).toMatch(/Ready to run, with 2 warning\(s\)\.\n$/);
+});
+
+test("with neither a container runtime nor PostgreSQL installed, every way to get a database is listed", async () => {
+  const checks = await doctor(await project("app: { command: node server.js }\n"), { ...healthy, containerRuntime: noRuntime }, { PATH: path.dirname(process.execPath) });
+  const failed = checks.find((c) => c.status === "fail")!;
+  expect(failed.label).toBe("no database server");
+  expect(failed.detail).toContain("no container runtime (Could not find a working container runtime strategy)");
+  expect(failed.detail).toContain("no PostgreSQL installed (looked on PATH)");
+  expect(failed.detail).toMatch(/Start Docker or a Podman machine.*install PostgreSQL.*SLICETEST_DATABASE_URL \/ db\.url/);
+});
+
+test("db.server: local checks only the installed PostgreSQL; containers still need a runtime", async () => {
+  let probed = 0;
+  const containerRuntime = async () => {
+    probed++;
+    return noRuntime();
+  };
+  const local = await doctor(await project("app: { command: node server.js }\ndb: { server: local, image: 'postgres:16' }\n"), { ...healthy, containerRuntime, localPostgres: async () => ({ ...(await pg16()), install: { ...(await pg16()).install, user: "postgres" } }) }, { PATH: path.dirname(process.execPath) });
+  expect(probed).toBe(0);
+  expect(local[2]).toEqual({ status: "ok", label: "postgres 16.15 from /usr/lib/postgresql/16/bin", detail: "runs as user postgres: PostgreSQL refuses to run as root" });
+  expect(local.filter((c) => c.status !== "ok").map((c) => c.label)).toEqual(["db.migrate not set"]);
+
+  const withContainers = await doctor(await project("app: { command: node server.js }\ndb: { image: 'postgres:16' }\ncontainers: { cache: { image: redis:7, port: 6379 } }\n"), { ...healthy, containerRuntime, localPostgres: pg16 }, { PATH: path.dirname(process.execPath) });
+  expect(summary(withContainers).slice(2, 4)).toEqual(["ok postgres 16.15 from /usr/lib/postgresql/16/bin (no container runtime)", "fail no container runtime"]);
+  expect(withContainers[3]!.detail).toContain("runs redis:7");
+});
+
+test("an image with extensions warns that the installed PostgreSQL may lack them", async () => {
+  const checks = await doctor(await project("app: { command: node server.js }\ndb: { image: 'pgvector/pgvector:pg16' }\n"), { ...healthy, containerRuntime: noRuntime, localPostgres: pg16 }, { PATH: path.dirname(process.execPath) });
+  expect(checks.find((c) => c.status === "warn")).toMatchObject({ label: "db.image is pgvector/pgvector:pg16, not the postgres image", detail: expect.stringContaining("extensions") });
+});
+
+test("a failure to look for PostgreSQL (root with no unprivileged user) says why", async () => {
+  const checks = await doctor(await project("app: { command: node server.js }\ndb: { server: local }\n"), { ...healthy, localPostgres: async () => { throw new Error('slicetest: PostgreSQL refuses to run as root, and there is neither a "postgres" nor a "nobody" user to run it as'); } }, { PATH: path.dirname(process.execPath) });
+  expect(checks[2]).toMatchObject({ status: "fail", label: "can't start PostgreSQL", detail: expect.stringContaining("refuses to run as root") });
 });

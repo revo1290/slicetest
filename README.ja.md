@@ -41,12 +41,12 @@ npx slicetest init --run
 `init --run` は次の 3 つを順に行い、手当てが必要なところで止まります。
 
 1. **ファイルを書く。** `slicetest.config.yaml`（アプリの起動方法、データベース、マイグレーション、スタブ）と `scenarios/smoke.scenario.yaml`。`init` が推測した内容は出力と設定ファイル先頭のコメントに列挙されるので、まずそこを確認してください。
-2. **実行に必要なものを確認する**（`slicetest doctor`）。コンテナランタイムやデータベースサーバー、マイグレーション、アプリを起動するコマンド、仕様ファイルなど。`✗` が出たらそこで止まり、何をすればよいかを表示します。直したら `npx slicetest` を実行してください。
+2. **実行に必要なものを確認する**（`slicetest doctor`）。コンテナランタイムかマシンに入っている PostgreSQL、またはデータベースサーバー、マイグレーション、アプリを起動するコマンド、仕様ファイルなど。`✗` が出たらそこで止まり、何をすればよいかを表示します。直したら `npx slicetest` を実行してください。
 3. **シナリオを実行する。** 初回の実行が失敗しても設定ファイルは残り、原因が出力に表示されます。よくある原因は、アプリが `PORT` からポートを読んでいない（`{{app.port}}` で待ち受ける必要があります）、`ready` のパスにアプリが応答しない、マイグレーションのコマンドに別の環境変数が要る、などです。
 
 `--run` を付けない `init` はファイルを書くだけです。残りは `npx slicetest doctor` と `npx slicetest` です。
 
-コンテナのデータベースには Docker か Podman が必要です。SQLite なら何も要りません。既存の Postgres サーバーを使う場合は `SLICETEST_DATABASE_URL` を設定してください。
+コンテナのデータベースには Docker か Podman が必要です。コンテナランタイムがない環境（コーディングエージェントのクラウド環境、Docker のない Windows など）では、マシンに入っている PostgreSQL のバイナリからサーバーを起動します。設定は要りません。いつもそうするなら `db.server: local`（CI のジョブ全体なら `SLICETEST_DB_SERVER=local`）を指定します。root で動いているときは既存の `postgres` ユーザー（なければ `nobody`）でサーバーを起動します。詳しくは英語版 README の [Without Docker](README.md#without-docker-postgresql-installed-on-the-machine) を見てください。SQLite なら何も要りません。既存の Postgres サーバーを使う場合は `SLICETEST_DATABASE_URL` を設定してください。
 
 `init` が認識するのは Node（npm / Bun / pnpm / Yarn）、Deno、Phoenix、Django、FastAPI、Flask、Rails、Laravel、Symfony、PHP、Spring Boot、ASP.NET Core、Go、Rust と、主要なマイグレーションツール（Atlas、Prisma、Alembic、Django、Rails、Laravel、Doctrine、EF Core、Ecto、Drizzle、Knex、SQL ファイル）です。実際に動かして確認しているスタックは [Compatibility](README.md#compatibility-and-releases) にあります。
 

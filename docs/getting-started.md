@@ -10,7 +10,7 @@ npm i -D slicetest vitest
 
 In a project without a `package.json` (Python, Go, Ruby, PHP, Java, …), run `npm init -y` first; the app itself doesn't change.
 
-A database in a container needs Docker or Podman. SQLite needs nothing, and an existing Postgres server works too: set `SLICETEST_DATABASE_URL`.
+A database in a container needs Docker or Podman; without them, PostgreSQL installed on the machine is used instead ([Without Docker](../README.md#without-docker-postgresql-installed-on-the-machine)). SQLite needs nothing, and an existing Postgres server works too: set `SLICETEST_DATABASE_URL`.
 
 ## 2. From nothing to a first run
 
@@ -21,11 +21,11 @@ npx slicetest init --run
 This does three things, and stops at the first one that needs you:
 
 1. **Writes the files.** `slicetest.config.yaml` (how to start the app, the database, migrations, stubs) and `scenarios/smoke.scenario.yaml`. Everything `init` guessed is listed in the output and as comments at the top of the config: check those lines first.
-2. **Checks what a run needs** (`slicetest doctor`): the container runtime or database server, the migrations, the commands the app starts with, spec files. A `✗` stops here and says what to do, for example:
+2. **Checks what a run needs** (`slicetest doctor`): the container runtime, installed PostgreSQL or database server, the migrations, the commands the app starts with, spec files. A `✗` stops here and says what to do, for example:
 
    ```
-     ✗ no container runtime
-         … Start Docker or a Podman machine (`podman machine start`), or set SLICETEST_DATABASE_URL / db.url to an existing database server
+     ✗ no database server
+         … Start Docker or a Podman machine (`podman machine start`), install PostgreSQL, or set SLICETEST_DATABASE_URL / db.url to an existing database server
    ```
 
    Fix it and run `npx slicetest`.

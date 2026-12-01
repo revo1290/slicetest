@@ -8,7 +8,9 @@ import { parse } from "yaml";
 import { seedRows } from "./db.js";
 import { resolveOptions, seedFiles, type ResolvedOptions, type SlicetestOptions } from "./config.js";
 import { configureContainerRuntime, loadContainers } from "./container-runtime.js";
+import { lookedText, noServer } from "./db-server.js";
 import { engineFor } from "./drivers/index.js";
+import { findPostgres, imageMajor, lookedIn, serverUser, type PostgresInstall } from "./drivers/local-postgres.js";
 import { OpenApiSpec } from "./openapi.js";
 
 /**
@@ -29,6 +31,8 @@ export interface Probes {
   database(opts: ResolvedOptions, url: string): Promise<void>;
   command(name: string, args: string[]): Promise<string>;
   resolvePackage(name: string, from: string): boolean;
+  /** The installed PostgreSQL a run would start (and as whom, under root), and where it was looked for. */
+  localPostgres(preferMajor?: number): Promise<{ install?: PostgresInstall & { user?: string }; looked: string[] }>;
 }
 
 const exec = promisify(execFile);
@@ -48,6 +52,11 @@ export const machine: Probes = {
   async command(name, args) {
     const { stdout, stderr } = await exec(name, args, { windowsHide: true, timeout: 10_000, shell: process.platform === "win32" });
     return (stdout || stderr).trim().split(/\r?\n/)[0]!;
+  },
+  async localPostgres(major) {
+    const install = await findPostgres(major);
+    const user = install && serverUser()?.name;
+    return { install: install && { ...install, ...(user ? { user } : {}) }, looked: lookedIn() };
   },
   resolvePackage(name, from) {
     try {
@@ -94,12 +103,12 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   const url = opts.db.engine === "sqlite" ? undefined : (opts.db.url ?? env.SLICETEST_DATABASE_URL);
   if (opts.db.none) {
     add("ok", "no database (db: false)");
-    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, `runs ${Object.values(opts.containers).map((c) => c.image).join(", ")}`);
+    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, `runs ${Object.values(opts.containers).map((c) => c.image).join(", ")}`, true);
   } else if (opts.db.engine === "sqlite") {
     const [maj = 0, min = 0] = process.versions.node.split(".").map(Number);
     if (maj > 22 || (maj === 22 && min >= 5)) add("ok", "sqlite (node:sqlite, no server needed)");
     else add("fail", "sqlite needs Node.js 22.5 or later", `this is ${process.versions.node}; slicetest uses the built-in node:sqlite`);
-    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, `runs ${Object.values(opts.containers).map((c) => c.image).join(", ")}`);
+    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, `runs ${Object.values(opts.containers).map((c) => c.image).join(", ")}`, true);
   } else if (url) {
     try {
       await probes.database(opts, url);
@@ -107,8 +116,10 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
     } catch (e) {
       add("fail", `${opts.db.engine} at ${redact(url)}`, `can't connect: ${(e as Error).message}. It must be a superuser (root) connection that can create databases`);
     }
-  } else {
+  } else if (opts.db.engine !== "postgres" || opts.db.server === "container") {
     await checkContainerRuntime(add, probes, `runs ${[opts.db.image, ...Object.values(opts.containers).map((c) => c.image)].join(", ")}`);
+  } else {
+    await checkPostgresServer(add, probes, opts);
   }
   if (opts.db.engine === "mysql") {
     for (const pkg of ["mysql2", ...(url ? [] : ["@testcontainers/mysql"])]) {
@@ -187,16 +198,61 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   return checks;
 }
 
-async function checkContainerRuntime(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, forWhat?: string) {
+/** `containersOnly`: the database doesn't need it, only `containers` do, so a database URL is no way out. */
+async function checkContainerRuntime(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, forWhat?: string, containersOnly = false) {
   try {
     add("ok", `container runtime: ${await probes.containerRuntime()}`, forWhat);
   } catch (e) {
+    const why = (e as Error).message.split("\n")[0];
     add(
       "fail",
       "no container runtime",
-      `${(e as Error).message.split("\n")[0]}. Start Docker or a Podman machine (\`podman machine start\`), or set SLICETEST_DATABASE_URL / db.url to an existing database server`,
+      containersOnly
+        ? `${why}. \`containers\` need one (${forWhat}): start Docker or a Podman machine (\`podman machine start\`)`
+        : `${why}. Start Docker or a Podman machine (\`podman machine start\`), or set SLICETEST_DATABASE_URL / db.url to an existing database server`,
     );
   }
+}
+
+/** `db.server` auto or local: a container where a runtime answers (auto), else the installed PostgreSQL. */
+async function checkPostgresServer(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, opts: ResolvedOptions) {
+  const containers = Object.values(opts.containers).map((c) => c.image);
+  let noRuntime: string | undefined;
+  if (opts.db.server === "auto") {
+    try {
+      add("ok", `container runtime: ${await probes.containerRuntime()}`, `runs ${[opts.db.image, ...containers].join(", ")}`);
+      return;
+    } catch (e) {
+      noRuntime = (e as Error).message.split("\n")[0]!;
+    }
+  }
+  const wanted = imageMajor(opts.db.image);
+  let found: Awaited<ReturnType<Probes["localPostgres"]>>;
+  try {
+    found = await probes.localPostgres(wanted);
+  } catch (e) {
+    add("fail", "can't start PostgreSQL", (e as Error).message.replace(/^slicetest: /, ""));
+    return;
+  }
+  const { install } = found;
+  if (!install) {
+    if (noRuntime) add("fail", "no database server", noServer(noRuntime, found.looked));
+    else add("fail", "no PostgreSQL installed", `db.server is "local" (${lookedText(found.looked)}). Install PostgreSQL or put its bin directory on PATH`);
+  } else {
+    const detail = [
+      ...(noRuntime ? [`${noRuntime}. Set db.server: local to always use it`] : []),
+      ...(install.user ? [`runs as user ${install.user}: PostgreSQL refuses to run as root`] : []),
+    ];
+    add("ok", `postgres ${install.version} from ${install.bin}${noRuntime ? " (no container runtime)" : ""}`, detail.join("; ") || undefined);
+    if (wanted !== undefined && wanted !== install.major) {
+      add("warn", `db.image is ${opts.db.image}, the local PostgreSQL is ${install.major}`, `what changed between the two versions may behave differently than in production: install PostgreSQL ${wanted} to match`);
+    }
+    const repo = opts.db.image.replace(/[:@].*$/, "").split("/").pop();
+    if (repo !== "postgres") {
+      add("warn", `db.image is ${opts.db.image}, not the postgres image`, "the installed PostgreSQL may lack the extensions that image adds (pgvector, PostGIS, …): migrations that create them fail. Install them, or use a container");
+    }
+  }
+  if (containers.length) await checkContainerRuntime(add, probes, `runs ${containers.join(", ")}`, true);
 }
 
 async function checkPath(add: (s: Check["status"], l: string, d?: string) => void, label: string, p: string, root: string, rel: (p: string) => string) {
