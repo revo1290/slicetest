@@ -63,7 +63,9 @@ test("a session reports what each request did, restarts the app when it exits or
     expect(formatReport(notified)).toContain("slack: POST /chat.postMessage → 501 (no route matched)\n    closest route POST /hook");
 
     const crashed = await session.request({ method: "POST", path: "/crash" });
+    expect(crashed.response).toBeUndefined();
     expect(crashed.exits.join("\n")).toMatch(/app exited \(code 3/);
+    expect(formatReport(crashed)).toContain("→ no response");
     const after = await session.request({ method: "GET", path: "/health" });
     expect(after.response?.status).toBe(200);
     expect(after.notes.join("\n")).toContain("the app had exited; restarted it");

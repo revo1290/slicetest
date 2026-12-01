@@ -46,9 +46,8 @@ async function route(req, res) {
     return send(res, r.ok ? 204 : 502, r.ok ? undefined : { error: `slack answered ${r.status}` });
   }
   if (req.method === "POST" && pathname === "/crash") {
-    send(res, 202, { bye: true });
-    setTimeout(() => process.exit(3), 20);
-    return;
+    // Exits without answering: an answer then a delayed exit raced the report on busy CI runners.
+    process.exit(3);
   }
   send(res, 404, { error: "not found" });
 }
