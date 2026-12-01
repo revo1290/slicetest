@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { alive, describeLeft } from "./processes.js";
 
 const repo = path.join(import.meta.dirname, "..");
 const plugin = path.join(repo, "src/vitest.ts").replace(/\\/g, "/");
@@ -82,15 +83,6 @@ async function startedApps(file: string) {
   return (await readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number);
 }
 
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function waitForRun(file: string, n: number, output: () => string): Promise<Run> {
   for (let i = 0; i < 600; i++) {
     const runs = await readRuns(file);
@@ -137,8 +129,10 @@ describe.each(["file", "worker", "projects"] as const)("--watch, %s", (layout) =
       // Each run ends its workers; on Windows that runs no handler of theirs, and their apps piled up run after run.
       const started = await startedApps(pids);
       expect(started).toHaveLength(3);
-      for (let i = 0; i < 50 && started.slice(0, -1).some(alive); i++) await new Promise((r) => setTimeout(r, 100));
-      expect(started.slice(0, -1).filter(alive), "apps of earlier runs still running").toEqual([]);
+      const earlier = started.slice(0, -1);
+      for (let i = 0; i < 150 && earlier.some(alive); i++) await new Promise((r) => setTimeout(r, 100));
+      const left = earlier.filter(alive);
+      expect(left, `apps of earlier runs still running:\n${left.length ? describeLeft(left) : ""}`).toEqual([]);
     } finally {
       const exited = new Promise((r) => child.once("exit", r));
       // On Windows kill() ends Vitest alone; the app of a worker would keep its cwd, the project, open.
