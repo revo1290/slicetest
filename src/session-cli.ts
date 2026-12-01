@@ -1,0 +1,352 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, openSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { parse } from "yaml";
+import { killProcessTree } from "./app.js";
+import { compatStart } from "./cli-run.js";
+import { CONFIG_NAMES, type SlicetestOptions } from "./config.js";
+import { formatReport, type RequestReport } from "./session-report.js";
+import { SESSION_ENV, type SessionSetup } from "./session.js";
+
+const ext = path.extname(fileURLToPath(import.meta.url));
+const testFile = fileURLToPath(new URL(`./session-file${ext}`, import.meta.url));
+const cliFile = fileURLToPath(new URL(`./cli${ext}`, import.meta.url));
+
+/** What `session start` leaves for the other session commands. */
+export interface SessionState {
+  url: string;
+  token: string;
+  app: string;
+  pid?: number;
+  config?: string;
+  log?: string;
+}
+
+export const SESSION_HELP = `Usage: slicetest session <command> [options]
+
+Starts the database, stubs, services and app as a run does and keeps them running,
+so each request reports what it did. Save the requests as a scenario when they're right.
+
+  start                         Start everything and return once the app is ready
+  request <METHOD> <path>       Send a request; prints the response and, for this request only,
+                                database changes, stub calls, SQL, mail and app output
+      --json <json>             JSON body          --form <a=1&b=2>  form body
+      --body <text>             raw body           -H, --header <Name: value> (repeat)
+      --auth                    bearer token from the \`auth\` issuer (--claims <json> for its claims)
+  stub <name> <METHOD> <path>   Answer these calls on a stub: --status <n> --json <json> | --body <text>,
+                                -H <Name: value>, --times <n>
+  make <table> [<json>]         Insert a row that fits the schema, with these columns (--count <n>)
+  db <table>                    Show a table's rows (--where <json>, --limit <n>), or --sql <query>
+  reset                         Empty the database (and seed), clear stubs and cookies, forget the requests
+  save <name>                   Write the steps since start / reset to scenarios/<name>.scenario.yaml
+                                (--out <file>, --force)
+  status                        Whether a session runs, and where
+  stop                          Stop everything
+
+Options:
+  -c, --config <file>  Config file (default: ${CONFIG_NAMES.join(" / ")} in the current directory)
+      --format json    Print what the command returns as JSON
+`;
+
+const OPTIONS = {
+  config: { type: "string", short: "c" },
+  json: { type: "string" },
+  form: { type: "string" },
+  body: { type: "string" },
+  header: { type: "string", short: "H", multiple: true },
+  auth: { type: "boolean" },
+  claims: { type: "string" },
+  status: { type: "string" },
+  times: { type: "string" },
+  count: { type: "string" },
+  where: { type: "string" },
+  limit: { type: "string" },
+  sql: { type: "string" },
+  out: { type: "string" },
+  force: { type: "boolean" },
+  format: { type: "string" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+/** Where the running session of the project at `root` is described. */
+export function sessionFile(root: string) {
+  return path.join(root, "node_modules", ".cache", "slicetest", "session.json");
+}
+
+/** `npx slicetest session …`. */
+export async function sessionCommand(argv: string[]) {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
+  } catch (e) {
+    throw new Error(`slicetest session: ${(e as Error).message} (see npx slicetest session --help)`);
+  }
+  const { values, positionals } = parsed;
+  const [command, ...args] = positionals;
+  if (values.help || !command) {
+    process.stdout.write(SESSION_HELP);
+    return;
+  }
+  if (values.format !== undefined && values.format !== "json" && values.format !== "text") throw new Error(`slicetest session: --format takes json or text, got "${values.format}"`);
+  const asJson = values.format === "json";
+  const configPath = values.config ? path.resolve(values.config) : CONFIG_NAMES.map((n) => path.resolve(n)).find((p) => existsSync(p));
+  if (!configPath || !existsSync(configPath)) throw new Error(`slicetest session: no config found${values.config ? ` at ${values.config}` : ""}. Run "npx slicetest init" to create ${CONFIG_NAMES[0]}, or pass --config <file>.`);
+  const root = path.dirname(configPath);
+  const print = (value: unknown, text: string) => process.stdout.write(asJson ? `${JSON.stringify(value, null, 2)}\n` : text);
+
+  if (command === "serve") return serveFromEnv(configPath);
+  if (command === "start") {
+    const state = await startSession(configPath);
+    print(state, `Session running. The app is at ${state.app}.\nSend requests with: npx slicetest session request GET /path\nStop it with: npx slicetest session stop\n`);
+    return;
+  }
+  if (command === "stop") {
+    const stopped = await stopSession(root);
+    print({ stopped }, stopped ? "Session stopped.\n" : "No session was running.\n");
+    return;
+  }
+
+  const state = await readState(root);
+  if (!state) throw new Error(`slicetest session: no session is running for ${path.relative(process.cwd(), configPath) || configPath}. Start one with: npx slicetest session start`);
+  const call = <T>(action: string, payload: Record<string, unknown> = {}) => control<T>(state, action, payload);
+
+  switch (command) {
+    case "status": {
+      const status = await call<{ url: string; app: string; stubs: Record<string, string>; steps: number }>("status");
+      const stubs = Object.entries(status.stubs).map(([n, u]) => `  stub ${n}: ${u}`);
+      print({ ...status, pid: state.pid, log: state.log }, `Session running (pid ${state.pid}). The app is at ${status.app}.\n${stubs.length ? `${stubs.join("\n")}\n` : ""}${status.steps} step(s) since start or the last reset. Log: ${state.log}\n`);
+      return;
+    }
+    case "request": {
+      const [method, target] = args;
+      if (!method || !target) throw new Error("slicetest session: request needs a method and a path, e.g. npx slicetest session request POST /polls --json '{\"title\":\"Tea?\"}'");
+      if ([values.json, values.form, values.body].filter((v) => v !== undefined).length > 1) throw new Error("slicetest session: give one body: --json, --form or --body");
+      const report = await call<RequestReport>("request", {
+        method,
+        path: target,
+        headers: headers(values.header),
+        ...(values.json !== undefined ? { json: json(values.json, "--json") } : {}),
+        ...(values.form !== undefined ? { form: values.form } : {}),
+        ...(values.body !== undefined ? { body: values.body } : {}),
+        ...(values.auth || values.claims ? { auth: values.claims ? json(values.claims, "--claims") : true } : {}),
+      });
+      print(report, formatReport(report));
+      if (!report.response) process.exitCode = 1;
+      return;
+    }
+    case "stub": {
+      const [name, method, route] = args;
+      if (!name || !method || !route) throw new Error("slicetest session: stub needs a stub name, a method and a path, e.g. npx slicetest session stub slack POST /hook --status 200");
+      if (values.json !== undefined && values.body !== undefined) throw new Error("slicetest session: give the reply one body: --json or --body");
+      const result = await call<{ stub: string; routes: string[] }>("stub", {
+        name,
+        method,
+        path: route,
+        status: values.status === undefined ? 200 : whole(values.status, "--status"),
+        ...(values.json !== undefined ? { body: json(values.json, "--json") } : values.body !== undefined ? { body: values.body } : {}),
+        ...(values.header?.length ? { headers: headers(values.header) } : {}),
+        ...(values.times !== undefined ? { times: whole(values.times, "--times") } : {}),
+      });
+      print(result, `Stub ${result.stub} answers: ${result.routes.join(", ")}\n`);
+      return;
+    }
+    case "make": {
+      const [table, rows] = args;
+      if (!table) throw new Error("slicetest session: make needs a table, e.g. npx slicetest session make polls '{\"title\":\"Tea?\"}'");
+      const result = await call<{ rows: unknown[] }>("make", { table, ...(rows !== undefined ? { rows: json(rows, "the row") } : {}), ...(values.count !== undefined ? { count: whole(values.count, "--count") } : {}) });
+      print(result, `${result.rows.map((r) => `${table}: ${JSON.stringify(r)}`).join("\n")}\n`);
+      return;
+    }
+    case "db": {
+      const [table] = args;
+      const result = await call<{ rows: unknown[] }>("db", {
+        ...(values.sql !== undefined ? { sql: values.sql } : { table }),
+        ...(values.where !== undefined ? { where: json(values.where, "--where") } : {}),
+        ...(values.limit !== undefined ? { limit: whole(values.limit, "--limit") } : {}),
+      });
+      print(result, result.rows.length ? `${result.rows.map((r) => JSON.stringify(r)).join("\n")}\n` : "(no rows)\n");
+      return;
+    }
+    case "reset": {
+      const result = await call("reset");
+      print(result, "Reset: the database is back to the migrated schema (and seed), stubs and cookies are cleared.\n");
+      return;
+    }
+    case "save": {
+      const [name] = args;
+      if (!name) throw new Error("slicetest session: save needs a name, e.g. npx slicetest session save polls-create");
+      const result = await call<{ file: string; run: string; summary: { requests: number; stubs: number; tables: string[]; unanswered: string[] } }>("save", { name, ...(values.out ? { out: path.resolve(values.out) } : {}), ...(values.force ? { force: true } : {}) });
+      const s = result.summary;
+      print(
+        result,
+        `Wrote ${path.relative(process.cwd(), result.file)}: ${s.requests} request(s), changes in ${s.tables.length ? s.tables.join(", ") : "no tables"}.\n` +
+          (s.unanswered.length ? `Calls no stub answered (see the file's header): ${s.unanswered.join(", ")}\n` : "") +
+          "Its expectations are what the app answered: review them before committing.\n" +
+          `Run it with: ${result.run}\n`,
+      );
+      return;
+    }
+    default:
+      throw new Error(`slicetest session: unknown command "${command}" (see npx slicetest session --help)`);
+  }
+}
+
+/** The worker side, run in this process: Vitest with the session's one test file. Resolves when the session ends. */
+export async function serveSession(configPath: string, options: SlicetestOptions, setup: SessionSetup) {
+  process.env[SESSION_ENV] = JSON.stringify(setup);
+  try {
+    const startVitest = compatStart(await import("vitest/node"));
+    const { slicetest } = await import("./vitest.js");
+    const vitest = await startVitest(
+      [],
+      { config: false, root: path.dirname(configPath), include: [testFile.replace(/\\/g, "/")], exclude: [], watch: false, run: true },
+      { plugins: [slicetest(options)] },
+    );
+    await vitest?.close();
+  } finally {
+    delete process.env[SESSION_ENV];
+  }
+}
+
+/** `session serve`: what `session start` runs in the background, with the setup in the environment. */
+async function serveFromEnv(configPath: string) {
+  const setup = JSON.parse(process.env[SESSION_ENV] ?? "null") as SessionSetup | null;
+  if (!setup) throw new Error("slicetest session: serve is run by `npx slicetest session start`");
+  const { include: _, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as SlicetestOptions & { include?: unknown };
+  await serveSession(configPath, options, setup);
+}
+
+/** Wait for the worker to listen, or for `ended` (the session stopped before it was ready). */
+export async function waitForSession(stateFile: string, ended: Promise<unknown>) {
+  let done = false;
+  ended.then(
+    () => (done = true),
+    () => (done = true),
+  );
+  for (;;) {
+    if (existsSync(stateFile)) {
+      try {
+        const state = JSON.parse(await readFile(stateFile, "utf8")) as { url?: string; app?: string };
+        if (state.url && state.app) return { url: state.url, app: state.app };
+      } catch {
+        // Partly written; read it again.
+      }
+    }
+    if (done) throw new Error("slicetest session: the session ended before the app was ready");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Send one control request; a failure comes back as an Error with the session's message. */
+export async function control<T = unknown>(state: Pick<SessionState, "url" | "token">, action: string, payload: Record<string, unknown> = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${state.url}/${action}`, { method: "POST", headers: { authorization: `Bearer ${state.token}`, "content-type": "application/json" }, body: JSON.stringify(payload) });
+  } catch (e) {
+    throw new Error(`slicetest session: the session at ${state.url} doesn't answer (${(e as Error).message}). Start it again with: npx slicetest session stop && npx slicetest session start`);
+  }
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error?.startsWith("slicetest") ? body.error : `slicetest session: ${action}: ${body.error ?? res.status}`);
+  return body as T;
+}
+
+/** Start the session in the background and return once its app is ready. */
+export async function startSession(configPath: string): Promise<SessionState> {
+  const root = path.dirname(configPath);
+  const file = sessionFile(root);
+  const running = await readState(root);
+  if (running && running.pid && alive(running.pid)) {
+    throw new Error(`slicetest session: a session is already running for this project (pid ${running.pid}, app at ${running.app}). Stop it first: npx slicetest session stop`);
+  }
+  const dir = path.dirname(file);
+  await mkdir(dir, { recursive: true });
+  const log = path.join(dir, "session.log");
+  const setup: SessionSetup = { stateFile: path.join(dir, "session-ready.json"), token: randomBytes(24).toString("hex"), configFile: configPath };
+  await rm(setup.stateFile, { force: true });
+  await rm(file, { force: true });
+  const out = openSync(log, "w");
+  let child;
+  try {
+    // Detached, so it outlives this command; its own process group, so `stop` can end what it started.
+    child = spawn(process.execPath, [cliFile, "session", "serve", "--config", configPath], {
+      cwd: root,
+      detached: true,
+      stdio: ["ignore", out, out],
+      env: { ...process.env, [SESSION_ENV]: JSON.stringify(setup) },
+      windowsHide: true,
+    });
+  } finally {
+    closeSync(out);
+  }
+  const ended = new Promise((resolve) => child.once("exit", resolve));
+  child.unref();
+  let ready;
+  try {
+    ready = await waitForSession(setup.stateFile, ended);
+  } catch (e) {
+    const tail = (await readFile(log, "utf8").catch(() => "")).trim().split("\n").slice(-60).join("\n");
+    throw new Error(`${(e as Error).message}. Its output (${log}):\n${tail}`);
+  }
+  const state: SessionState = { ...ready, token: setup.token, pid: child.pid, config: configPath, log };
+  await writeFile(file, `${JSON.stringify(state, null, 2)}\n`);
+  return state;
+}
+
+/** Stop the session of the project at `root`. False when none was running. */
+export async function stopSession(root: string) {
+  const state = await readState(root);
+  if (!state) return false;
+  await control(state, "stop").catch(() => {});
+  const pid = state.pid;
+  if (pid) {
+    const deadline = Date.now() + 60_000;
+    while (alive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+    if (alive(pid)) killProcessTree(pid);
+  }
+  await rm(sessionFile(root), { force: true });
+  return true;
+}
+
+async function readState(root: string): Promise<SessionState | undefined> {
+  try {
+    return JSON.parse(await readFile(sessionFile(root), "utf8")) as SessionState;
+  } catch {
+    return undefined;
+  }
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function json(text: string, what: string) {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (e) {
+    throw new Error(`slicetest session: ${what} isn't JSON (${(e as Error).message}): ${text}`);
+  }
+}
+
+function whole(text: string, what: string) {
+  if (!/^\d+$/.test(text)) throw new Error(`slicetest session: ${what} takes a whole number, got "${text}"`);
+  return Number(text);
+}
+
+function headers(list: string[] = []) {
+  return Object.fromEntries(
+    list.map((h) => {
+      const i = h.indexOf(":");
+      if (i <= 0) throw new Error(`slicetest session: --header takes "Name: value", got "${h}"`);
+      return [h.slice(0, i).trim(), h.slice(i + 1).trim()];
+    }),
+  );
+}

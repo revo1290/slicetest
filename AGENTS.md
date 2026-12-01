@@ -15,6 +15,7 @@ Guidance for coding agents (and humans) contributing to this repository. For wha
   - `init.ts` — `slicetest init` stack detection. `gen.ts` — `slicetest gen` scenarios from OpenAPI. `doctor.ts` — `slicetest doctor` environment checks (machine access goes through its `Probes`, so tests fake it).
   - `recording.ts` — recorded stubs (`upstream`, `SLICETEST_RECORD`).
   - `record.ts`, `record-session.ts`, `record-cli.ts` — `slicetest record`: the proxy and scenario builder, the one-scenario test file the session runs as, and the CLI side. `test/record-dist.mjs` checks the round trip against `dist/`.
+  - `session.ts`, `session-file.ts`, `session-cli.ts`, `session-report.ts` — `slicetest session`: the worker side (one long scenario serving a control URL; per-request reports from `Runtime.mark()` / `since()`; source changes by `watch.ts`'s rules), the test file it runs as, the CLI side (`start` runs `session serve` detached and writes `node_modules/.cache/slicetest/session.json`), and the report's type and text. `test/session-dist.mjs` checks start → request → save → stop → replay against `dist/`.
   - `watch.ts` — which changes in watch mode are the app's source (rerun after `build`) or need a new run; the plugin's `AppWatch` in `vitest.ts` drives it. `last-failed.ts` — the list behind `--failed`, written at the end of each run by `global-setup.ts`.
   - `ci.ts` — GitHub Actions annotations and job summary (failed YAML steps are collected from workers in a temp dir and printed by `global-setup.ts`).
   - `mail.ts` — the in-process SMTP server and MIME decoding behind `mail: true`.
@@ -33,7 +34,7 @@ npm ci
 npm run typecheck
 npm test            # unit tests + both example apps + services and MySQL fixtures (needs Docker or Podman, Atlas, Python)
 npx vitest run --project unit   # unit tests only
-npm run test:dist   # build, then run the examples and the CLI (record, init --run, --failed) against dist/
+npm run test:dist   # build, then run the examples and the CLI (record, session, init --run, --failed) against dist/
 npm run test:spring # the same scenarios against examples/spring-boot-api (needs JDK 21 and Maven)
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains and network; name the stacks you have, `npm run test:stacks -- django-stock go`)
 npm run test:comparison # examples/comparison: the JUnit + Testcontainers + WireMock suite and the slicetest one (with Podman, set DOCKER_HOST and TESTCONTAINERS_RYUK_DISABLED=true)

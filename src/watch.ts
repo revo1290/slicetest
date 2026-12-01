@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { ResolvedOptions } from "./config.js";
 
@@ -54,6 +55,33 @@ export function classifyChange(file: string, opts: Pick<ResolvedOptions, "root" 
   if (filter.outputs?.some((o) => same(o, abs) || inside(abs, o))) return undefined;
   if (filter.isTest(abs) || filter.isIgnored(abs)) return undefined;
   return { kind: "app" };
+}
+
+/**
+ * Modification times of the files under the app's directories, minus generated ones: `slicetest session`
+ * compares two of these instead of watching, so a request right after an edit can't arrive before the event.
+ */
+export async function sourceTimes(opts: Pick<ResolvedOptions, "root" | "app" | "services">, extra: string[] = []) {
+  const times = new Map<string, number>();
+  const walk = async (dir: string) => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    await Promise.all(
+      entries.map(async (e) => {
+        const file = path.join(dir, e.name);
+        if (e.isDirectory()) return GENERATED_DIRS.has(e.name) ? undefined : walk(file);
+        if (!e.isFile() || GENERATED_FILES.test(e.name)) return;
+        const info = await stat(file).catch(() => undefined);
+        if (info) times.set(file, info.mtimeMs);
+      }),
+    );
+  };
+  const one = async (file: string) => {
+    const info = await stat(file).catch(() => undefined);
+    if (info?.isDirectory()) return walk(file);
+    if (info) times.set(file, info.mtimeMs);
+  };
+  await Promise.all([...appDirs(opts), ...extra].map(one));
+  return times;
 }
 
 /**

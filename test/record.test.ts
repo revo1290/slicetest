@@ -68,3 +68,33 @@ test("a form request keeps repeated and bracketed fields, and replays as the sam
   expect(step.form).toEqual({ to: ["a", "b"], metadata: { order: "7" }, items: [{ sku: "s1" }], note: "hi" });
   expect(String(encodeForm(step.form))).toBe(body);
 });
+
+test("a session's arranged steps keep their place, made rows become captures, and calls a session route answered aren't stubbed twice", () => {
+  const uid = "u_8f3a91";
+  const routed = { ...call("POST", "/hook", 200, '{"ok":true}'), matched: true, fallback: false } as RecordedCall;
+  const { yaml } = buildScenario(
+    [
+      { step: { stub: "slack", on: "POST /hook", reply: { status: 200, body: { ok: true } } } },
+      { step: { make: "users", rows: { name: "Ann" } }, values: { "row.id": uid, "row.name": "Ann" } },
+      { ...x("POST", `/users/${uid}/polls`, 201, { id: 7 }, { title: "Tea?" }), headers: { "x-tenant": "t1" }, auth: { sub: "admin" } },
+    ],
+    { slack: [routed] },
+    { polls: { inserted: [{ id: 7 }], updated: [], deleted: [] } },
+    { name: "polls", tool: "session" },
+  );
+  expect(yaml).toMatch(/^# Saved with `npx slicetest session save` on /);
+  expect(parse(yaml).scenarios[0].steps).toEqual([
+    { stub: "slack", on: "POST /hook", reply: { status: 200, body: { ok: true } } },
+    { make: "users", rows: { name: "Ann" }, capture: { id: "row.id" } },
+    {
+      request: "POST /users/{{id}}/polls",
+      headers: { "x-tenant": "t1" },
+      auth: { sub: "admin" },
+      json: { title: "Tea?" },
+      expect: { status: 201, json: { id: 7 } },
+    },
+    { received: "slack", call: "POST /hook", times: 1 },
+    { changes: { polls: { inserted: 1 } } },
+  ]);
+  expect(() => parseScenarioFile(yaml, "polls.scenario.yaml")).not.toThrow();
+});

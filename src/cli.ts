@@ -17,6 +17,7 @@ const HELP = `Usage: slicetest [filters...] [options]
        slicetest gen [--spec <file>] [--out <dir>] [--uncovered] [--force]
        slicetest doctor [--config <file>]
        slicetest record [--out <file>] [--port <n>]
+       slicetest session start | request <METHOD> <path> | save <name> | stop | …
        slicetest import <file.har> [--stub <name>] [--upstream <url>]
        slicetest list [filters...] [--tag <tag>] [-t <pattern>] [--json]
 
@@ -29,6 +30,9 @@ app's OpenAPI spec; with --uncovered, only for those the last run didn't produce
 migrations, commands and spec files, and says what to fix.
 \`slicetest record\` starts everything and a proxy in front of the app: use the app
 through it (a browser, curl), press Enter, and get the session as a YAML scenario.
+\`slicetest session\` keeps everything running and reports what each request did
+(database changes, stub calls, SQL, app output); \`session save\` writes the requests
+as a scenario. See \`slicetest session --help\`.
 \`slicetest list\` shows the YAML scenarios (file, line, tags, steps) and which ones
 --tag / -t / filters select, without starting anything; --json for tools.
 \`slicetest import\` turns a HAR file (the browser's network panel: "Save all as
@@ -85,6 +89,11 @@ export interface CliConfig extends SlicetestOptions {
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  // Its own options: --json there is a request body, not list's switch.
+  if (argv[0] === "session") {
+    const { sessionCommand } = await import("./session-cli.js");
+    return sessionCommand(argv.slice(1));
+  }
   const { values, positionals } = parseCliArgs(argv);
   if (values.version) {
     process.stdout.write(`${await packageVersion()}\n`);
