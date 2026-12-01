@@ -1,25 +1,40 @@
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { runFixture } from "./run-fixture.js";
+import { alive, describeLeft } from "./processes.js";
+import { runFailingFixture, runFixture } from "./run-fixture.js";
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+const pidFile = path.join(import.meta.dirname, "fixtures/worker-leak/pid.log");
 
-// Windows ends a worker without a signal handler's chance to run; the taskkill path is covered elsewhere.
-test.skipIf(process.platform === "win32")("an app.scope: worker app doesn't outlive the run when Vitest ends its worker", async () => {
+async function expectGone(pid: number) {
+  for (let i = 0; i < 150 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+  const left = alive(pid);
+  const why = left ? describeLeft([pid]) : "";
+  if (left) process.kill(pid, "SIGKILL");
+  expect(left, `app process ${pid} was still running after the run:\n${why}`).toBe(false);
+}
+
+test("an app.scope: worker app doesn't outlive the run when Vitest ends its worker", async () => {
   const run = await runFixture("worker-leak");
   expect(run.tests.get("the app of a worker is running")?.status).toBe("passed");
-  const pid = Number(await readFile(path.join(import.meta.dirname, "fixtures/worker-leak/pid.log"), "utf8"));
-
-  for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
-  const left = alive(pid);
-  if (left) process.kill(pid, "SIGKILL");
-  expect(left, `app process ${pid} was still running after the run`).toBe(false);
+  await expectGone(Number(await readFile(pidFile, "utf8")));
 }, 60_000);
+
+test("an app.scope: worker app doesn't outlive a worker that is killed without running its handlers", async () => {
+  const output = await runFailingFixture("worker-leak", { SLICETEST_KILL_WORKER: "1" });
+  expect(output).toContain("Worker exited unexpectedly");
+  await expectGone(Number(await readFile(pidFile, "utf8")));
+}, 60_000);
+
+// Windows runners can't run Linux containers. Ryuk off, as with Podman: it would remove the container in its own time.
+test.skipIf(process.platform === "win32")("a container of an app.scope: worker run doesn't outlive a worker that is killed without running its handlers", async () => {
+  const output = await runFailingFixture("worker-containers", { TESTCONTAINERS_RYUK_DISABLED: "true" });
+  expect(output).toContain("Worker exited unexpectedly");
+  const id = (await readFile(path.join(import.meta.dirname, "fixtures/worker-containers/container.log"), "utf8")).trim();
+  const running = () => spawnSync("docker", ["inspect", "--format", "{{.State.Running}}", id], { encoding: "utf8" }).stdout.trim() === "true";
+  for (let i = 0; i < 150 && running(); i++) await new Promise((r) => setTimeout(r, 100));
+  const left = running();
+  if (left) spawnSync("docker", ["rm", "-f", id]);
+  expect(left, `container ${id} was still running after the run`).toBe(false);
+}, 120_000);

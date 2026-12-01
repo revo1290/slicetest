@@ -5,6 +5,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { ResolvedProcess } from "./config.js";
 import { onProcessExit } from "./exit.js";
+import { reaper } from "./reaper.js";
 
 type ProcessOptions = ResolvedProcess;
 
@@ -91,6 +92,7 @@ export class App {
   static async #start(opts: ProcessOptions, root: string, vars: Record<string, string>, key: string, fixedPort?: number) {
     // A restarted service keeps its port, so URLs already handed to other processes stay valid.
     const port = fixedPort ?? (await freePort());
+    const startedAt = Date.now();
     vars = { ...vars, [`${key}.port`]: String(port) };
     const env = opts.env ?? { PORT: `{{${key}.port}}`, ...("db.url" in vars ? { DATABASE_URL: "{{db.url}}" } : {}) };
     const child = spawn(interpolate(opts.command, vars, `${key}.command`), {
@@ -105,6 +107,11 @@ export class App {
     });
     const app = new App(child, port, key === "app" ? "app" : key.replace(/^service\./, "service "));
     running.add(app);
+    if (child.pid !== undefined) {
+      reaper.add({ kind: "app", id: String(child.pid), startedAt });
+      // A gone shell can't be walked to its children any more, and Windows may give its pid to another process.
+      if (WINDOWS) child.once("exit", () => reaper.delete("app", String(child.pid)));
+    }
     try {
       await app.#waitReady(opts);
       app.#listened = (await probePort(port, 0)) === "open";
@@ -208,6 +215,7 @@ export class App {
     if (WINDOWS) {
       if (!this.#exit) killTree(pid);
       await this.settle(KILL_GRACE_MS);
+      reaper.delete("app", String(pid));
       return;
     }
     if (!this.#exit) {
@@ -217,6 +225,7 @@ export class App {
       clearTimeout(timer);
     }
     killGroup(pid, "SIGKILL");
+    reaper.delete("app", String(pid));
   }
 
   /** Synchronous last resort for process exit. */

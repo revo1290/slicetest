@@ -3,6 +3,7 @@ import type { StartedTestContainer } from "testcontainers";
 import type { ContainerOptions } from "./config.js";
 import { configureContainerRuntime, loadContainers } from "./container-runtime.js";
 import { onProcessExit } from "./exit.js";
+import { reaper } from "./reaper.js";
 
 /**
  * A container the app depends on (Redis, a search engine, an S3 emulator),
@@ -25,6 +26,7 @@ export class Dependency {
     try {
       const dependency = new Dependency(name, await definition.start(), opts);
       running.add(dependency);
+      reaper.add({ kind: "container", id: dependency.container.getId(), dockerHost: process.env.DOCKER_HOST });
       return dependency;
     } catch (e) {
       throw new Error(`slicetest: container "${name}" (${opts.image}) didn't start: ${(e as Error).message}`);
@@ -62,6 +64,7 @@ export class Dependency {
   async stop() {
     running.delete(this);
     await this.container.stop();
+    reaper.delete("container", this.container.getId());
   }
 
   /** Synchronous removal for a worker exiting without tearing down (Ryuk is often off with Podman). */
