@@ -1,5 +1,6 @@
 import { waitBudget } from "./deadline.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import http2 from "node:http2";
 import { connect, createServer } from "node:net";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -94,7 +95,7 @@ export class App {
     const port = fixedPort ?? (await freePort());
     const startedAt = Date.now();
     vars = { ...vars, [`${key}.port`]: String(port) };
-    const env = opts.env ?? { PORT: `{{${key}.port}}`, ...("db.url" in vars ? { DATABASE_URL: "{{db.url}}" } : {}) };
+    const env = opts.env ?? { PORT: `{{${key}.port}}`, ...("db.url" in vars ? { DATABASE_URL: "{{db.url}}" } : {}), ...(key === "app" && "app.grpcPort" in vars ? { GRPC_PORT: "{{app.grpcPort}}" } : {}) };
     const child = spawn(interpolate(opts.command, vars, `${key}.command`), {
       shell: true,
       cwd: path.resolve(root, opts.cwd ?? "."),
@@ -259,6 +260,8 @@ export class App {
         }
         if ("log" in ready) {
           if (logSeen) return;
+        } else if ("grpc" in ready) {
+          if ((await http2Answers(this.port)) && !this.#exit) return;
         } else {
           try {
             const res = await fetch(this.url + ready.path, { signal: AbortSignal.timeout(1000) });
@@ -274,6 +277,22 @@ export class App {
       if (onLine) this.#listeners.delete(onLine);
     }
   }
+}
+
+/** The port completes an HTTP/2 handshake (the server's SETTINGS arrive), as a gRPC server's does once it serves. */
+function http2Answers(port: number) {
+  return new Promise<boolean>((resolve) => {
+    const session = http2.connect(`http://127.0.0.1:${port}`);
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      session.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), 1000);
+    session.once("remoteSettings", () => done(true));
+    session.once("error", () => done(false));
+    session.once("close", () => done(false));
+  });
 }
 
 /** Apps still running, killed synchronously if the worker exits without tearing down. */
@@ -350,7 +369,7 @@ function probePort(port: number, holdMs: number): Promise<"open" | "gone"> {
 /** Ports this process has handed out; the OS may offer one again before the app has bound it. */
 const handedOut = new Set<number>();
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   for (;;) {
     const port = await new Promise<number>((resolve, reject) => {
       const srv = createServer();

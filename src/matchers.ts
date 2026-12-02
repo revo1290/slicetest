@@ -3,17 +3,28 @@ import { Db, type Where } from "./db.js";
 import { setCookies, type HttpResponse, type SetCookie } from "./http.js";
 import { describeGraphQL } from "./graphql.js";
 import { schemaProblems } from "./schema.js";
-import { Stub, subset, type MatchOptions, type RecordedCall } from "./stub.js";
+import { Stub, subset, type GrpcMatchOptions, type MatchOptions, type RecordedCall } from "./stub.js";
+import type { GrpcResponse } from "./grpc-client.js";
+import { statusCode, statusName, type GrpcStatus } from "./grpc.js";
 import { timeline } from "./timeline.js";
 
-/** One expected call for `toHaveReceivedInOrder`: `[stub, method, path, match?]`. */
-export type OrderedCall = [stub: string, method: string, path: string | RegExp, match?: MatchOptions];
+/** One expected call for `toHaveReceivedInOrder`: `[stub, method, path, match?]`, or `[stub, "package.Service/Method", match?]` on a gRPC stub. */
+export type OrderedCall = [stub: string, method: string, path: string | RegExp, match?: MatchOptions] | [stub: string, grpcMethod: string, match?: GrpcMatchOptions];
 
 interface SlicetestMatchers<R = unknown> {
   /** The stub received at least one call matching `method path` (and `match`, if given). */
   toHaveReceived(method: string, path: string | RegExp, match?: MatchOptions): R;
+  /** A gRPC stub received a call of `package.Service/Method` (with `json` as a subset of the message, and `metadata`, if given). */
+  toHaveReceived(grpcMethod: string, match?: GrpcMatchOptions): R;
   /** The stub received exactly `n` calls matching `method path`. */
   toHaveReceivedTimes(n: number, method?: string, path?: string | RegExp, match?: MatchOptions): R;
+  /** A gRPC stub received exactly `n` calls of `package.Service/Method`. */
+  toHaveReceivedTimes(n: number, grpcMethod: string, match?: GrpcMatchOptions): R;
+  /**
+   * A gRPC response from `grpc.call()` has this status (`"OK"`, `"NOT_FOUND"`, or its code); the failure
+   * message shows the status message and the reply.
+   */
+  toHaveGrpcStatus(status: GrpcStatus): R;
   /**
    * On the scenario's `stub` accessor: the calls happened in this order, across stubs (other calls
    * may come in between): `expect(stub).toHaveReceivedInOrder([["stripe", "POST", "/v1/charges"], ["mail", "POST", "/send"]])`.
@@ -53,6 +64,7 @@ const MAX_SHOWN = 5;
 function describeCalls(calls: RecordedCall[]) {
   if (calls.length === 0) return "  (no calls)";
   const shown = calls.slice(-MAX_SHOWN).map((c) => {
+    if (c.grpc) return `  ${c.grpc.method}${c.body ? `  ${c.body.length > 200 ? `${c.body.slice(0, 200)}…` : c.body}` : ""}`;
     const q = c.query.size ? `?${c.query}` : "";
     if (c.graphql) return `  ${describeGraphQL(c.graphql)} (${c.method} ${c.path})  variables ${JSON.stringify(c.graphql.variables)}`;
     const body = c.body ? `  ${c.body.length > 200 ? `${c.body.slice(0, 200)}…` : c.body}` : "";
@@ -111,23 +123,34 @@ function describeResponses(responses: HttpResponse[]) {
     .join("\n");
 }
 
+/** `toHaveReceived(method, path, match)` or, on a gRPC stub, `toHaveReceived("pkg.Service/Method", match)`. */
+function grpcArgs(stub: Stub, method: string | undefined, path: unknown, match: unknown) {
+  if (!stub.proto || method === undefined || (path !== undefined && (typeof path === "string" || path instanceof RegExp))) return undefined;
+  if (match !== undefined) throw new TypeError(`slicetest: on gRPC stub "${stub.name}", write toHaveReceived("package.Service/Method", { json, metadata })`);
+  const m = method.replace(/^\//, "");
+  stub.proto.require(m, `expect(stub("${stub.name}"))`);
+  return { method: m, match: (path ?? {}) as GrpcMatchOptions };
+}
+
 expect.extend({
-  toHaveReceived(received: unknown, method: string, path: string | RegExp, match?: MatchOptions) {
+  toHaveReceived(received: unknown, method: string, path?: string | RegExp | GrpcMatchOptions, match?: MatchOptions) {
     assertStub(received);
-    const pass = received.calls(method, path, match).length > 0;
-    const cond = match && Object.keys(match).length ? ` with ${this.utils.stringify(match)}` : "";
+    const g = grpcArgs(received, method, path, match);
+    const pass = (g ? received.calls(g.method, g.match) : received.calls(method, path as string | RegExp, match)).length > 0;
+    const cond = g ? (Object.keys(g.match).length ? ` with ${this.utils.stringify(g.match)}` : "") : match && Object.keys(match).length ? ` with ${this.utils.stringify(match)}` : "";
     return {
       pass,
       message: () =>
-        `expected stub "${received.name}" ${pass ? "not " : ""}to have received ${method} ${path}${cond}\n` +
+        `expected stub "${received.name}" ${pass ? "not " : ""}to have received ${g ? g.method : `${method} ${path}`}${cond}\n` +
         `Calls received:\n${describeCalls(received.calls())}`,
     };
   },
 
-  toHaveReceivedTimes(received: unknown, n: number, method?: string, path?: string | RegExp, match?: MatchOptions) {
+  toHaveReceivedTimes(received: unknown, n: number, method?: string, path?: string | RegExp | GrpcMatchOptions, match?: MatchOptions) {
     assertStub(received);
-    const actual = received.calls(method, path, match).length;
-    const what = method ? `${method} ${path ?? "*"}` : "calls";
+    const g = grpcArgs(received, method, path, match);
+    const actual = (g ? received.calls(g.method, g.match) : received.calls(method, path as string | RegExp | undefined, match)).length;
+    const what = g ? g.method : method ? `${method} ${path ?? "*"}` : "calls";
     return {
       pass: actual === n,
       message: () =>
@@ -144,9 +167,14 @@ expect.extend({
     const startOf = (c: RecordedCall) => timeline.get(c)?.start ?? 0;
     let after = -Infinity;
     let failedAt = -1;
-    for (const [i, [name, method, path, match]] of expected.entries()) {
-      const next = stubOf(name)
-        .calls(method, path, match)
+    const callsOf = (entry: OrderedCall) => {
+      const [name, method, path, match] = entry as [string, string, string | RegExp | GrpcMatchOptions | undefined, MatchOptions | undefined];
+      const stub = stubOf(name);
+      const g = grpcArgs(stub, method, path, match);
+      return g ? stub.calls(g.method, g.match) : stub.calls(method, path as string | RegExp, match);
+    };
+    for (const [i, entry] of expected.entries()) {
+      const next = callsOf(entry)
         .map(startOf)
         .filter((t) => t > after)
         .sort((a, b) => a - b)[0];
@@ -160,8 +188,14 @@ expect.extend({
     const all = names
       .flatMap((n) => stubOf(n).calls().map((c) => ({ n, c })))
       .sort((a, b) => startOf(a.c) - startOf(b.c))
-      .map(({ n, c }) => `  ${n}: ${c.graphql ? describeGraphQL(c.graphql) : `${c.method} ${c.path}`}`);
-    const label = ([n, m, p, match]: OrderedCall) => `${n}: ${m} ${p}${match && Object.keys(match).length ? ` with ${JSON.stringify(match, (_, v) => (v instanceof RegExp ? String(v) : v))}` : ""}`;
+      .map(({ n, c }) => `  ${n}: ${c.grpc ? c.grpc.method : c.graphql ? describeGraphQL(c.graphql) : `${c.method} ${c.path}`}`);
+    const label = (entry: OrderedCall) => {
+      const [n, m, p, match] = entry as [string, string, unknown, unknown];
+      const json = (v: unknown) => JSON.stringify(v, (_, x) => (x instanceof RegExp ? String(x) : x));
+      if (p !== undefined && typeof p !== "string" && !(p instanceof RegExp)) return `${n}: ${m}${Object.keys(p as object).length ? ` with ${json(p)}` : ""}`;
+      if (p === undefined) return `${n}: ${m}`;
+      return `${n}: ${m} ${p}${match && Object.keys(match as object).length ? ` with ${json(match)}` : ""}`;
+    };
     return {
       pass: failedAt === -1,
       message: () =>
@@ -233,6 +267,26 @@ expect.extend({
       },
       actual: received?.status,
       expected: status,
+    };
+  },
+
+  toHaveGrpcStatus(received: GrpcResponse, status: GrpcStatus) {
+    if (!received || typeof received !== "object" || typeof received.code !== "number" || typeof received.method !== "string") {
+      throw new TypeError(`slicetest: toHaveGrpcStatus expects a response from grpc.call(), got ${this.utils.stringify(received)}`);
+    }
+    const want = statusCode(status, "toHaveGrpcStatus");
+    const pass = received.code === want;
+    return {
+      pass,
+      message: () => {
+        const reply = received.messages.length ? JSON.stringify(received.messages.length === 1 ? received.messages[0] : received.messages) : "(no message)";
+        return (
+          `expected ${received.method} ${this.isNot ? "not " : ""}to answer ${statusName(want)}, got ${received.status}${received.statusMessage ? `: ${received.statusMessage}` : ""}\n` +
+          `Reply:\n  ${reply.length > 1000 ? `${reply.slice(0, 1000)}…` : reply}`
+        );
+      },
+      actual: received.status,
+      expected: statusName(want),
     };
   },
 

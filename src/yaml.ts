@@ -49,12 +49,28 @@ export interface YamlScenario {
   steps: Step[];
 }
 
-export type Step = (StubStep | RequestStep | SubmitStep | InsertStep | MakeStep | ChaosStep | SqlStep | DbStep | ReceivedStep | ChangesStep | CheckpointStep | SetStep | OrderStep | LogStep | SnapshotStep | MailStep | UseStep) & {
+export type Step = (StubStep | RequestStep | GrpcStep | SubmitStep | InsertStep | MakeStep | ChaosStep | SqlStep | DbStep | ReceivedStep | ChangesStep | CheckpointStep | SetStep | OrderStep | LogStep | SnapshotStep | MailStep | UseStep) & {
   line: number;
   name?: string;
 };
 
 type GraphQLReply = { data?: unknown; errors?: (string | { message: string })[] };
+type GrpcReply = { message?: unknown; stream?: unknown[]; metadata?: Record<string, string>; trailers?: Record<string, string>; interval?: number; fail?: StubStep["fail"] };
+
+/** Call one of the app's gRPC methods (needs `grpc` in the config). */
+export interface GrpcStep {
+  grpc: string;
+  /** The request message as JSON (a list of messages for a client-streaming method). */
+  message?: unknown;
+  metadata?: Record<string, string>;
+  /** Deadline in milliseconds. Default 10000. */
+  timeout?: number;
+  /** `status` (default OK), `statusMessage`, `message` (a subset of the reply), `messages` (of a stream), `metadata`, `trailers`, `duration`. */
+  expect?: { status?: string | number; statusMessage?: unknown; message?: unknown; messages?: unknown[]; metadata?: Record<string, unknown>; trailers?: Record<string, unknown>; duration?: number | Record<string, unknown> };
+  capture?: Record<string, string>;
+  within?: number;
+  every?: number;
+}
 
 /** Run the steps of a `define:` entry. Values in `with` become variables inside it; what it captures is visible afterwards. */
 export interface UseStep {
@@ -64,15 +80,20 @@ export interface UseStep {
 
 export interface StubStep {
   stub: string;
-  /** METHOD /path; or `graphql` instead. */
+  /** METHOD /path; or `graphql` / `grpc` instead. */
   on?: string;
   /** A GraphQL operation name, answered at any path. */
   graphql?: string;
+  /** A gRPC method (`package.Service/Method`) of a gRPC stub. */
+  grpc?: string;
+  /** With `grpc`: answer with an error status, `UNAVAILABLE` or `{ status, message }`. */
+  fail?: string | number | { status: string | number; message?: string; metadata?: Record<string, string>; trailers?: Record<string, string> };
   when?: Conditions;
   /** `sse`: a streamed reply, a list of { event, data, id } (instead of `body`). */
   /** `file`: the body from a file relative to the scenario (.json / .yaml as JSON, with `{{call.*}}`; others as they are). */
-  reply?: { status?: number; headers?: Record<string, string>; body?: unknown; file?: string; sse?: { event?: string; data: unknown; id?: string }[] } & GraphQLReply;
-  sequence?: ({ status?: number; headers?: Record<string, string>; body?: unknown; file?: string; sse?: { event?: string; data: unknown; id?: string }[] } & GraphQLReply)[];
+  /** With `grpc`: `message` (or `stream`, a list of messages), `metadata`, `trailers`, `interval`, and `fail` to end a stream with an error. */
+  reply?: { status?: number; headers?: Record<string, string>; body?: unknown; file?: string; sse?: { event?: string; data: unknown; id?: string }[] } & GraphQLReply & GrpcReply;
+  sequence?: ({ status?: number; headers?: Record<string, string>; body?: unknown; file?: string; sse?: { event?: string; data: unknown; id?: string }[] } & GraphQLReply & GrpcReply)[];
   networkError?: boolean;
   times?: number;
   delay?: number;
@@ -89,6 +110,8 @@ export interface Conditions {
   body?: unknown;
   /** Subset of a GraphQL request's variables (with `graphql`). */
   variables?: unknown;
+  /** gRPC metadata (with `grpc`). */
+  metadata?: Record<string, unknown>;
 }
 
 export interface RequestStep {
@@ -158,7 +181,8 @@ export interface ChaosStep {
   chaos: string;
   failFirst?: number;
   errorRate?: number;
-  statuses?: number[];
+  /** HTTP codes, or gRPC statuses (`UNAVAILABLE`) for a gRPC stub. */
+  statuses?: (number | string)[];
   networkErrorRate?: number;
   latency?: number | [number, number];
   seed?: number;
@@ -187,6 +211,8 @@ export interface ReceivedStep {
   call?: string;
   /** A GraphQL operation name, instead of `call`. */
   graphql?: string;
+  /** A gRPC method (`package.Service/Method`), instead of `call`. */
+  grpc?: string;
   when?: Conditions;
   /** Exact number of matching calls. Default: at least one. */
   times?: number;
@@ -220,7 +246,8 @@ export interface LogStep {
  * `order: ["stripe POST /v1/charges", { stub: mail, call: POST /send, when: { json: { to: a@b.test } } }]`.
  */
 export interface OrderStep {
-  order: (string | { stub: string; call: string; when?: Conditions })[];
+  /** On a gRPC stub: `"billing billing.v1.Billing/Charge"` or `{ stub, grpc, when }`. */
+  order: (string | { stub: string; call?: string; grpc?: string; when?: Conditions })[];
   within?: number;
 }
 
@@ -263,13 +290,14 @@ export interface MailStep {
 }
 
 const KINDS = {
-  stub: ["on", "graphql", "when", "reply", "sequence", "networkError", "times", "delay", "optional"],
+  stub: ["on", "graphql", "grpc", "fail", "when", "reply", "sequence", "networkError", "times", "delay", "optional"],
   request: ["headers", "query", "json", "form", "multipart", "body", "graphql", "follow", "auth", "webhook", "concurrency", "expect", "capture", "within", "every", "timeout"],
   submit: ["form", "fields", "headers", "follow", "expect", "capture"],
   insert: ["rows", "capture"],
   sql: ["params", "expect", "capture", "within"],
   db: ["where", "orderBy", "expect", "capture", "within"],
-  received: ["call", "graphql", "when", "times", "within"],
+  received: ["call", "graphql", "grpc", "when", "times", "within"],
+  grpc: ["message", "metadata", "timeout", "expect", "capture", "within", "every"],
   changes: ["within", "ignore"],
   log: ["from", "within"],
   checkpoint: [],
@@ -284,12 +312,17 @@ const KINDS = {
 type Kind = keyof typeof KINDS;
 
 const EXPECT_KEYS: Record<string, string[]> = {
+  grpc: ["status", "statusMessage", "message", "messages", "metadata", "trailers", "duration"],
   request: ["status", "statuses", "headers", "json", "text", "queries", "schema", "duration", "cookies", "events"],
   submit: ["status", "headers", "json", "text", "schema", "duration", "cookies", "events"],
   sql: ["rows", "count"],
   db: ["rows", "count"],
 };
-const CONDITION_KEYS = ["query", "headers", "json", "form", "body", "variables"];
+const CONDITION_KEYS = ["query", "headers", "json", "form", "body", "variables", "metadata"];
+const GRPC_CONDITION_KEYS = ["json", "metadata"];
+const GRPC_REPLY_KEYS = ["message", "stream", "metadata", "trailers", "interval", "fail"];
+/** `package.Service/Method` */
+const GRPC_METHOD = /^\/?[\w.]+\/\w+$/;
 const WEBHOOK_KEYS = ["provider", "secret", "event", "stale", "invalidSignature", "url"];
 const WEBHOOK_PROVIDERS: readonly string[] = PROVIDERS;
 const MAIL_KEYS = ["to", "from", "subject", "text", "html"];
@@ -399,7 +432,8 @@ export function parseScenarioFile(text: string, file: string): YamlFile {
 function parseStep(node: unknown, fail: (node: unknown, msg: string) => never, lineOf: (node: unknown) => number): Step {
   if (!isMap(node)) return fail(node, "a step must be a mapping, e.g. `- request: GET /health`");
   const raw = node.toJSON() as Record<string, unknown>;
-  const kinds = (Object.keys(KINDS) as Kind[]).filter((k) => k in raw);
+  // `grpc:` is a step of its own (a call to the app), or the method of a stub / received step.
+  const kinds = (Object.keys(KINDS) as Kind[]).filter((k) => k in raw && !(k === "grpc" && ("stub" in raw || "received" in raw)));
   if (kinds.length !== 1) {
     fail(node, kinds.length === 0 ? `a step needs one of: ${Object.keys(KINDS).join(", ")}` : `a step can only be one of ${kinds.join(" / ")}`);
   }
@@ -444,17 +478,20 @@ function parseStep(node: unknown, fail: (node: unknown, msg: string) => never, l
     if (!Array.isArray(list) || list.length < 2) fail(at(kind), "`order:` lists at least two calls, e.g. [\"stripe POST /v1/charges\", \"mail POST /send\"]");
     for (const item of list as unknown[]) {
       if (typeof item === "string") {
-        if (!/^\S+\s+([A-Za-z]+|\*)\s+\/\S*$/.test(item)) fail(at(kind), `"${item}" should be "<stub> METHOD /path", e.g. "mail POST /send"`);
+        if (!/^\S+\s+([A-Za-z]+|\*)\s+\/\S*$/.test(item) && !/^\S+\s+\/?[\w.]+\/\w+$/.test(item)) fail(at(kind), `"${item}" should be "<stub> METHOD /path" (e.g. "mail POST /send"), or "<stub> package.Service/Method" for a gRPC stub`);
         continue;
       }
-      if (!item || typeof item !== "object" || Array.isArray(item)) fail(at(kind), "each `order` entry is \"<stub> METHOD /path\" or { stub, call, when }");
+      if (!item || typeof item !== "object" || Array.isArray(item)) fail(at(kind), "each `order` entry is \"<stub> METHOD /path\", { stub, call, when } or { stub, grpc, when }");
       const o = item as Record<string, unknown>;
-      for (const k of Object.keys(o)) if (!["stub", "call", "when"].includes(k)) fail(at(kind), `unknown key "${k}" in an order entry (allowed: stub, call, when)`);
+      for (const k of Object.keys(o)) if (!["stub", "call", "grpc", "when"].includes(k)) fail(at(kind), `unknown key "${k}" in an order entry (allowed: stub, call, grpc, when)`);
       if (typeof o.stub !== "string" || !o.stub) fail(at(kind), "an order entry needs `stub`");
-      if (typeof o.call !== "string" || !CALL.test(o.call)) fail(at(kind), `an order entry's \`call\` must look like "POST /path", got ${JSON.stringify(o.call)}`);
+      if ((o.call === undefined) === (o.grpc === undefined)) fail(at(kind), "an order entry needs one of `call` (POST /path) or `grpc` (package.Service/Method)");
+      if (o.grpc !== undefined && (typeof o.grpc !== "string" || !GRPC_METHOD.test(o.grpc))) fail(at(kind), `an order entry's \`grpc\` is a method such as billing.v1.Billing/Charge, got ${JSON.stringify(o.grpc)}`);
+      if (o.call !== undefined && (typeof o.call !== "string" || !CALL.test(o.call))) fail(at(kind), `an order entry's \`call\` must look like "POST /path", got ${JSON.stringify(o.call)}`);
       if (o.when !== undefined) {
         if (!o.when || typeof o.when !== "object" || Array.isArray(o.when)) fail(at(kind), "`when` in an order entry must be a mapping");
-        for (const k of Object.keys(o.when as object)) if (!CONDITION_KEYS.includes(k)) fail(at(kind), `unknown key "${k}" in when (allowed: ${CONDITION_KEYS.join(", ")})`);
+        const keys = o.grpc !== undefined ? GRPC_CONDITION_KEYS : CONDITION_KEYS.filter((k) => k !== "metadata");
+        for (const k of Object.keys(o.when as object)) if (!keys.includes(k)) fail(at(kind), `unknown key "${k}" in when (allowed: ${keys.join(", ")})`);
       }
     }
   } else if (kind === "set") {
@@ -505,14 +542,52 @@ function parseStep(node: unknown, fail: (node: unknown, msg: string) => never, l
       fail(at("expect"), "`expect.schema` is a JSON Schema, or a file such as openapi.yaml#/components/schemas/Poll");
     }
   }
-  keysOf("when", CONDITION_KEYS);
+  const grpcMethod = (kind === "stub" || kind === "received") && raw.grpc !== undefined;
+  keysOf("when", grpcMethod ? GRPC_CONDITION_KEYS : CONDITION_KEYS.filter((k) => k !== "metadata"));
+  if (raw.grpc !== undefined && (typeof raw.grpc !== "string" || !GRPC_METHOD.test(raw.grpc))) fail(at("grpc"), `\`grpc\` is a method written package.Service/Method, e.g. \`grpc: billing.v1.Billing/Charge\`; got ${JSON.stringify(raw.grpc)}`);
   if (raw.graphql !== undefined && kind !== "request" && (typeof raw.graphql !== "string" || !raw.graphql)) fail(at("graphql"), "`graphql` is the operation's name, e.g. `graphql: GetUser`");
   if ((raw.when as Record<string, unknown> | undefined)?.variables !== undefined && raw.graphql === undefined) fail(at("when"), "`when.variables` needs `graphql: <operation>`");
 
   switch (kind) {
     case "stub": {
-      if ((raw.on === undefined) === (raw.graphql === undefined)) fail(node, "a stub step needs one of `on` (e.g. `on: POST /hook`) or `graphql` (e.g. `graphql: GetUser`)");
+      if ([raw.on, raw.graphql, raw.grpc].filter((x) => x !== undefined).length !== 1) fail(node, "a stub step needs one of `on` (e.g. `on: POST /hook`), `graphql` (e.g. `graphql: GetUser`) or `grpc` (e.g. `grpc: billing.v1.Billing/Charge`)");
       call("on");
+      if (raw.grpc !== undefined) {
+        const answers = ["reply", "sequence", "networkError", "fail"].filter((k) => raw[k] !== undefined);
+        if (answers.length !== 1) fail(node, "a gRPC stub step needs exactly one of reply / sequence / fail / networkError");
+        const checkReply = (r: unknown, where: string) => {
+          if (!r || typeof r !== "object" || Array.isArray(r)) return fail(at(where), `each gRPC answer is a mapping such as { message: { id: ch_1 } }, { stream: [...] } or { fail: UNAVAILABLE }`);
+          for (const k of Object.keys(r)) if (!GRPC_REPLY_KEYS.includes(k)) fail(at(where), `unknown key "${k}" in a gRPC ${where} (allowed: ${GRPC_REPLY_KEYS.join(", ")})`);
+          const g = r as GrpcReply;
+          if (g.message !== undefined && g.stream !== undefined) fail(at(where), "a gRPC answer has `message` or `stream`, not both");
+          if (g.stream !== undefined && !Array.isArray(g.stream)) fail(at(where), "`stream` is a list of messages");
+          if (g.fail !== undefined && g.message !== undefined) fail(at(where), "a gRPC answer has `message` or `fail`, not both");
+          if (g.fail !== undefined) checkFail(g.fail, where);
+          if (g.interval !== undefined && !(typeof g.interval === "number" && g.interval >= 0)) fail(at(where), "`interval` is the milliseconds between the messages of `stream`");
+          for (const k of ["metadata", "trailers"] as const) {
+            const m = g[k];
+            if (m !== undefined && (!m || typeof m !== "object" || Array.isArray(m) || Object.values(m).some((v) => typeof v !== "string" && typeof v !== "number"))) fail(at(where), `\`${k}\` maps names to strings`);
+          }
+        };
+        const checkFail = (f: unknown, where: string) => {
+          const status = f && typeof f === "object" && !Array.isArray(f) ? (f as { status?: unknown }).status : f;
+          if (f && typeof f === "object" && !Array.isArray(f)) for (const k of Object.keys(f)) if (!["status", "message", "metadata", "trailers"].includes(k)) fail(at(where), `unknown key "${k}" in fail (allowed: status, message, metadata, trailers)`);
+          if (!((typeof status === "string" && (status.includes("{{") || /^[A-Z_]+$/i.test(status))) || (Number.isInteger(status) && (status as number) >= 1 && (status as number) <= 16))) {
+            fail(at(where), `\`fail\` is a gRPC status such as UNAVAILABLE or NOT_FOUND (or { status, message }), got ${JSON.stringify(f)}`);
+          }
+        };
+        if (raw.reply !== undefined) checkReply(raw.reply, "reply");
+        if (raw.fail !== undefined) checkFail(raw.fail, "fail");
+        if (raw.sequence !== undefined) {
+          if (!Array.isArray(raw.sequence) || raw.sequence.length === 0) fail(at("sequence"), "`sequence` must be a non-empty list of answers");
+          for (const r of raw.sequence as unknown[]) checkReply(r, "sequence");
+        }
+        number("times");
+        number("delay");
+        if (raw.optional !== undefined && typeof raw.optional !== "boolean") fail(at("optional"), "`optional` must be true or false");
+        break;
+      }
+      if (raw.fail !== undefined) fail(at("fail"), "`fail` answers a gRPC method with an error status: use it with `grpc: package.Service/Method`, or reply with an HTTP status");
       const answers = ["reply", "sequence", "networkError"].filter((k) => raw[k] !== undefined);
       if (answers.length !== 1) fail(node, "a stub step needs exactly one of reply / sequence / networkError");
       keysOf("reply", RESPONSE_KEYS);
@@ -607,13 +682,28 @@ function parseStep(node: unknown, fail: (node: unknown, msg: string) => never, l
     case "insert":
       if (!raw.rows || typeof raw.rows !== "object") fail(at("rows"), "an insert step needs `rows` (a mapping or a list of mappings)");
       break;
+    case "grpc": {
+      if (typeof raw.grpc !== "string" || !GRPC_METHOD.test(raw.grpc)) fail(at("grpc"), "`grpc:` is a method of the app written package.Service/Method, e.g. `grpc: orders.v1.Orders/PlaceOrder`");
+      const md = raw.metadata;
+      if (md !== undefined && (!md || typeof md !== "object" || Array.isArray(md) || Object.values(md).some((v) => typeof v !== "string" && typeof v !== "number"))) fail(at("metadata"), "`metadata` maps names to strings, e.g. { authorization: Bearer t }");
+      if (raw.timeout !== undefined && !(typeof raw.timeout === "number" && raw.timeout > 0)) fail(at("timeout"), "`timeout` must be a positive number of milliseconds");
+      if (raw.every !== undefined && !(typeof raw.every === "number" && raw.every > 0)) fail(at("every"), "`every` must be a positive number of milliseconds");
+      if (raw.every !== undefined && raw.within === undefined) fail(at("every"), "`every` sets the pause between attempts of a `within` step; add `within: <ms>`");
+      const e = raw.expect as Record<string, unknown> | undefined;
+      const st = e?.status;
+      if (st !== undefined && !((typeof st === "string" && (st.includes("{{") || /^[A-Z_]+$/i.test(st))) || (Number.isInteger(st) && (st as number) >= 0 && (st as number) <= 16))) {
+        fail(at("expect"), `\`expect.status\` is a gRPC status such as OK or NOT_FOUND (or its code), got ${JSON.stringify(st)}`);
+      }
+      if (e?.messages !== undefined && !Array.isArray(e.messages)) fail(at("expect"), "`expect.messages` is the list of reply messages of a stream");
+      break;
+    }
     case "chaos":
       for (const k of ["errorRate", "networkErrorRate"]) {
         if (raw[k] !== undefined && !(typeof raw[k] === "number" && raw[k] >= 0 && raw[k] <= 1)) fail(at(k), `\`${k}\` must be a number between 0 and 1`);
       }
       for (const k of ["failFirst", "seed"]) if (raw[k] !== undefined && !Number.isInteger(raw[k])) fail(at(k), `\`${k}\` must be a whole number`);
-      if (raw.statuses !== undefined && !(Array.isArray(raw.statuses) && raw.statuses.length > 0 && raw.statuses.every((s) => Number.isInteger(s) && s >= 400 && s <= 599))) {
-        fail(at("statuses"), "`statuses` must be a list of 4xx/5xx codes, e.g. [503]");
+      if (raw.statuses !== undefined && !(Array.isArray(raw.statuses) && raw.statuses.length > 0 && (raw.statuses.every((s) => Number.isInteger(s) && s >= 400 && s <= 599) || raw.statuses.every((s) => typeof s === "string" && /^[A-Z_]+$/i.test(s))))) {
+        fail(at("statuses"), "`statuses` must be a list of 4xx/5xx codes, e.g. [503], or of gRPC statuses for a gRPC stub, e.g. [UNAVAILABLE]");
       }
       {
         const l = raw.latency;
@@ -637,7 +727,7 @@ function parseStep(node: unknown, fail: (node: unknown, msg: string) => never, l
       break;
     case "received":
       call("call");
-      if (raw.call !== undefined && raw.graphql !== undefined) fail(node, "a received step takes `call` or `graphql`, not both");
+      if ([raw.call, raw.graphql, raw.grpc].filter((x) => x !== undefined).length > 1) fail(node, "a received step takes one of `call`, `graphql` or `grpc`");
       number("times");
       break;
     case "mail":

@@ -14,7 +14,7 @@ test("fills in defaults", () => {
 
 test.each([
   [{ app: { command: " " } }, "app.command is required"],
-  [{ app: { command: "x", ready: {} } }, "app.ready must be { path } or { log }"],
+  [{ app: { command: "x", ready: {} } }, "app.ready must be { path }, { log } or { grpc: true }"],
   [{ app: { command: "x", ready: { path: "health" } } }, 'must start with "/"'],
   [{ app: { command: "x", build: "" } }, 'app.build must be a command, e.g. "npm run build"'],
   [{ ...valid, services: { worker: { command: "x", build: ["make"] } } }, "services.worker.build must be a command"],
@@ -42,7 +42,7 @@ test.each([
   [{ ...valid, stub: ["slack"] }, 'unknown key stub; did you mean "stubs"?'],
   [{ ...valid, strictstubs: true }, 'unknown key strictstubs; did you mean "strictStubs"?'],
   [{ ...valid, servers: {} }, 'unknown key servers; did you mean "services"?'],
-  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, services, containers, mail, offline, strictStubs, workers, auth, include)"],
+  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, grpc, services, containers, mail, offline, strictStubs, workers, auth, include)"],
   [{ app: { command: "x", readytimeout: 5 } }, 'unknown key app.readytimeout; did you mean "readyTimeout"?'],
   [{ ...valid, db: { migrations: { sql: "a.sql" } } }, 'unknown key db.migrations; did you mean "migrate"?'],
   [{ ...valid, stubs: [{ name: "gh", host: ["api.github.com"] }] }, 'unknown key stubs.gh.host; did you mean "hosts"?'],
@@ -54,6 +54,16 @@ test.each([
   [{ ...valid, http: { headers: { accept: 1 } } }, "http.headers maps header names to strings"],
   [{ ...valid, http: { follow: "yes" } }, 'http.follow must be true or false, got "yes"'],
   [{ ...valid, http: { timout: 5 } }, 'unknown key http.timout; did you mean "timeout"?'],
+  [{ app: { command: "x", ready: { grpc: "yes" } } }, "app.ready.grpc must be true"],
+  [{ ...valid, grpc: "orders.proto" }, 'grpc must be { proto, include }, e.g. { proto: "protos/billing/v1/billing.proto" }'],
+  [{ ...valid, grpc: { proto: [] } }, "grpc.proto must be a .proto file or a list of them, got []"],
+  [{ ...valid, grpc: { proto: "a.proto", include: "protos" } }, 'grpc.include must be a list of directories, e.g. ["protos"], got "protos"'],
+  [{ ...valid, grpc: { proto: "a.proto", separatePort: "yes" } }, 'grpc.separatePort must be true or false, got "yes"'],
+  [{ ...valid, grpc: { proto: "a.proto", minCoverage: 120 } }, "grpc.minCoverage must be a percentage between 0 and 100"],
+  [{ ...valid, grpc: { protos: "a.proto" } }, 'unknown key grpc.protos; did you mean "proto"?'],
+  [{ ...valid, stubs: [{ name: "billing", grpc: { proto: "b.proto", includes: [] } }] }, 'unknown key stubs.billing.grpc.includes; did you mean "include"?'],
+  [{ ...valid, stubs: [{ name: "billing", grpc: {} }] }, "stubs.billing.grpc.proto must be a .proto file or a list of them"],
+  [{ ...valid, stubs: [{ name: "billing", grpc: { proto: "b.proto" }, openapi: "b.yaml" }] }, 'stub "billing": a stub is either gRPC (grpc) or HTTP (openapi), not both'],
 ])("rejects %j", (opts, message) => {
   expect(() => resolveOptions(opts as SlicetestOptions, "/")).toThrow(message);
 });
@@ -114,6 +124,16 @@ test("db.server defaults to SLICETEST_DB_SERVER, then auto; the variable applies
     if (saved === undefined) delete process.env.SLICETEST_DB_SERVER;
     else process.env.SLICETEST_DB_SERVER = saved;
   }
+});
+
+test("gRPC: proto files as lists, the app waits for HTTP/2 on its own port, autoReply answers from the .proto", () => {
+  const o = resolveOptions({ ...valid, grpc: { proto: "protos/orders.proto" }, stubs: [{ name: "billing", grpc: { proto: ["a.proto", "b.proto"], include: ["protos"] }, autoReply: true }, "mail"] }, "/");
+  expect(o.grpc).toEqual({ stubs: { billing: { proto: ["a.proto", "b.proto"], include: ["protos"] } }, app: { proto: ["protos/orders.proto"], include: [], separatePort: false } });
+  expect(o.app.ready).toEqual({ grpc: true });
+  const apart = resolveOptions({ ...valid, grpc: { proto: "o.proto", separatePort: true, minCoverage: 50 } }, "/");
+  expect(apart.app.ready).toEqual({ path: "/" });
+  expect(apart.grpc.app).toEqual({ proto: ["o.proto"], include: [], separatePort: true, minCoverage: 50 });
+  expect(resolveOptions(valid, "/").grpc).toEqual({ stubs: {} });
 });
 
 test("intercepted hosts are mapped to their stub, in lower case", () => {

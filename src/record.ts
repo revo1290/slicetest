@@ -141,15 +141,23 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
   for (const [stub, list] of Object.entries(calls)) {
     const groups = new Map<string, RecordedCall[]>();
     for (const c of list) {
-      if (!c.response || c.response.status === 501) {
-        unanswered.push(`${stub}: ${c.method} ${c.path}`);
+      if (!answered(c)) {
+        unanswered.push(`${stub}: ${c.grpc ? `gRPC ${c.grpc.method}` : `${c.method} ${c.path}`}`);
         continue;
       }
       if (c.matched && !c.fallback) continue;
-      const key = `${c.method} ${c.path}`;
+      const key = c.grpc ? `gRPC ${c.grpc.method}` : `${c.method} ${c.path}`;
       groups.set(key, [...(groups.get(key) ?? []), c]);
     }
     for (const [on, group] of groups) {
+      if (group[0]!.grpc) {
+        const answers = group.map((c) => grpcAnswer(c.grpc!));
+        const same = answers.every((a) => JSON.stringify(a) === JSON.stringify(answers[0]));
+        const only = answers[0]!;
+        steps.push({ stub, grpc: group[0]!.grpc.method, ...(!same ? { sequence: answers } : "fail" in only && !("stream" in only) ? { fail: only.fail } : { reply: only }) });
+        stubRoutes++;
+        continue;
+      }
       const replies = group.map((c) => ({ status: c.response!.status, ...(c.response!.body ? { body: parse(c.response!.body, c.response!.headers["content-type"]) } : {}) }));
       const same = replies.every((r) => JSON.stringify(r) === JSON.stringify(replies[0]));
       steps.push({ stub, on, ...(same ? { reply: replies[0] } : { sequence: replies }) });
@@ -210,8 +218,8 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
 
   for (const [stub, list] of Object.entries(calls)) {
     const byCall = new Map<string, number>();
-    for (const c of list) if (c.response && c.response.status !== 501) byCall.set(`${c.method} ${c.path}`, (byCall.get(`${c.method} ${c.path}`) ?? 0) + 1);
-    for (const [call, times] of byCall) steps.push({ received: stub, call, times });
+    for (const c of list) if (answered(c)) byCall.set(c.grpc ? `gRPC ${c.grpc.method}` : `${c.method} ${c.path}`, (byCall.get(c.grpc ? `gRPC ${c.grpc.method}` : `${c.method} ${c.path}`) ?? 0) + 1);
+    for (const [call, times] of byCall) steps.push(call.startsWith("gRPC ") ? { received: stub, grpc: call.slice(5), times } : { received: stub, call, times });
   }
 
   const tables = Object.keys(changes);
@@ -244,6 +252,20 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
   return { yaml, summary };
 }
 
+/** A gRPC stub answers every call with HTTP 200: one no route matched is the UNIMPLEMENTED it sent instead. */
+function answered(c: RecordedCall) {
+  if (c.grpc) return c.matched && c.grpc.status !== undefined;
+  return !!c.response && c.response.status !== 501;
+}
+
+/** A recorded gRPC answer as a YAML one: `message` or `stream`, and `fail` for an error status. */
+function grpcAnswer(g: NonNullable<RecordedCall["grpc"]>) {
+  const replies = g.replies ?? [];
+  const body = g.serverStreaming || replies.length > 1 ? { stream: replies } : replies.length ? { message: replies[0] } : {};
+  const fail = g.status && g.status !== "OK" ? { fail: g.statusMessage ? { status: g.status, message: g.statusMessage } : g.status } : {};
+  return { ...body, ...fail } as { message?: unknown; stream?: unknown[]; fail?: unknown };
+}
+
 function parse(text: string, contentType: string | undefined): unknown {
   if (/json/i.test(contentType ?? "")) {
     try {
@@ -256,7 +278,7 @@ function parse(text: string, contentType: string | undefined): unknown {
 }
 
 /** Dates and UUIDs change from run to run: expect their type instead of their value. */
-function loosen(value: unknown): unknown {
+export function loosen(value: unknown): unknown {
   const walk = (v: unknown): unknown => {
     if (v === "[date]" || v === "[uuid]") return { $type: "string" };
     if (Array.isArray(v)) return v.map(walk);

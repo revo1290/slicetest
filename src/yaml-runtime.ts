@@ -16,7 +16,9 @@ import path from "node:path";
 import { isIPv4, isIPv6 } from "node:net";
 import { graphqlErrors } from "./graphql.js";
 import { schemaProblems } from "./schema.js";
-import { sse, type MatchOptions, type RecordedCall, type RouteBuilder, type ServerSentEvent, type StubResponse } from "./stub.js";
+import { sse, type ChaosOptions, type GrpcAnswer, type GrpcMatchOptions, type MatchOptions, type RecordedCall, type RouteBuilder, type ServerSentEvent, type StubResponse } from "./stub.js";
+import type { GrpcResponse } from "./grpc-client.js";
+import type { GrpcStatus } from "./grpc.js";
 import { lookup, scenarioTitle, type ChangeSpec, type Conditions, type FilePart, type Step, type YamlFile, type YamlScenario } from "./yaml.js";
 import type { SubmitOptions } from "./form.js";
 
@@ -56,7 +58,7 @@ async function runSteps(doc: YamlFile, sc: YamlScenario, steps: Step[], ctx: Sce
       await retry(
         "within" in step && !("log" in step) && !("mail" in step) ? step.within : undefined,
         () => runStep(step, ctx, vars, doc.path ? path.dirname(doc.path) : undefined),
-        "request" in step ? (step.every ?? 200) : 50,
+        "request" in step || isGrpcCall(step) ? (step.every ?? 200) : 50,
       );
     } catch (e) {
       const label = step.name ?? describeStep(step);
@@ -79,8 +81,9 @@ function describeStep(step: Step) {
   if ("use" in step) return `use ${step.use}`;
   if ("submit" in step) return step.submit === true ? "submit" : `submit ${JSON.stringify(step.submit)}`;
   if ("request" in step) return step.concurrency ? `${step.request} ×${step.concurrency}` : step.request;
-  if ("stub" in step) return `stub ${step.stub} ${step.on ?? `GraphQL ${step.graphql}`}`;
-  if ("received" in step) return `received ${step.received}${step.call ? ` ${step.call}` : step.graphql ? ` GraphQL ${step.graphql}` : ""}`;
+  if ("stub" in step) return `stub ${step.stub} ${step.on ?? (step.grpc !== undefined ? `gRPC ${step.grpc}` : `GraphQL ${step.graphql}`)}`;
+  if ("received" in step) return `received ${step.received}${step.call ? ` ${step.call}` : step.graphql ? ` GraphQL ${step.graphql}` : step.grpc ? ` gRPC ${step.grpc}` : ""}`;
+  if (isGrpcCall(step)) return `gRPC ${step.grpc}`;
   if ("insert" in step) return `insert ${step.insert}`;
   if ("make" in step) return `make ${step.make}`;
   if ("chaos" in step) return `chaos ${step.chaos}`;
@@ -88,7 +91,7 @@ function describeStep(step: Step) {
   if ("changes" in step) return "changes";
   if ("checkpoint" in step) return "checkpoint";
   if ("set" in step) return `set ${Object.keys(step.set).join(", ")}`;
-  if ("order" in step) return `order ${step.order.map((o) => (typeof o === "string" ? o : `${o.stub} ${o.call}`)).join(" → ")}`;
+  if ("order" in step) return `order ${step.order.map((o) => (typeof o === "string" ? o : `${o.stub} ${o.call ?? o.grpc}`)).join(" → ")}`;
   if ("snapshot" in step) return "snapshot";
   if ("mail" in step) return `mail${Object.entries(step.mail).map(([k, v]) => ` ${k}: ${JSON.stringify(v)}`).join(",")}`;
   if ("log" in step) return `log ${step.from ? `from ${step.from} ` : ""}/${step.log}/`;
@@ -117,7 +120,9 @@ async function runStep(step: Step, ctx: ScenarioContext, vars: Vars, base?: stri
   if ("use" in step) throw new Error("slicetest: use steps are expanded by runSteps");
   if ("order" in step) {
     const calls = step.order.map((o): OrderedCall => {
-      const [name, call, when] = typeof o === "string" ? [o.slice(0, o.search(/\s/)), o.slice(o.search(/\s/)).trim(), undefined] : [o.stub, o.call, o.when];
+      const [name, call, when] = typeof o === "string" ? [o.slice(0, o.search(/\s/)), o.slice(o.search(/\s/)).trim(), undefined] : [o.stub, o.call ?? o.grpc!, o.when];
+      // "<stub> package.Service/Method": one word after the stub's name.
+      if (typeof o === "string" ? !/\s/.test(call) : o.grpc !== undefined) return [name, interpolate(call, vars) as string, conditions(when, vars) as GrpcMatchOptions];
       const [method, p] = splitCall(interpolate(call, vars) as string);
       return [name, method, p, conditions(when, vars)];
     });
@@ -184,6 +189,28 @@ async function runStep(step: Step, ctx: ScenarioContext, vars: Vars, base?: stri
         } else check(rows, want, vars, `${kind} rows of ${table}`);
       }
     }
+    return;
+  }
+
+  if ("stub" in step && step.grpc !== undefined) {
+    let route = ctx.stub(step.stub).grpc(interpolate(step.grpc, vars) as string, conditions(step.when, vars) as GrpcMatchOptions);
+    if (step.times !== undefined) route = route.times(step.times);
+    if (step.delay !== undefined) route = route.delay(step.delay);
+    if (step.optional) route = route.optional();
+    if (step.networkError) {
+      route.networkError();
+      return;
+    }
+    const answers = step.sequence ?? [step.fail !== undefined ? { fail: step.fail } : (step.reply ?? {})];
+    // Without {{call.…}} an answer is fixed now, so stub.grpc() checks it against the .proto before the app calls.
+    if (!JSON.stringify(answers).includes("{{call.")) {
+      const fixed = answers.map((a) => grpcAnswer(interpolate(a, vars)));
+      if (fixed.length === 1) route.answer(fixed[0]!);
+      else route.replySequence(fixed);
+      return;
+    }
+    let n = 0;
+    route.answer((call) => grpcAnswer(interpolate(answers[Math.min(n++, answers.length - 1)], { ...vars, call: callVars(call) })));
     return;
   }
 
@@ -300,7 +327,18 @@ async function runStep(step: Step, ctx: ScenarioContext, vars: Vars, base?: stri
 
   if ("chaos" in step) {
     const { chaos, name: _, ...opts } = step as typeof step & { name?: string };
-    ctx.stub(chaos).chaos(opts);
+    ctx.stub(chaos).chaos(opts as ChaosOptions);
+    return;
+  }
+
+  if (isGrpcCall(step)) {
+    const metadata = interpolate(step.metadata, vars) as Record<string, unknown> | undefined;
+    const res = await ctx.grpc.call(interpolate(step.grpc, vars) as string, interpolate(step.message ?? {}, vars), {
+      metadata: metadata && Object.fromEntries(Object.entries(metadata).map(([k, v]) => [k, String(v)])),
+      ...(step.timeout !== undefined ? { timeout: step.timeout } : {}),
+    });
+    verifyGrpc(res, step.expect, vars);
+    capture(step.capture, { status: res.status, code: res.code, statusMessage: res.statusMessage, message: res.message, messages: res.messages, metadata: res.metadata, trailers: res.trailers }, vars);
     return;
   }
 
@@ -328,8 +366,15 @@ async function runStep(step: Step, ctx: ScenarioContext, vars: Vars, base?: stri
   }
 
   // received
-  const [method, path] = step.call ? splitCall(step.call) : [undefined, undefined];
   const stub = ctx.stub(step.received);
+  if (step.grpc !== undefined) {
+    const m = interpolate(step.grpc, vars) as string;
+    const match = conditions(step.when, vars) as GrpcMatchOptions;
+    if (step.times === undefined) expect(stub).toHaveReceived(m, match);
+    else expect(stub).toHaveReceivedTimes(step.times, m, match);
+    return;
+  }
+  const [method, path] = step.call ? splitCall(step.call) : [undefined, undefined];
   const { variables, ...match } = conditions(step.when, vars) as MatchOptions & { variables?: unknown };
   if (step.graphql !== undefined) match.graphql = { operation: interpolate(step.graphql, vars) as string, variables };
   const p = path && (interpolate(path, vars) as string);
@@ -402,7 +447,37 @@ function callVars(call: RecordedCall) {
     form: call.form,
     body: call.body,
     variables: call.graphql?.variables,
+    metadata: call.grpc?.metadata,
   };
+}
+
+/** A `grpc:` step calls the app; `grpc:` on a stub or received step names a stub's method. */
+function isGrpcCall(step: Step): step is Extract<Step, { grpc: string; message?: unknown }> {
+  return "grpc" in step && !("stub" in step) && !("received" in step);
+}
+
+/** A YAML gRPC answer: `fail` also takes `{ status, message, metadata, trailers }`. */
+function grpcAnswer(raw: unknown): GrpcAnswer {
+  const { fail, ...rest } = raw as GrpcAnswer & { fail?: unknown };
+  if (!fail || typeof fail !== "object") return { ...rest, ...(fail !== undefined ? { fail: fail as GrpcAnswer["fail"] } : {}) };
+  const { status, message, metadata, trailers } = fail as { status: GrpcAnswer["fail"] & {}; message?: string; metadata?: Record<string, string>; trailers?: Record<string, string> };
+  return { ...rest, fail: { status: status as never, message }, ...(metadata ? { metadata: { ...rest.metadata, ...metadata } } : {}), ...(trailers ? { trailers: { ...rest.trailers, ...trailers } } : {}) };
+}
+
+function verifyGrpc(res: GrpcResponse, e: { status?: string | number; statusMessage?: unknown; message?: unknown; messages?: unknown[]; metadata?: Record<string, unknown>; trailers?: Record<string, unknown>; duration?: number | Record<string, unknown> } | undefined, vars: Vars) {
+  // An error status is the app's exception: only a scenario that expects it passes.
+  expect(res).toHaveGrpcStatus((interpolate(e?.status, vars) as GrpcStatus | undefined) ?? "OK");
+  const what = `gRPC ${res.method}`;
+  if (e?.statusMessage !== undefined) check(res.statusMessage, e.statusMessage, vars, `${what} status message`);
+  if (e?.message !== undefined) check(res.message, e.message, vars, `${what} reply`);
+  if (e?.messages !== undefined) check(res.messages, e.messages, vars, `${what} reply messages`);
+  if (e?.metadata !== undefined) check(res.metadata, e.metadata, vars, `${what} metadata`);
+  if (e?.trailers !== undefined) check(res.trailers, e.trailers, vars, `${what} trailers`);
+  if (e?.duration !== undefined) {
+    const want = interpolate(e.duration, vars);
+    if (typeof want === "number" && res.durationMs > want) throw new Error(`${what}: expected an answer within ${want}ms, took ${res.durationMs}ms`);
+    if (typeof want !== "number") check(res.durationMs, want, vars, `${what} response time (${res.durationMs}ms)`);
+  }
 }
 
 interface PreparedReply {

@@ -137,6 +137,50 @@ scenarios:
         times: 1
         within: 100
         capture: { link: links.0 }
+      - stub: billing
+        grpc: billing.v1.Billing/Charge
+        when: { json: { amount: 1 }, metadata: { authorization: { $regex: "^Bearer" } } }
+        reply: { message: { id: "{{call.json.customerId}}" }, metadata: { x-id: "1" }, trailers: { x-t: "2" } }
+        times: 1
+        delay: 5
+        optional: true
+      - stub: billing
+        grpc: billing.v1.Billing/WatchCharge
+        reply: { stream: [{ status: PENDING }], interval: 10, fail: { status: UNAVAILABLE, message: lost } }
+      - stub: billing
+        grpc: billing.v1.Billing/Refund
+        fail: { status: NOT_FOUND, message: no such charge, metadata: { a: b }, trailers: { c: d } }
+      - stub: billing
+        grpc: /billing.v1.Billing/Refund
+        fail: UNAVAILABLE
+      - stub: billing
+        grpc: billing.v1.Billing/Charge
+        sequence: [{ fail: 14 }, { message: { id: a } }]
+      - stub: billing
+        grpc: billing.v1.Billing/Charge
+        networkError: true
+      - chaos: billing
+        statuses: [UNAVAILABLE, INTERNAL]
+      - grpc: orders.v1.Orders/PlaceOrder
+        message: { amount: 1 }
+        metadata: { authorization: Bearer t, x-n: 1 }
+        timeout: 1000
+        expect: { status: OK, statusMessage: "", message: { id: { $type: string } }, messages: [{}], metadata: { a: b }, trailers: { c: d }, duration: 500 }
+        capture: { orderId: message.id }
+        within: 100
+        every: 10
+        name: place
+      - grpc: orders.v1.Orders/GetOrder
+        expect: { status: NOT_FOUND, duration: { $lt: 100 } }
+      - received: billing
+        grpc: billing.v1.Billing/Charge
+        when: { json: { amount: 1 }, metadata: { authorization: Bearer t } }
+        times: 1
+        within: 100
+      - order:
+          - billing billing.v1.Billing/Charge
+          - { stub: billing, grpc: billing.v1.Billing/Refund, when: { json: { chargeId: a }, metadata: { a: b } } }
+          - mail POST /send
 `;
 
 test("the schema and the parser both accept every documented step and option", () => {
@@ -173,6 +217,26 @@ test.each([
   ["a reply with both body and sse", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        on: GET /\n        reply: { body: x, sse: [{ data: y }] }\n"],
   ["an sse event without data", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        on: GET /\n        reply: { sse: [{ event: start }] }\n"],
   ["statuses on submit", "scenarios:\n  - name: a\n    steps:\n      - submit: Go\n        expect: { statuses: { 200: 1 } }\n"],
+  ["a stub with both on and grpc", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        on: POST /x\n        grpc: a.B/C\n        reply: { message: {} }\n"],
+  ["an HTTP reply on a gRPC stub step", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: a.B/C\n        reply: { status: 200 }\n"],
+  ["a gRPC reply on an HTTP stub step", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        on: POST /x\n        reply: { message: {} }\n"],
+  ["fail on an HTTP stub step", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        on: POST /x\n        fail: UNAVAILABLE\n"],
+  ["a gRPC stub step with both reply and fail", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: a.B/C\n        reply: { message: {} }\n        fail: UNAVAILABLE\n"],
+  ["a gRPC stub step without an answer", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: a.B/C\n"],
+  ["a gRPC reply with both message and stream", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: a.B/C\n        reply: { message: {}, stream: [] }\n"],
+  ["a gRPC fail that isn't a status", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: a.B/C\n        fail: { status: 99 }\n"],
+  ["an unknown key in a gRPC fail", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: a.B/C\n        fail: { status: UNAVAILABLE, reason: x }\n"],
+  ["a metadata condition on an HTTP stub", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        on: POST /x\n        when: { metadata: { a: b } }\n        reply: {}\n"],
+  ["a query condition on a gRPC stub", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: a.B/C\n        when: { query: { a: b } }\n        reply: { message: {} }\n"],
+  ["a gRPC method that isn't package.Service/Method", "scenarios:\n  - name: a\n    steps:\n      - stub: s\n        grpc: Charge\n        reply: { message: {} }\n"],
+  ["received with both call and grpc", "scenarios:\n  - name: a\n    steps:\n      - received: s\n        call: POST /x\n        grpc: a.B/C\n"],
+  ["an unknown expect key on a grpc step", "scenarios:\n  - name: a\n    steps:\n      - grpc: a.B/C\n        expect: { json: {} }\n"],
+  ["an unknown key on a grpc step", "scenarios:\n  - name: a\n    steps:\n      - grpc: a.B/C\n        body: {}\n"],
+  ["a grpc step expecting a status that isn't one", "scenarios:\n  - name: a\n    steps:\n      - grpc: a.B/C\n        expect: { status: 404 }\n"],
+  ["every without within on a grpc step", "scenarios:\n  - name: a\n    steps:\n      - grpc: a.B/C\n        every: 10\n"],
+  ["an order entry with both call and grpc", "scenarios:\n  - name: a\n    steps:\n      - order: [a POST /x, { stub: s, call: POST /y, grpc: a.B/C }]\n"],
+  ["a metadata condition in an HTTP order entry", "scenarios:\n  - name: a\n    steps:\n      - order: [a POST /x, { stub: s, call: POST /y, when: { metadata: {} } }]\n"],
+  ["chaos statuses mixing codes and gRPC names", "scenarios:\n  - name: a\n    steps:\n      - chaos: s\n        statuses: [503, UNAVAILABLE]\n"],
 ])("the schema and the parser both reject %s", (_, text) => {
   expect(parserError(text)).toBeDefined();
   expect(schemaErrors(text)).not.toEqual([]);

@@ -23,6 +23,12 @@ export interface SlicetestOptions {
   /** Defaults for every request made with `http`, e.g. `{ headers: { accept: "application/json" } }`. */
   http?: RequestOptions;
   /**
+   * The app's own gRPC API: its `.proto` files. Scenarios call it with `grpc.call()` (YAML: `grpc:` steps);
+   * requests are checked against the files before they are sent, replies when they arrive, and at the end of
+   * the run slicetest prints which methods the scenarios called (`minCoverage`, percent, fails a lower run).
+   */
+  grpc?: GrpcAppOptions;
+  /**
    * Other processes the app needs: a queue worker, another microservice, a
    * mock written in another language. They start before the app, in order, and
    * are watched like the app: a crash fails the scenario and they're restarted.
@@ -80,8 +86,31 @@ export interface ContainerOptions {
   reset?: string[];
 }
 
+/** `.proto` files of a gRPC service. */
+export interface ProtoOptions {
+  /** A `.proto` file, or several, relative to the root. */
+  proto: string | string[];
+  /** Directories imports are looked up in (like `protoc -I`), relative to the root. The root itself is always searched. */
+  include?: string[];
+}
+
+export interface GrpcAppOptions extends ProtoOptions {
+  /**
+   * `false` (default): the app serves gRPC on `{{app.port}}`. `true`: on a port of its own, `{{app.grpcPort}}`
+   * (handed to the app as `GRPC_PORT` when `app.env` isn't given), for apps that serve HTTP and gRPC apart.
+   */
+  separatePort?: boolean;
+  /** Fail the run when the scenarios called fewer than this percentage of the methods. */
+  minCoverage?: number;
+}
+
 export interface StubOptions {
   name: string;
+  /**
+   * A gRPC service instead of an HTTP one: its `.proto` files. `{{stub.<name>}}` is then `127.0.0.1:<port>`,
+   * routes are `stub(name).grpc("package.Service/Method")`, and calls and replies are checked against the files.
+   */
+  grpc?: ProtoOptions;
   /** The provider's OpenAPI spec: the app's calls and the stub's replies are checked against it. */
   openapi?: string;
   /** Answer calls no route matches from the spec's examples or schemas. Needs `openapi`. */
@@ -108,7 +137,7 @@ export interface ServiceOptions extends Omit<AppOptions, "ready"> {
   ready?: AppOptions["ready"];
 }
 
-type ResolvedReady = { path: string } | { log: string; flags: string };
+type ResolvedReady = { path: string } | { log: string; flags: string } | { grpc: true };
 
 /** A process to start, with `ready` made JSON-serializable. The app always has `ready`; services may not. */
 export type ResolvedProcess = Omit<AppOptions, "ready" | "scope"> & {
@@ -133,8 +162,11 @@ export interface AppOptions {
    * Defaults to `{ PORT: "{{app.port}}", DATABASE_URL: "{{db.url}}" }`.
    */
   env?: Record<string, string>;
-  /** How to tell the app is up. Defaults to polling `GET /` until it answers. */
-  ready?: { path: string } | { log: string | RegExp };
+  /**
+   * How to tell the app is up. Defaults to polling `GET /` until it answers (with a top-level `grpc` on the app's
+   * own port: `{ grpc: true }`). `{ grpc: true }` waits until the port accepts an HTTP/2 connection.
+   */
+  ready?: { path: string } | { log: string | RegExp } | { grpc: true };
   /** Milliseconds to wait for readiness. Default 30000. */
   readyTimeout?: number;
   /**
@@ -268,6 +300,8 @@ export interface ResolvedOptions {
   /** Intercepted host (lower case) → the stub that answers it. */
   intercept: Record<string, string>;
   http?: RequestOptions;
+  /** `.proto` files of gRPC stubs, by stub name, and of the app's own gRPC API. */
+  grpc: { stubs: Record<string, { proto: string[]; include: string[] }>; app?: { proto: string[]; include: string[]; separatePort: boolean; minCoverage?: number } };
 }
 
 /** The config files `npx slicetest` (and `slicetest()` without options) look for, in order. */
@@ -278,7 +312,7 @@ export function resolveOptions(opts: SlicetestOptions, root: string): ResolvedOp
   opts = withStringEnv(opts);
   return {
     root,
-    app: { ...opts.app, ready: resolveReady(opts.app.ready ?? { path: "/" }) },
+    app: { ...opts.app, ready: resolveReady(opts.app.ready ?? (opts.grpc && !opts.grpc.separatePort ? { grpc: true } : { path: "/" })) },
     services: Object.fromEntries(
       Object.entries(opts.services ?? {}).map(([name, s]) => [name, { ...s, ready: s.ready && resolveReady(s.ready) }]),
     ),
@@ -300,7 +334,15 @@ export function resolveOptions(opts: SlicetestOptions, root: string): ResolvedOp
     recordings: resolveRecordings(opts.stubs ?? []),
     intercept: Object.fromEntries((opts.stubs ?? []).flatMap((s) => (typeof s === "object" ? (s.hosts ?? []).map((h) => [h.toLowerCase(), s.name]) : []))),
     http: opts.http,
+    grpc: {
+      stubs: Object.fromEntries((opts.stubs ?? []).flatMap((s) => (typeof s === "object" && s.grpc ? [[s.name, protoFiles(s.grpc)]] : []))),
+      ...(opts.grpc ? { app: { ...protoFiles(opts.grpc), separatePort: opts.grpc.separatePort ?? false, ...(opts.grpc.minCoverage !== undefined ? { minCoverage: opts.grpc.minCoverage } : {}) } } : {}),
+    },
   };
+}
+
+function protoFiles(p: ProtoOptions) {
+  return { proto: Array.isArray(p.proto) ? p.proto : [p.proto], include: p.include ?? [] };
 }
 
 /** YAML reads `DEBUG: true` and `WORKERS: 2` as a boolean and a number; a process only takes strings. */
@@ -332,6 +374,7 @@ function resolveRecordings(stubs: (string | StubOptions)[]): ResolvedOptions["re
 }
 
 function resolveReady(ready: NonNullable<AppOptions["ready"]>): ResolvedReady {
+  if ("grpc" in ready) return { grpc: true };
   if (!("log" in ready)) return ready;
   return typeof ready.log === "string" ? { log: escapeRegExp(ready.log), flags: "" } : { log: ready.log.source, flags: ready.log.flags };
 }
@@ -360,10 +403,12 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
 
 const SERVERS = ["auto", "container", "local"] as const;
 
-export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "services", "containers", "mail", "offline", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
+export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
 export const APP_KEYS = ["command", "build", "cwd", "env", "ready", "readyTimeout", "scope", "restart", "reset", "idle", "baseEnv"] as const;
-export const STUB_KEYS = ["name", "openapi", "autoReply", "upstream", "recordings", "hosts"] as const satisfies readonly (keyof StubOptions)[];
+export const STUB_KEYS = ["name", "openapi", "grpc", "autoReply", "upstream", "recordings", "hosts"] as const satisfies readonly (keyof StubOptions)[];
 export const CONTAINER_KEYS = ["image", "port", "env", "command", "ready", "reset"] as const satisfies readonly (keyof ContainerOptions)[];
+export const PROTO_KEYS = ["proto", "include"] as const satisfies readonly (keyof ProtoOptions)[];
+export const GRPC_KEYS = ["proto", "include", "separatePort", "minCoverage"] as const satisfies readonly (keyof GrpcAppOptions)[];
 export const DB_KEYS = ["engine", "image", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
 
 export function editDistance(a: string, b: string) {
@@ -402,13 +447,16 @@ function validate(opts: SlicetestOptions) {
   checkKeys(opts?.app, APP_KEYS, "app.");
   if (opts?.db) checkKeys(opts.db, DB_KEYS, "db.");
   for (const stub of opts?.stubs ?? []) if (typeof stub === "object" && stub) checkKeys(stub, STUB_KEYS, `stubs.${stub.name ?? "?"}.`);
+  for (const stub of opts?.stubs ?? []) if (typeof stub === "object" && stub?.grpc) checkKeys(stub.grpc, PROTO_KEYS, `stubs.${stub.name ?? "?"}.grpc.`);
+  checkKeys(opts?.grpc, GRPC_KEYS, "grpc.");
   for (const [name, service] of Object.entries(opts?.services ?? {})) checkKeys(service, APP_KEYS, `services.${name}.`);
   for (const [name, container] of Object.entries(opts?.containers ?? {})) checkKeys(container, CONTAINER_KEYS, `containers.${name}.`);
   if (!opts?.app || typeof opts.app.command !== "string" || !opts.app.command.trim()) {
     fail("app.command is required, e.g. { app: { command: \"node server.js\" } }");
   }
   const checkReady = (ready: AppOptions["ready"], where: string) => {
-    if (ready !== undefined && !("path" in ready) && !("log" in ready)) fail(`${where}.ready must be { path } or { log }`);
+    if (ready !== undefined && (!ready || typeof ready !== "object" || (!("path" in ready) && !("log" in ready) && !("grpc" in ready)))) fail(`${where}.ready must be { path }, { log } or { grpc: true }`);
+    if (ready && "grpc" in ready && ready.grpc !== true) fail(`${where}.ready.grpc must be true`);
     if (ready && "path" in ready && !ready.path.startsWith("/")) fail(`${where}.ready.path must start with "/", got "${ready.path}"`);
   };
   const checkEnv = (env: unknown, where: string) => {
@@ -525,9 +573,25 @@ function validate(opts: SlicetestOptions) {
     const min = typeof oas === "object" ? oas.minCoverage : undefined;
     if (min !== undefined && !(typeof min === "number" && min >= 0 && min <= 100)) fail("openapi.minCoverage must be a percentage between 0 and 100");
   }
+  const checkProto = (p: unknown, where: string) => {
+    if (!p || typeof p !== "object" || Array.isArray(p)) fail(`${where} must be { proto, include }, e.g. { proto: "protos/billing/v1/billing.proto" }`);
+    const { proto, include } = p as ProtoOptions;
+    if (!(typeof proto === "string" ? proto : Array.isArray(proto) && proto.length > 0 && proto.every((f) => typeof f === "string" && f))) fail(`${where}.proto must be a .proto file or a list of them, got ${JSON.stringify(proto)}`);
+    if (include !== undefined && !(Array.isArray(include) && include.every((d) => typeof d === "string" && d))) fail(`${where}.include must be a list of directories, e.g. ["protos"], got ${JSON.stringify(include)}`);
+  };
+  if (opts.grpc !== undefined) {
+    checkProto(opts.grpc, "grpc");
+    if (opts.grpc.separatePort !== undefined && typeof opts.grpc.separatePort !== "boolean") fail(`grpc.separatePort must be true or false, got ${JSON.stringify(opts.grpc.separatePort)}`);
+    const min = opts.grpc.minCoverage;
+    if (min !== undefined && !(typeof min === "number" && min >= 0 && min <= 100)) fail("grpc.minCoverage must be a percentage between 0 and 100");
+  }
   for (const s of opts.stubs ?? []) {
     if (typeof s !== "string" && (!s || typeof s.name !== "string")) fail(`each stub must be a name or { name, openapi }, got ${JSON.stringify(s)}`);
-    if (typeof s === "object" && s.autoReply && !s.openapi) fail(`stub "${s.name}": autoReply needs an openapi spec to answer from`);
+    if (typeof s === "object" && s.grpc !== undefined) {
+      checkProto(s.grpc, `stubs.${s.name}.grpc`);
+      if (s.openapi !== undefined) fail(`stub "${s.name}": a stub is either gRPC (grpc) or HTTP (openapi), not both`);
+    }
+    if (typeof s === "object" && s.autoReply && !s.openapi && !s.grpc) fail(`stub "${s.name}": autoReply needs an openapi spec (or a grpc .proto) to answer from`);
     if (typeof s === "object" && s.upstream !== undefined && !/^https?:\/\/[^/]/.test(s.upstream)) fail(`stub "${s.name}": upstream must be an http(s) URL, got ${JSON.stringify(s.upstream)}`);
     if (typeof s === "object" && s.recordings !== undefined && !s.upstream) fail(`stub "${s.name}": recordings needs an upstream to record from`);
     if (typeof s === "object" && s.hosts !== undefined) {

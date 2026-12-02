@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package ledger.v1;
+
+// The accounting service, reached over TLS at ledger.internal:443.
+service Ledger {
+  rpc Record(Entry) returns (Ack);
+}
+
+message Entry {
+  string order_id = 1;
+  int64 amount = 2;
+  string currency = 3;
+}
+
+message Ack {
+  string id = 1;
+}

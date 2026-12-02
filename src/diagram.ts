@@ -4,13 +4,14 @@ import type { HttpResponse } from "./http.js";
 import type { Mailbox } from "./mail.js";
 import type { RecordedCall, Stub } from "./stub.js";
 import { timeline } from "./timeline.js";
+import type { GrpcResponse } from "./grpc-client.js";
 
 /**
  * A Mermaid sequence diagram of what a scenario did: each request to the app,
  * the stub calls the app made while answering it, the mail it sent and the
  * database tables it changed. GitHub, GitLab and most Markdown viewers render it.
  */
-export function sequenceDiagram(history: readonly HttpResponse[], stubs: Iterable<Stub>, changes: Changes | undefined, mailbox?: Mailbox): string {
+export function sequenceDiagram(history: readonly HttpResponse[], stubs: Iterable<Stub>, changes: Changes | undefined, mailbox?: Mailbox, grpc: readonly GrpcResponse[] = []): string {
   type Event = { at: number; order: number; line: string };
   const events: Event[] = [];
   const participants = new Map<string, string>();
@@ -30,12 +31,29 @@ export function sequenceDiagram(history: readonly HttpResponse[], stubs: Iterabl
     add(t.start, `test->>+${target}: ${text(`${res.method} ${path}`)}`);
     add(t.end ?? t.start, `${target}-->>-test: ${res.status || "failed"}${summary(res)}`);
   }
+  for (const res of grpc) {
+    const t = timeline.get(res) ?? { start: Infinity, end: Infinity };
+    add(t.start, `test->>+app: ${text(`gRPC ${res.method}`)}`);
+    add(t.end ?? t.start, `app-->>-test: ${text(`${res.status}${res.statusMessage ? ` ${res.statusMessage}` : ""}`)}`);
+  }
   for (const stub of stubs) {
     for (const call of stub.calls()) {
       const t = timeline.get(call) ?? { start: Infinity };
       const s = id(stub.name, `${stub.name} (stub)`);
       add(t.start, `app->>+${s}: ${text(describeCall(call))}`);
-      const reply = call.fault === "reset" ? "connection dropped" : call.response ? `${call.response.status}${call.fault ? " (chaos)" : ""}` : call.matched ? "no answer" : "501 no stub";
+      const g = call.grpc;
+      const reply =
+        call.fault === "reset"
+          ? "connection dropped"
+          : g
+            ? g.status
+              ? `${g.status}${call.fault ? " (chaos)" : !call.matched ? " no stub" : ""}`
+              : "no answer"
+            : call.response
+              ? `${call.response.status}${call.fault ? " (chaos)" : ""}`
+              : call.matched
+                ? "no answer"
+                : "501 no stub";
       add(t.end ?? t.start, `${s}-->>-app: ${reply}`);
     }
   }
@@ -56,6 +74,7 @@ export function sequenceDiagram(history: readonly HttpResponse[], stubs: Iterabl
 }
 
 function describeCall(call: RecordedCall) {
+  if (call.grpc) return `gRPC ${call.grpc.method}`;
   if (call.graphql) return describeGraphQL(call.graphql);
   return `${call.method} ${call.path}`;
 }

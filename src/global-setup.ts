@@ -14,6 +14,7 @@ import { engineFor } from "./drivers/index.js";
 import type { Admin, Engine } from "./drivers/index.js";
 import { coverageCacheFile } from "./gen.js";
 import { appSpecFile, formatCoverage, formatUsage, OpenApiSpec } from "./openapi.js";
+import { formatGrpcCoverage, formatGrpcUsage, ProtoSchema } from "./grpc.js";
 import { mergeRecordings, type Recording } from "./recording.js";
 import { applySqlFiles, sqlMigrationFiles } from "./sql-migrations.js";
 import "./provided.js";
@@ -42,14 +43,17 @@ export default async function setup(project: TestProject) {
   // On GitHub Actions, failed YAML steps are collected here and turned into annotations at the end.
   const ciDir = onGitHub() ? await mkdtemp(path.join(os.tmpdir(), "slicetest-ci-")) : undefined;
   // Operations the app called on providers whose spec a stub has, reported at the end.
-  const usageDir = Object.keys(opts.openapi.stubs).length ? await mkdtemp(path.join(os.tmpdir(), "slicetest-usage-")) : undefined;
-  project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir });
+  const usageDir = Object.keys(opts.openapi.stubs).length || Object.keys(opts.grpc.stubs).length ? await mkdtemp(path.join(os.tmpdir(), "slicetest-usage-")) : undefined;
+  // The app's gRPC methods (and statuses) the scenarios called.
+  const grpcCoverageDir = opts.grpc.app ? await mkdtemp(path.join(os.tmpdir(), "slicetest-grpc-coverage-")) : undefined;
+  project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir });
 
   return async () => {
     try {
       await database?.teardown();
     } finally {
       if (coverageDir) await reportCoverage(opts, coverageDir, await partialRun(project));
+      if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, await partialRun(project));
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
@@ -180,6 +184,32 @@ async function reportCoverage(opts: ResolvedOptions, dir: string, partial?: stri
   }
 }
 
+async function reportGrpcCoverage(opts: ResolvedOptions, dir: string, partial?: string) {
+  try {
+    const hits = new Set<string>();
+    for (const file of await readdir(dir)) {
+      for (const key of JSON.parse(await readFile(path.join(dir, file), "utf8")) as string[]) hits.add(key);
+    }
+    if (hits.size === 0) return;
+    const app = opts.grpc.app!;
+    const report = formatGrpcCoverage(await ProtoSchema.load(app.proto, app.include, opts.root, "grpc.proto"), hits);
+    console.log(`\n${report.text}${partial ? `\n(partial run: ${partial}; grpc.minCoverage is checked on full runs)` : ""}\n`);
+    await appendSummary(report.markdown);
+    const min = app.minCoverage;
+    if (min !== undefined && report.percent < min && !partial) {
+      // Not thrown: Vitest reports teardown errors as a crash. The failing exit code is what CI needs.
+      const message = `gRPC coverage ${report.percent}% is below grpc.minCoverage (${min}%)`;
+      console.error(`slicetest: ${message}\n`);
+      if (onGitHub()) console.log(annotation("error", message, { file: repoPath(path.resolve(opts.root, app.proto[0]!)), title: "slicetest: gRPC coverage" }));
+      process.exitCode = 1;
+    }
+  } catch (e) {
+    console.error(`slicetest: couldn't report gRPC coverage: ${(e as Error).message}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function reportUsage(opts: ResolvedOptions, dir: string) {
   try {
     const used = new Map<string, Set<string>>();
@@ -188,6 +218,16 @@ async function reportUsage(opts: ResolvedOptions, dir: string) {
         const set = used.get(name) ?? new Set<string>();
         for (const k of keys) set.add(k);
         used.set(name, set);
+      }
+    }
+    for (const [name, p] of Object.entries(opts.grpc.stubs)) {
+      const keys = used.get(name);
+      if (!keys) continue;
+      const report = formatGrpcUsage(name, await ProtoSchema.load(p.proto, p.include, opts.root, `stubs.${name}.grpc.proto`), keys);
+      console.log(`\n${report.text}\n`);
+      await appendSummary(report.markdown);
+      if (onGitHub() && report.deprecated.length) {
+        console.log(annotation("warning", `The app calls methods ${p.proto.join(", ")} marks deprecated: ${report.deprecated.join(", ")}`, { file: repoPath(path.resolve(opts.root, p.proto[0]!)), title: `slicetest: deprecated ${name} API` }));
       }
     }
     for (const [name, file] of Object.entries(opts.openapi.stubs)) {

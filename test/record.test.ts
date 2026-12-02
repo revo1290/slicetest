@@ -98,3 +98,43 @@ test("a session's arranged steps keep their place, made rows become captures, an
   ]);
   expect(() => parseScenarioFile(yaml, "polls.scenario.yaml")).not.toThrow();
 });
+
+const grpcCall = (method: string, status: string, replies: unknown[], opts: { matched?: boolean; fallback?: boolean; message?: string; stream?: boolean } = {}): RecordedCall =>
+  ({
+    method: "POST",
+    path: `/${method}`,
+    query: new URLSearchParams(),
+    headers: {},
+    body: "",
+    json: { customerId: "c1" },
+    params: {},
+    matched: opts.matched ?? true,
+    fallback: opts.fallback ?? true,
+    response: { status: 200, headers: {}, body: JSON.stringify(replies[0] ?? "") },
+    grpc: { method, messages: [{ customerId: "c1" }], metadata: {}, status, ...(opts.message ? { statusMessage: opts.message } : {}), ...(opts.stream ? { serverStreaming: true } : {}), replies, problems: [], replyProblems: [] },
+  }) as RecordedCall;
+
+test("calls to a gRPC stub become gRPC stub and received steps; unanswered ones are listed", () => {
+  const calls = {
+    billing: [
+      grpcCall("billing.v1.Billing/Charge", "OK", [{ id: "ch_1", status: "SUCCEEDED" }]),
+      grpcCall("billing.v1.Billing/Refund", "NOT_FOUND", [], { message: "no such charge" }),
+      grpcCall("billing.v1.Billing/WatchCharge", "OK", [{ status: "PENDING" }, { status: "SUCCEEDED" }], { stream: true }),
+      grpcCall("billing.v1.Billing/Charge", "UNIMPLEMENTED", [], { matched: false, fallback: false, message: "slicetest: no stub for billing.v1.Billing/Charge" }),
+    ],
+  };
+  const { yaml, summary } = buildScenario([x("POST", "/orders", 201, { id: 1 })], calls, {}, { tool: "session" });
+  const steps = parse(yaml).scenarios[0].steps;
+  expect(steps.filter((s: Record<string, unknown>) => "stub" in s)).toEqual([
+    { stub: "billing", grpc: "billing.v1.Billing/Charge", reply: { message: { id: "ch_1", status: "SUCCEEDED" } } },
+    { stub: "billing", grpc: "billing.v1.Billing/Refund", fail: { status: "NOT_FOUND", message: "no such charge" } },
+    { stub: "billing", grpc: "billing.v1.Billing/WatchCharge", reply: { stream: [{ status: "PENDING" }, { status: "SUCCEEDED" }] } },
+  ]);
+  expect(steps.filter((s: Record<string, unknown>) => "received" in s)).toEqual([
+    { received: "billing", grpc: "billing.v1.Billing/Charge", times: 1 },
+    { received: "billing", grpc: "billing.v1.Billing/Refund", times: 1 },
+    { received: "billing", grpc: "billing.v1.Billing/WatchCharge", times: 1 },
+  ]);
+  expect(summary.unanswered).toEqual(["billing: gRPC billing.v1.Billing/Charge"]);
+  expect(() => parseScenarioFile(yaml, "saved.scenario.yaml")).not.toThrow();
+});

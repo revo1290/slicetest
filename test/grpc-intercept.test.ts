@@ -1,0 +1,34 @@
+import http2 from "node:http2";
+import net from "node:net";
+import tls from "node:tls";
+import path from "node:path";
+import { readFileSync } from "node:fs";
+import { expect, test } from "vitest";
+import { frame, encodeJson, ProtoSchema } from "../src/grpc.js";
+import { Interceptor } from "../src/intercept.js";
+import { Stub } from "../src/stub.js";
+// A tls.TLSSocket made by hand carried HTTP/1.1 but stalled HTTP/2: this is the path grpcio, grpc-go and grpc-js take.
+test("a gRPC stub on an intercepted host answers over TLS through the CONNECT proxy", async () => {
+  const root = path.join(import.meta.dirname, "fixtures/grpc");
+  const proto = await ProtoSchema.load(["protos/ledger/v1/ledger.proto"], [], root, "x");
+  const stub = await Stub.start("ledger", { proto });
+  stub.grpc("ledger.v1.Ledger/Record").reply({ id: "led" });
+  const ic = await Interceptor.start(new Map([["ledger.internal", { attach: (s) => stub.attach(s), port: stub.port, h2: true }]]));
+  const { port } = new URL(ic.url);
+  const raw = net.connect(Number(port), "127.0.0.1");
+  await new Promise((r) => raw.once("connect", r));
+  raw.write("CONNECT ledger.internal:443 HTTP/1.1\r\nHost: ledger.internal:443\r\n\r\n");
+  await new Promise((r) => raw.once("data", r));
+  const sock = tls.connect({ socket: raw, servername: "ledger.internal", ALPNProtocols: ["h2"], ca: readFileSync(ic.files.ca) });
+  await new Promise((r, j) => { sock.once("secureConnect", r); sock.once("error", j); });
+  const s = http2.connect("https://ledger.internal", { createConnection: () => sock });
+  const body = frame(encodeJson(proto.method("ledger.v1.Ledger/Record")!.input, { order_id: "o" }, "x"));
+  const req = s.request({ ":method": "POST", ":path": "/ledger.v1.Ledger/Record", "content-type": "application/grpc", te: "trailers" });
+  const out = await new Promise<any>((resolve) => { let h: any; req.on("response", (x) => (h = x)); req.on("trailers", (t) => resolve({ h, t })); req.on("error", (e) => resolve(String(e))); setTimeout(() => resolve("timeout"), 3000); req.end(body); });
+  s.destroy();
+  await ic.close();
+  await stub.close();
+  expect(sock.alpnProtocol).toBe("h2");
+  expect(out).toMatchObject({ h: { ":status": 200 }, t: { "grpc-status": "0" } });
+  expect(stub.calls().map((c) => c.json)).toEqual([{ orderId: "o", amount: 0, currency: "" }]);
+}, 30000);
