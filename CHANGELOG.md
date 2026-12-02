@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
+
+Four things in this release: `slicetest session` and `slicetest mcp` (a running app that reports what each request did), a database without Docker (PostgreSQL installed on the machine), shorter loops (`--watch` on the app's source, `--failed`, `init --run`), and `slicetest init` that reaches a first passing run on real Django, Rails, Laravel, FastAPI and Go projects. Read "Changes that can alter an existing suite" at the end before upgrading.
 
 See what a backend change did while writing it: `slicetest session` keeps the app, database and stubs running and reports what each request did, from the CLI or as MCP tools.
 
@@ -44,15 +46,17 @@ Shorter loops once it runs: `--watch` follows the app's own source in any langua
 - `slicetest doctor` warned that a command given by a relative path (`bin/rails`, `./gradlew`) wasn't on `PATH`, even when it was there. It now looks next to the app (`app.cwd`), and warns only when the file is missing.
 - `docs/guarantees.md` said response headers, query values and required header parameters aren't checked, and that `trace()` keeps only 20 requests; those were true before 0.10.0.
 
-Changes that can alter an existing suite:
-
-- `{{db.url}}` has another form on Postgres (`postgresql://`) and on SQLite (four slashes). An app that compares or cuts it by hand, for instance strips a literal `sqlite:///` and adds nothing, sees a different string: on SQLite that now gives the absolute path instead of a relative one.
-- In a Django project, `auth_permission`, `django_content_type` and `django_site` are no longer emptied or listed in `db.changes()`. A scenario that adds rows to them keeps those rows for the next scenario, so it has to remove them itself.
+Fixes for slow and Windows runners:
 
 - SQLite: slicetest's own connection commits with `PRAGMA synchronous = OFF`. Resets, seeds and `db.insert` no longer wait for the disk; on a Windows runner a reset took up to 5.6 s before (0.9 s after), enough to run into the scenario's timeout.
 - On GitHub Actions, a failed YAML step no longer waits for its annotation to be written before failing. On a loaded Windows runner the write took up to 781 ms, so a wait that gave up just before the scenario's timeout was reported as Vitest's bare `Test timed out` instead of what it waited for. The annotations are written by the end of each file.
 - SQLite on Windows: with `app.restart: scenario`, the first scenario could fail with `disk I/O error` (`SQLITE_IOERR_TRUNCATE`) in the database reset. slicetest's connection now reads as soon as it connects, before the app starts, instead of first reading right after the app was stopped.
 - A crash of the app or a service now fails the scenario that caused it on a slow machine too. After each scenario slicetest waited 20 ms (100 ms on Windows) for the exit event; on a loaded Windows runner it came later, and the crash was reported in the next scenario. A process that accepted connections on its port and now refuses or drops them is given up to 3 s; one still serving is not waited for any longer than before.
+
+Changes that can alter an existing suite:
+
+- `{{db.url}}` has another form on Postgres (`postgresql://`) and on SQLite (four slashes). An app that compares or cuts it by hand, for instance strips a literal `sqlite:///` and adds nothing, sees a different string: on SQLite that now gives the absolute path instead of a relative one.
+- In a Django project, `auth_permission`, `django_content_type` and `django_site` are no longer emptied or listed in `db.changes()`. A scenario that adds rows to them keeps those rows for the next scenario, so it has to remove them itself.
 
 ## 0.10.0
 
