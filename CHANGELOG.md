@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.11.0
 
 Four things in this release: `slicetest session` and `slicetest mcp` (a running app that reports what each request did), a database without Docker (PostgreSQL installed on the machine), shorter loops (`--watch` on the app's source, `--failed`, `init --run`), and `slicetest init` that reaches a first passing run on real Django, Rails, Laravel, FastAPI and Go projects. Read "Changes that can alter an existing suite" at the end before upgrading.
