@@ -1,7 +1,7 @@
 // `slicetest session` end to end, against dist/: start it in the background, send requests and read
 // their reports, save them as a scenario, stop it, and replay the scenario with `slicetest`.
 import { execFile } from "node:child_process";
-import { readFile, rm } from "node:fs/promises";
+import { access, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -9,6 +9,8 @@ const exec = promisify(execFile);
 const root = path.join(import.meta.dirname, "..");
 const cli = path.join(root, "dist/cli.js");
 const config = path.join(root, "test/fixtures/record/slicetest.config.yaml");
+const cache = path.join(path.dirname(config), "node_modules/.cache/slicetest");
+const stateFile = path.join(cache, "session.json");
 // Inside the project, where `slicetest` looks for scenarios. Ignored by git.
 const out = path.join(root, "test/fixtures/record/recorded/session.scenario.yaml");
 await rm(path.dirname(out), { recursive: true, force: true });
@@ -20,7 +22,7 @@ const session = async (...args) => {
     throw new Error(`session ${args.join(" ")} exited with ${e.code}:\n${e.stdout}\n${e.stderr}`);
   }
 };
-const check = (cond, what, output) => {
+const check = (cond, what, output = "") => {
   if (!cond) throw new Error(`session: ${what}\n--- output ---\n${output}`);
 };
 
@@ -28,7 +30,15 @@ let started = false;
 try {
   const start = await session("start");
   started = true;
+  const { url, token } = JSON.parse(await readFile(stateFile, "utf8"));
+  check(new URL(url).hostname === "127.0.0.1", "the control endpoint binds to loopback", url);
+  check(typeof token === "string" && /^[a-f0-9]{48}$/.test(token), "the state file has a 24-byte token encoded as hex");
+  check(!start.includes(token), "start does not expose the token");
   check(/Session running\. The app is at http:\/\/127\.0\.0\.1:\d+/.test(start), "start says where the app is", start);
+  const ready = JSON.parse(await readFile(path.join(cache, "session-ready.json"), "utf8"));
+  check(ready.url === url && !("token" in ready), "the readiness file does not contain the token");
+  const status = JSON.parse(await session("status", "--format", "json"));
+  check(status.url === url && !("token" in status), "status does not expose the token");
   const again = await session("start").catch((e) => e.message);
   check(/already running/.test(again), "a second start is refused", again);
 
@@ -51,6 +61,8 @@ try {
     if (!stopped.includes("Session stopped.")) throw new Error(`stop: ${stopped}`);
   }
 }
+const stateAfterStop = await access(stateFile).then(() => undefined, (error) => error.code);
+check(stateAfterStop === "ENOENT", "stop removes the state file", stateAfterStop);
 const status = await session("status").catch((e) => e.message);
 check(/no session is running/.test(status), "status after stop says none runs", status);
 

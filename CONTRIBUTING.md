@@ -23,7 +23,13 @@ Issues and attachments are public. Remove API keys, tokens, database credentials
 
 Issueと添付資料は公開されます。設定・ログ・録画データ・画像からAPIキー、トークン、DB認証情報、個人情報、非公開URLを除去し、ダミーデータに置き換えてください。悪用可能な脆弱性の詳細は公開Issueに記載しないでください。
 
+Follow the [security policy](SECURITY.md) to report vulnerabilities privately. The [security model](docs/security-model.md) describes the runner's host access, network behavior and files.
+
+脆弱性は [セキュリティポリシー](SECURITY.md) に沿って非公開で報告してください。実行時のホストアクセス、通信、ファイルの扱いは [セキュリティモデル](docs/security-model.md) をご覧ください。
+
 ## Expectations / 対応について
+
+The [code of conduct](CODE_OF_CONDUCT.md) applies to everyone participating in this project. プロジェクトへの参加には [行動規範](CODE_OF_CONDUCT.md) が適用されます。
 
 Please keep discussions respectful and focused on reproducible behavior or concrete use cases. An issue is a starting point for discussion, not a promise of implementation or a response deadline. Maintainers may ask for more information or close duplicates with a link to the existing issue.
 
