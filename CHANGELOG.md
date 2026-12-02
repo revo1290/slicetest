@@ -15,6 +15,8 @@ gRPC: stubs that are gRPC servers, scenarios that call the app's own gRPC API, a
 
 Also:
 
+- **Breaking: supported runtimes.** Node.js now requires 22.22.0 or later in 22.x, 24.7.0 or later in 24.x, or 26.x. This also applies to projects using a local database or no database. The Vitest peer range is now 4.1.11 or later in 4.x, or 5.0.2 or later in 5.x. Check both versions before upgrading.
+- CI now checks the supported minima on Linux and runs the built package with Homebrew PostgreSQL 17 on macOS. A weekly Linux run tests the latest stable Node.js and npm dependencies, and opens an issue if the scheduled run fails. See the [compatibility table](README.md#compatibility-and-releases).
 - The failure output of any scenario now lists every call the app made to a stub, with the answer's status (or "no route matched", "chaos", "connection dropped") and the body, under `stub calls during this scenario:`. Before, only the calls no route matched were listed.
 - Document the [security policy](SECURITY.md), [security model](docs/security-model.md) and [code of conduct](CODE_OF_CONDUCT.md).
 - Releases can be verified: from this release on, a version is tested, packed and published by `.github/workflows/release.yml` when its tag is pushed, with npm provenance (trusted publishing, no npm token in the repository), and its GitHub release carries a CycloneDX SBOM (`slicetest-<version>.cdx.json`). A prerelease goes to the `next` dist-tag. README, "Compatibility and releases": how to check them with `npm audit signatures` and `npm view slicetest dist.attestations`.

@@ -1,0 +1,68 @@
+name: Latest dependency compatibility
+
+on:
+  schedule:
+    - cron: '23 19 * * 1'
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/compatibility.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: latest-dependency-compatibility-${{ github.ref }}
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: Find the newest stable Node.js release
+        id: node
+        shell: bash
+        run: |
+          version=$(curl --fail --silent --show-error --retry 3 https://nodejs.org/dist/index.json |
+            jq -er '[.[].version | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
+              | max_by(ltrimstr("v") | split(".") | map(tonumber))')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: "${{ steps.node.outputs.version }}" }
+      - uses: ariga/setup-atlas@28f0b75814c08b1a265b75713c120cfad46433ae # v0.5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with: { python-version: "3.13" }
+      - run: python -m venv examples/python-api/.venv && examples/python-api/.venv/bin/pip install "psycopg[binary]" grpcio grpcio-tools
+      - name: Install latest direct npm dependencies and resolve their dependency trees
+        shell: bash
+        run: |
+          specs=$(node -e 'const { dependencies, devDependencies } = require("./package.json");
+            for (const name of Object.keys({ ...dependencies, ...devDependencies })) console.log(`${name}@latest`);')
+          mapfile -t dependencies <<< "$specs"
+          npm install --no-save --package-lock=false "${dependencies[@]}"
+          npm ls --depth=0
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:dist
+
+  notify:
+    needs: latest
+    if: github.event_name == 'schedule' && failure() && needs.latest.result == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue unless one is already open
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          title='Latest dependency compatibility failed'
+          existing=$(gh issue list --state open --limit 100 --search 'in:title "Latest dependency compatibility failed"' \
+            --json title,number --jq '.[] | select(.title == "Latest dependency compatibility failed") | .number')
+          if [[ -z "$existing" ]]; then
+            gh issue create --title "$title" \
+              --body "The weekly compatibility run failed. See the [Actions run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) for the Node.js version, dependency resolution and test logs."
+          fi
