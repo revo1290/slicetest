@@ -31,7 +31,7 @@ jobs:
         # Not `npm sbom --omit dev`: it drops runtime dependencies a dev dependency also uses (ajv, testcontainers).
         run: |
           VERSION=$(node -p 'require("./package.json").version')
-          changed=$(git status --porcelain --untracked-files=all --ignored -- docs preload schema package.json README.md LICENSE CHANGELOG.md)
+          changed=$(git status --porcelain --untracked-files=all --ignored -- docs preload schema package.json 'README*' 'LICENSE*')
           if [ -n "$changed" ]; then
             echo "::error::The tests changed files the package would ship, so it wouldn't be the tagged commit's:"
             echo "$changed"
@@ -86,4 +86,4 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" "release/slicetest-$VERSION.cdx.json" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
           fi
-      - run: npm publish "release/slicetest-$VERSION.tgz" --provenance --access public
+      - run: npm publish "./release/slicetest-$VERSION.tgz" --provenance --access public # without "./", npm reads it as a GitHub repository

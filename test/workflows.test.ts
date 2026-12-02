@@ -1,5 +1,6 @@
 // README's "Verifying a release" relies on these: an Action back on a tag, or id-token on a job that runs
 // dependencies' code, would break it without failing CI.
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
@@ -58,10 +59,19 @@ describe("release.yml", () => {
     const withToken = jobs().filter(([, job]) => typeof job.permissions === "object" && job.permissions["id-token"] === "write");
     expect(withToken.map(([name]) => name)).toEqual(["publish"]);
     const [, publish] = withToken[0]!;
-    expect(runs(publish)).toMatch(/npm publish "?\S+\.tgz"? --provenance --access public/);
+    // Without "./", npm reads "release/slicetest-x.tgz" as the GitHub repository release/slicetest-x.tgz.
+    expect(runs(publish)).toMatch(/npm publish "?\.\/\S+\.tgz"? --provenance --access public/);
     expect(runs(publish)).not.toMatch(/npm (ci|install|test|run)\b/);
     expect(publish.needs).toBe("test");
     expect(publish.if).toBe("github.ref_type == 'tag'");
+  });
+
+  test("the clean-tree check before packing covers every file npm packs, except the build", () => {
+    const script = runs(release().jobs.test!);
+    const pathspec = script.match(/git status --porcelain --untracked-files=all --ignored -- (.+)\)/)![1]!.split(" ").map((p) => p.replace(/'/g, ""));
+    const packed = (JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8", shell: process.platform === "win32" })) as { files: { path: string }[] }[])[0]!.files;
+    const covered = (file: string) => pathspec.some((p) => (p.endsWith("*") ? file.startsWith(p.slice(0, -1)) && !file.includes("/") : file === p || file.startsWith(`${p}/`)));
+    expect(packed.map((f) => f.path).filter((f) => !f.startsWith("dist/") && !covered(f))).toEqual([]);
   });
 
   test("checks the tag against package.json and attaches the SBOM to the GitHub release", () => {
