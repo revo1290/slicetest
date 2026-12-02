@@ -46,10 +46,10 @@ describe("release.yml", () => {
     expect(release().on).toEqual({ push: { tags: ["v*"] }, workflow_dispatch: null });
   });
 
-  test("tests what it publishes: npm ci, typecheck, npm test and test:dist before packing", () => {
-    const [, test] = jobs().find(([, job]) => /npm pack/.test(runs(job)))!;
-    const script = runs(test);
-    const order = ["npm ci", "npm run typecheck", "npm test", "npm run test:dist", "npm pack", "npm sbom --sbom-format cyclonedx"].map((c) => script.indexOf(c));
+  test("tests what it publishes: npm ci, typecheck, npm test and test:dist, then packs only if the tests left the commit's files as they were", () => {
+    const [, testJob] = jobs().find(([, job]) => /npm pack/.test(runs(job)))!;
+    const script = runs(testJob);
+    const order = ["npm ci", "npm run typecheck", "npm test", "npm run test:dist", "git status --porcelain", "npm pack", "npm sbom --sbom-format cyclonedx"].map((c) => script.indexOf(c));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });

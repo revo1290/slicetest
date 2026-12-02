@@ -31,6 +31,12 @@ jobs:
         # Not `npm sbom --omit dev`: it drops runtime dependencies a dev dependency also uses (ajv, testcontainers).
         run: |
           VERSION=$(node -p 'require("./package.json").version')
+          changed=$(git status --porcelain --untracked-files=all --ignored -- docs preload schema package.json README.md LICENSE CHANGELOG.md)
+          if [ -n "$changed" ]; then
+            echo "::error::The tests changed files the package would ship, so it wouldn't be the tagged commit's:"
+            echo "$changed"
+            exit 1
+          fi
           mkdir release
           npm pack --pack-destination release
           npm sbom --sbom-format cyclonedx --package-lock-only > "release/slicetest-$VERSION.cdx.json"
