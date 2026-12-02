@@ -66,6 +66,7 @@ jobs:
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [[ "$VERSION" == *-* ]]; then echo "DIST_TAG=next" >> "$GITHUB_ENV"; else echo "DIST_TAG=latest" >> "$GITHUB_ENV"; fi
           node -e '
             const [major, minor, patch] = process.argv[1].split(".").map(Number);
             if (major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)))) process.exit(0);
@@ -84,6 +85,8 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "release/slicetest-$VERSION.cdx.json" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "release/slicetest-$VERSION.cdx.json" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+            prerelease=()
+            if [ "$DIST_TAG" = next ]; then prerelease=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" "release/slicetest-$VERSION.cdx.json" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md "${prerelease[@]}"
           fi
-      - run: npm publish "./release/slicetest-$VERSION.tgz" --provenance --access public # without "./", npm reads it as a GitHub repository
+      - run: npm publish "./release/slicetest-$VERSION.tgz" --provenance --access public --tag "$DIST_TAG" # without "./", npm reads it as a GitHub repository

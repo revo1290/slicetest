@@ -41,7 +41,7 @@ npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, L
 npm run test:comparison # examples/comparison: the JUnit + Testcontainers + WireMock suite and the slicetest one (with Podman, set DOCKER_HOST and TESTCONTAINERS_RYUK_DISABLED=true)
 ```
 
-Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server; the MySQL and `containers` fixtures still need a container runtime), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]` installed. CI (`.github/workflows/ci.yml`) runs on Linux and Windows. `release.yml` runs when the maintainer pushes a `v*` tag: the tests, `npm pack`, an SBOM, the GitHub release and `npm publish --provenance`. `codeql.yml` and `scorecard.yml` are static analysis and the OpenSSF Scorecard; `.github/dependabot.yml` updates npm and the Actions. `test/workflows.test.ts` pins what they promise.
+Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server; the MySQL and `containers` fixtures still need a container runtime), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]` installed. CI (`.github/workflows/ci.yml`) runs on Linux and Windows. `release.yml` runs when the maintainer pushes a `v*` tag: the tests, `npm pack`, an SBOM, the GitHub release and `npm publish --provenance` (a prerelease to the `next` dist-tag). `codeql.yml` analyzes the code and the workflows, `scorecard.yml` runs the OpenSSF Scorecard; `.github/dependabot.yml` updates npm and the Actions. `test/workflows.test.ts` pins what they promise.
 
 ## Working rules
 
