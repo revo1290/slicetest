@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Document the [security policy](SECURITY.md), [security model](docs/security-model.md) and [code of conduct](CODE_OF_CONDUCT.md).
+- Releases can be verified: from this release on, a version is tested, packed and published by `.github/workflows/release.yml` when its tag is pushed, with npm provenance (trusted publishing, no npm token in the repository), and its GitHub release carries a CycloneDX SBOM (`slicetest-<version>.cdx.json`). A prerelease goes to the `next` dist-tag. README, "Compatibility and releases": how to check them with `npm audit signatures` and `npm view slicetest dist.attestations`.
+- The GitHub Actions in CI are pinned to commit SHAs; Dependabot proposes npm and Actions updates weekly (minor and patch grouped into one PR each); CodeQL analyzes the JavaScript / TypeScript and the workflows on pushes to `main` and pull requests; the OpenSSF Scorecard runs weekly. README badges for both.
 
 ## 0.11.0
 

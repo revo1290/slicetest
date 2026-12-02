@@ -1,6 +1,6 @@
 # slicetest
 
-[![CI](https://github.com/revo1290/slicetest/actions/workflows/ci.yml/badge.svg)](https://github.com/revo1290/slicetest/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/slicetest)](https://www.npmjs.com/package/slicetest) [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/revo1290/slicetest/actions/workflows/ci.yml/badge.svg)](https://github.com/revo1290/slicetest/actions/workflows/ci.yml) [![CodeQL](https://github.com/revo1290/slicetest/actions/workflows/codeql.yml/badge.svg)](https://github.com/revo1290/slicetest/actions/workflows/codeql.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/revo1290/slicetest/badge)](https://scorecard.dev/viewer/?uri=github.com/revo1290/slicetest) [![npm](https://img.shields.io/npm/v/slicetest)](https://www.npmjs.com/package/slicetest) [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [日本語の README](README.ja.md) · [Getting started](docs/getting-started.md) · [Report a bug / 不具合報告](https://github.com/revo1290/slicetest/issues/new/choose) · [Contributing / 貢献ガイド](CONTRIBUTING.md)
 
@@ -1249,3 +1249,10 @@ Version 0.x, early. What is run, and where:
 The built package, not only the sources, is checked: `npm run test:dist` runs the Node example and the CLI (with the Node example's config) against `dist/` and type-checks them against the published types.
 
 **Releases.** Before 1.0, a minor version (`0.N.0`) may change behavior or configuration, and a patch version (`0.N.P`) only fixes bugs. [CHANGELOG.md](CHANGELOG.md) lists every change. Pin the minor (`"slicetest": "~0.11.0"`) and upgrade on purpose: read the entries between your version and the new one, run `npx slicetest doctor`, and review snapshot diffs instead of running `-u`. A change that can make a passing suite fail (a check that got stricter, a key that was removed) is called out in that version's entry as it is released.
+
+**Verifying a release.** From the release after 0.11.0, each version is published by [`.github/workflows/release.yml`](.github/workflows/release.yml) when the maintainer pushes its tag: on Ubuntu it runs `npm ci`, the typecheck, `npm test` and `npm run test:dist`, packs the build it tested, and publishes that tarball with npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (no npm token is stored in the repository). A prerelease (`0.12.0-beta.1`) goes to the `next` dist-tag and is marked as a prerelease on GitHub, so `npm install slicetest` doesn't pick it; `npm install slicetest@next` does. 0.11.0 and earlier were published from the maintainer's machine and have neither of the following.
+
+- Provenance: the version's page on npmjs.com shows the commit and the workflow run that built it, and `npm view slicetest@<version> dist.attestations` prints the attestation's URL. In a project that installed slicetest, `npm audit signatures` checks the registry signatures and provenance attestations of every installed package: slicetest should be counted under "verified attestations".
+- SBOM: each GitHub release has `slicetest-<version>.cdx.json` (CycloneDX, written by `npm sbom` from `package-lock.json`). It lists the dependency versions the release was tested with; packages used only for developing slicetest carry `cdx:npm:package:development`. Your own install resolves the ranges in `package.json` and can pick newer versions.
+
+Dependabot proposes updates to the npm dependencies and the GitHub Actions every week, the Actions are pinned to commit SHAs, CodeQL analyzes the code and the workflows on every push to `main` and every pull request, and the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/revo1290/slicetest) rates the repository's practices weekly.

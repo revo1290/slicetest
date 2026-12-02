@@ -41,7 +41,7 @@ npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, L
 npm run test:comparison # examples/comparison: the JUnit + Testcontainers + WireMock suite and the slicetest one (with Podman, set DOCKER_HOST and TESTCONTAINERS_RYUK_DISABLED=true)
 ```
 
-Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server; the MySQL and `containers` fixtures still need a container runtime), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]` installed. CI (`.github/workflows/ci.yml`) runs on Linux and Windows.
+Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server; the MySQL and `containers` fixtures still need a container runtime), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]` installed. CI (`.github/workflows/ci.yml`) runs on Linux and Windows. `release.yml` runs when the maintainer pushes a `v*` tag: the tests, `npm pack`, an SBOM, the GitHub release and `npm publish --provenance` (a prerelease to the `next` dist-tag). `codeql.yml` analyzes the code and the workflows, `scorecard.yml` runs the OpenSSF Scorecard; `.github/dependabot.yml` updates npm and the Actions. `test/workflows.test.ts` pins what they promise.
 
 ## Working rules
 
@@ -56,6 +56,7 @@ Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on t
 - A change to what `slicetest init` writes for a stack is also run on that stack in `test/stacks/` (and added there if it's missing): comparing the detected config can't tell whether it runs.
 - User-visible changes get a line in `CHANGELOG.md` under the upcoming version, and `README.md` is updated in the same change.
 - The YAML parser (`src/yaml.ts`) and `schema/scenario.schema.json` must accept exactly the same keys. Change both together; `test/schema.test.ts` checks this.
+- A workflow uses an external Action by its full commit SHA with the version in a comment (`uses: actions/checkout@<sha> # v4.4.0`), so Dependabot can update both; top-level `permissions` stay read-only and a job asks for what it writes.
 - Keep Windows working: no POSIX-only shell syntax in commands the package runs, and process handling must go through the existing helpers in `app.ts`.
 - Public types are part of the API. Matcher types must resolve for package users, not only inside this repo (`npm run test:dist` type-checks the examples against `dist/`).
 - Error messages name the file, line or config key the user needs to fix.
