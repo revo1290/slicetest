@@ -61,7 +61,7 @@ describe("compatibility", () => {
     expect(lock.engines).toEqual(pkg.engines);
     expect(lock.peerDependencies.vitest).toBe(pkg.peerDependencies.vitest);
     expect(linux.steps.find((step) => step.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"]).toBe("${{ matrix.node }}");
-    const commands = ["npm ci", "npm run typecheck", "npm run build",
+    const commands = ["npm install --global npm@11.19.1", "npm ci", "npm run typecheck", "npm run build",
       'npm install --no-save "vitest@$VITEST_VERSION"', "npm test", "npm run test:dist:built"];
     const actual = linux.steps.map((step) => step.run).filter((command) => command && commands.includes(command));
     expect(actual).toEqual(commands);
@@ -80,6 +80,7 @@ describe("compatibility", () => {
     const weekly = workflow("compatibility.yml");
     expect(weekly.on.schedule).toEqual([{ cron: "23 19 * * 1" }]);
     expect(weekly.on).toHaveProperty("workflow_dispatch");
+    expect(weekly.on.pull_request).toEqual({ paths: [".github/workflows/compatibility.yml"] });
     const { latest, notify } = weekly.jobs;
     expect(runs(latest!)).toContain("https://nodejs.org/dist/index.json");
     expect(runs(latest!)).toContain("npm install --no-save --package-lock=false");
