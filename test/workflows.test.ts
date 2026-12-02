@@ -13,12 +13,21 @@ const workflowFiles = readdirSync(workflowsDir).filter((f) => /\.ya?ml$/.test(f)
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
 
 type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
-type Job = { needs?: string | string[]; if?: string; permissions?: Record<string, string> | string; steps: Step[] };
+type Job = {
+  "runs-on"?: string;
+  env?: Record<string, string>;
+  strategy?: { matrix?: { include?: Array<{ node: string; vitest?: string }> } };
+  needs?: string | string[];
+  if?: string;
+  permissions?: Record<string, string> | string;
+  steps: Step[];
+};
 type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string> | string; jobs: Record<string, Job> };
 const workflow = (file: string) => parse(read(`.github/workflows/${file}`)) as Workflow;
+const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
 
 test("the expected workflows exist", () => {
-  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "release.yml", "scorecard.yml"]);
+  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "release.yml", "scorecard.yml"]);
 });
 
 describe.each(workflowFiles)("%s", (file) => {
@@ -38,11 +47,92 @@ describe.each(workflowFiles)("%s", (file) => {
   });
 });
 
+describe("compatibility", () => {
+  test("Linux CI exercises the declared Node and Vitest minimums and the newest supported Vitest", () => {
+    const linux = workflow("ci.yml").jobs.linux!;
+    const matrix = linux.strategy?.matrix?.include ?? [];
+    const pkg = JSON.parse(read("package.json"));
+    const lock = JSON.parse(read("package-lock.json")).packages[""];
+    const nodeMinimums = [...new Set(matrix.map((entry) => entry.node))];
+    expect(nodeMinimums).toEqual(["22.22.0", "24.7.0", "26.0.0"]);
+    expect(pkg.engines.node).toBe(nodeMinimums.map((node) => `^${node}`).join(" || "));
+    expect(pkg.peerDependencies.vitest).toBe("^4.1.11 || ^5.0.2");
+    expect(matrix.map((entry) => entry.vitest)).toEqual(expect.arrayContaining(["4.1.11", "5.0.2", "5"]));
+    expect(lock.engines).toEqual(pkg.engines);
+    expect(lock.peerDependencies.vitest).toBe(pkg.peerDependencies.vitest);
+    expect(linux.steps.find((step) => step.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"]).toBe("${{ matrix.node }}");
+    const commands = ["npm ci", "npm run typecheck", "npm run build",
+      'npm install --no-save "vitest@$VITEST_VERSION"', "npm test", "npm run test:dist:built"];
+    const actual = linux.steps.map((step) => step.run).filter((command) => command && commands.includes(command));
+    expect(actual).toEqual(commands);
+  });
+
+  test("macOS exercises the built package against Homebrew PostgreSQL in local mode", () => {
+    const macos = workflow("ci.yml").jobs.macos!;
+    expect(macos["runs-on"]).toBe("macos-latest");
+    expect(macos.env?.SLICETEST_DB_SERVER).toBe("local");
+    expect(runs(macos)).toContain("brew install postgresql@17");
+    expect(runs(macos)).toContain("vitest run --project unit");
+    expect(runs(macos)).toContain("npm run test:dist");
+  });
+
+  test("the weekly workflow tests fresh dependencies and isolates issue write access", () => {
+    const weekly = workflow("compatibility.yml");
+    expect(weekly.on.schedule).toEqual([{ cron: "23 19 * * 1" }]);
+    expect(weekly.on).toHaveProperty("workflow_dispatch");
+    const { latest, notify } = weekly.jobs;
+    expect(runs(latest!)).toContain("https://nodejs.org/dist/index.json");
+    expect(runs(latest!)).toContain("npm install --no-save --package-lock=false");
+    expect(runs(latest!)).toContain("npm test");
+    expect(runs(latest!)).toContain("npm run test:dist");
+    expect(latest!.permissions).toBeUndefined();
+    expect(notify!.permissions).toEqual({ issues: "write" });
+    expect(notify!.needs).toBe("latest");
+    expect(notify!.if).toContain("github.event_name == 'schedule'");
+    expect(notify!.if).toContain("needs.latest.result == 'failure'");
+    expect(runs(notify!)).toContain("gh issue list");
+    expect(runs(notify!)).toContain("gh issue create");
+    expect(notify!.steps.every((step) => !step.uses)).toBe(true);
+  });
+});
+
+test.skipIf(process.platform === "win32")("a weekly failure opens one issue with a run link", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "slicetest-compatibility-"));
+  try {
+    writeFileSync(path.join(dir, "gh"), `#!/bin/sh
+case "$2" in
+  list) echo "$EXISTING_ISSUE" ;;
+  create) shift 2; printf '%s\\n' "$@" ;;
+  *) exit 1 ;;
+esac\n`, { mode: 0o755 });
+    const notify = runs(workflow("compatibility.yml").jobs.notify!);
+    const run = (existingIssue: string) => spawnSync("bash", ["-e", "-c", notify], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+        EXISTING_ISSUE: existingIssue,
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_REPOSITORY: "revo1290/slicetest",
+        GITHUB_RUN_ID: "123",
+      },
+    });
+    const first = run("");
+    expect(first.status, first.stderr).toBe(0);
+    expect(first.stdout).toContain("Latest dependency compatibility failed");
+    expect(first.stdout).toContain("https://github.com/revo1290/slicetest/actions/runs/123");
+    const repeat = run("42");
+    expect(repeat.status, repeat.stderr).toBe(0);
+    expect(repeat.stdout).toBe("");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 describe("release.yml", () => {
   // Read in each test, so a missing file fails these tests and not the whole file.
   const release = () => workflow("release.yml");
   const jobs = () => Object.entries(release().jobs);
-  const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
 
   test("runs on a version tag and by hand", () => {
     expect(release().on).toEqual({ push: { tags: ["v*"] }, workflow_dispatch: null });
