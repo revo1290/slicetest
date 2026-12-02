@@ -1,0 +1,44 @@
+scenarios:
+  - name: an order placed and cancelled, in YAML
+    steps:
+      - stub: billing
+        grpc: billing.v1.Billing/Charge
+        when: { json: { customer_id: c2 }, metadata: { authorization: { $regex: "^Bearer " } } }
+        reply: { message: { id: "ch_{{call.json.customerId}}", status: SUCCEEDED, created_at: "2026-01-02T03:04:05Z" } }
+      - stub: billing
+        grpc: billing.v1.Billing/Refund
+        reply: { message: { id: "{{call.json.chargeId}}", status: SUCCEEDED } }
+      - stub: ledger
+        grpc: ledger.v1.Ledger/Record
+        reply: { message: { id: led_1 } }
+      - grpc: orders.v1.Orders/PlaceOrder
+        message: { customer_id: c2, amount: 800, currency: USD }
+        expect:
+          message: { status: PAID, chargeId: ch_c2, amount: 800 }
+        capture: { order: message.id }
+      - grpc: orders.v1.Orders/CancelOrder
+        message: { id: "{{order}}" }
+        expect: { message: { id: "{{order}}", status: CANCELLED } }
+      - received: billing
+        grpc: billing.v1.Billing/Refund
+        when: { json: { charge_id: ch_c2 } }
+        times: 1
+      - order: [billing billing.v1.Billing/Charge, ledger ledger.v1.Ledger/Record, billing billing.v1.Billing/Refund]
+      - db: orders
+        where: { id: "{{order}}" }
+        expect: { rows: [{ status: CANCELLED, currency: USD }] }
+
+  - name: error statuses, in YAML
+    steps:
+      - stub: billing
+        grpc: billing.v1.Billing/Charge
+        fail: { status: UNAVAILABLE, message: maintenance }
+      - grpc: orders.v1.Orders/PlaceOrder
+        message: { customer_id: c3, amount: 100 }
+        expect: { status: UNAVAILABLE, statusMessage: { $contains: maintenance } }
+      - received: billing
+        grpc: billing.v1.Billing/Charge
+        times: 2
+      - grpc: orders.v1.Orders/PlaceOrder
+        message: { customer_id: c3, amount: 0 }
+        expect: { status: INVALID_ARGUMENT, statusMessage: amount must be positive }

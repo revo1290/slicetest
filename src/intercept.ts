@@ -26,6 +26,8 @@ import { Authority, pemBundle, pemToDer, pkcs12TrustStore } from "./x509.js";
 export interface Route {
   attach: (socket: net.Socket) => void;
   port: number;
+  /** An HTTP/2 server (a gRPC stub): TLS offers `h2`, and a tunnel that doesn't start TLS is plaintext HTTP/2. */
+  h2?: boolean;
 }
 
 let authority: Authority | undefined;
@@ -73,6 +75,7 @@ export class Interceptor {
   readonly #server: http.Server;
   readonly #sockets = new Set<net.Socket>();
   readonly #contexts = new Map<string, tls.SecureContext>();
+  readonly #h2Servers = new Map<string, tls.Server>();
 
   private constructor(
     server: http.Server,
@@ -152,6 +155,8 @@ export class Interceptor {
       // OpenSSL-based runtimes (Python, Ruby, PHP), Go, requests and curl replace their
       // default roots with these files, so the bundle also holds the public roots.
       SSL_CERT_FILE: this.files.bundle,
+      // gRPC's C core (Python, Ruby, PHP, C++ clients) reads its roots from here, not SSL_CERT_FILE.
+      GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: this.files.bundle,
       REQUESTS_CA_BUNDLE: this.files.bundle,
       CURL_CA_BUNDLE: this.files.bundle,
       JAVA_TOOL_OPTIONS: [base.JAVA_TOOL_OPTIONS, ...java].filter(Boolean).join(" "),
@@ -168,6 +173,22 @@ export class Interceptor {
     return ctx;
   }
 
+  /**
+   * Not a `new tls.TLSSocket()` as for HTTP/1.1: an HTTP/2 session on such a socket never sends its SETTINGS
+   * (Node 22, even after the handshake), while one on a socket a `tls.Server` accepted works.
+   */
+  #h2Server(host: string, route: Route) {
+    let server = this.#h2Servers.get(host);
+    if (!server) {
+      const leaf = authority!.leaf(host);
+      server = tls.createServer({ key: leaf.key.export({ type: "pkcs8", format: "pem" }), cert: leaf.pem, ALPNProtocols: ["h2"] });
+      server.on("secureConnection", (secure: tls.TLSSocket) => route.attach(secure));
+      server.on("tlsClientError", () => {});
+      this.#h2Servers.set(host, server);
+    }
+    return server;
+  }
+
   /** `CONNECT host:443`: TLS to a stub for intercepted hosts, a plain tunnel for the rest. */
   #tunnel(req: http.IncomingMessage, socket: net.Socket, head: Buffer) {
     // "host:port" or "[::1]:port". (Not via URL, which drops a default port such as 80.)
@@ -179,6 +200,16 @@ export class Interceptor {
     if (route) {
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length) socket.unshift(head);
+      if (route.h2) {
+        // gRPC clients tunnel plaintext channels too, on any port: a TLS record starts with 0x16.
+        socket.once("data", (first: Buffer) => {
+          socket.pause();
+          socket.unshift(first);
+          if (first[0] !== 0x16) return route.attach(socket);
+          this.#h2Server(host, route).emit("connection", socket);
+        });
+        return;
+      }
       // Some clients tunnel plain HTTP too (Node does with NODE_USE_ENV_PROXY): port 80 stays plain.
       if (port === "80") return route.attach(socket);
       const secure = new tls.TLSSocket(socket, { isServer: true, secureContext: this.#context(host), ALPNProtocols: ["http/1.1"] });

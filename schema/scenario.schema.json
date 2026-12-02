@@ -120,7 +120,7 @@
             "on": {
               "type": "string",
               "pattern": "^([A-Za-z]+|\\*)\\s+/\\S*$",
-              "description": "METHOD /path, e.g. POST /polls"
+              "description": "METHOD /path, e.g. POST /polls; or `graphql` / `grpc` instead"
             },
             "when": {
               "type": "object",
@@ -133,7 +133,7 @@
                   "type": "object"
                 },
                 "json": {
-                  "description": "Subset of the request JSON"
+                  "description": "Subset of the request JSON (the request message, with `grpc`)"
                 },
                 "form": {
                   "type": "object",
@@ -142,6 +142,10 @@
                 "body": {},
                 "variables": {
                   "description": "Subset of the GraphQL variables (with `graphql`)"
+                },
+                "metadata": {
+                  "type": "object",
+                  "description": "gRPC metadata (with `grpc`); values may be matchers"
                 }
               }
             },
@@ -204,6 +208,41 @@
                       }
                     ]
                   }
+                },
+                "message": {
+                  "description": "The reply message as JSON. May use {{call.json.x}}"
+                },
+                "stream": {
+                  "type": "array",
+                  "description": "The messages of a server-streaming reply"
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number"
+                    ]
+                  },
+                  "description": "Response headers (initial metadata)"
+                },
+                "trailers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number"
+                    ]
+                  },
+                  "description": "Trailing metadata, sent with the status"
+                },
+                "interval": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Milliseconds between the messages of stream"
+                },
+                "fail": {
+                  "$ref": "#/$defs/grpcFail"
                 }
               },
               "not": {
@@ -326,6 +365,41 @@
                         }
                       ]
                     }
+                  },
+                  "message": {
+                    "description": "The reply message as JSON. May use {{call.json.x}}"
+                  },
+                  "stream": {
+                    "type": "array",
+                    "description": "The messages of a server-streaming reply"
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    },
+                    "description": "Response headers (initial metadata)"
+                  },
+                  "trailers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    },
+                    "description": "Trailing metadata, sent with the status"
+                  },
+                  "interval": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Milliseconds between the messages of stream"
+                  },
+                  "fail": {
+                    "$ref": "#/$defs/grpcFail"
                   }
                 },
                 "not": {
@@ -404,6 +478,14 @@
               "type": "string",
               "description": "A GraphQL operation (its operationName, or the name in the document), instead of METHOD /path. Matches POST and GET GraphQL requests to any path"
             },
+            "grpc": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z0-9_.]+/[A-Za-z0-9_]+$",
+              "description": "A method of a gRPC stub (declared with `grpc` in `stubs`), package.Service/Method, instead of METHOD /path"
+            },
+            "fail": {
+              "$ref": "#/$defs/grpcFail"
+            },
             "optional": {
               "type": "boolean",
               "description": "The app may not call this route: strictStubs doesn't report it as unused"
@@ -415,8 +497,17 @@
                 "on"
               ],
               "not": {
-                "required": [
-                  "graphql"
+                "anyOf": [
+                  {
+                    "required": [
+                      "graphql"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "grpc"
+                    ]
+                  }
                 ]
               }
             },
@@ -425,12 +516,134 @@
                 "graphql"
               ],
               "not": {
-                "required": [
-                  "on"
+                "anyOf": [
+                  {
+                    "required": [
+                      "on"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "grpc"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "grpc"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "on"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "graphql"
+                    ]
+                  }
                 ]
               }
             }
-          ]
+          ],
+          "if": {
+            "required": [
+              "grpc"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reply": {
+                "$ref": "#/$defs/grpcAnswer"
+              },
+              "sequence": {
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/grpcAnswer"
+                }
+              },
+              "when": {
+                "propertyNames": {
+                  "enum": [
+                    "json",
+                    "metadata"
+                  ]
+                }
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "reply"
+                ]
+              },
+              {
+                "required": [
+                  "sequence"
+                ]
+              },
+              {
+                "required": [
+                  "fail"
+                ]
+              },
+              {
+                "required": [
+                  "networkError"
+                ]
+              }
+            ]
+          },
+          "else": {
+            "properties": {
+              "reply": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "message",
+                      "stream",
+                      "metadata",
+                      "trailers",
+                      "interval",
+                      "fail"
+                    ]
+                  }
+                }
+              },
+              "sequence": {
+                "items": {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "message",
+                        "stream",
+                        "metadata",
+                        "trailers",
+                        "interval",
+                        "fail"
+                      ]
+                    }
+                  }
+                }
+              },
+              "when": {
+                "propertyNames": {
+                  "not": {
+                    "const": "metadata"
+                  }
+                }
+              }
+            },
+            "not": {
+              "required": [
+                "fail"
+              ]
+            }
+          }
         },
         {
           "type": "object",
@@ -844,6 +1057,103 @@
         {
           "type": "object",
           "required": [
+            "grpc"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "grpc": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z0-9_.]+/[A-Za-z0-9_]+$",
+              "description": "Call one of the app's gRPC methods, package.Service/Method (needs `grpc` in the config)"
+            },
+            "name": {
+              "type": "string",
+              "description": "Label shown when this step fails"
+            },
+            "message": {
+              "description": "The request message as JSON (a list of messages for a client-streaming method), checked against the .proto"
+            },
+            "metadata": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "description": "Request metadata, e.g. { authorization: Bearer t }"
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Deadline in milliseconds (default 10000): past it the call ends with DEADLINE_EXCEEDED"
+            },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "status": {
+                  "$ref": "#/$defs/grpcStatus",
+                  "description": "Default OK"
+                },
+                "statusMessage": {
+                  "description": "The message that came with an error status"
+                },
+                "message": {
+                  "description": "Subset of the reply message (the first one, for a stream)"
+                },
+                "messages": {
+                  "type": "array",
+                  "description": "Every reply message of a stream"
+                },
+                "metadata": {
+                  "type": "object",
+                  "description": "Subset of the response metadata"
+                },
+                "trailers": {
+                  "type": "object",
+                  "description": "Subset of the trailing metadata"
+                },
+                "duration": {
+                  "description": "Maximum milliseconds, or a matcher such as { $lt: 200 }",
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "capture": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Save values from the response: status, code, statusMessage, message.x, messages.0.x, metadata.x, trailers.x"
+            },
+            "within": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Retry this step for up to this many milliseconds, for effects the app applies asynchronously"
+            },
+            "every": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Milliseconds between attempts of a `within` step (default 200)"
+            }
+          },
+          "dependentRequired": {
+            "every": [
+              "within"
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "submit"
           ],
           "additionalProperties": false,
@@ -1097,14 +1407,26 @@
               "description": "Share of calls answered with an error status"
             },
             "statuses": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "integer",
-                "minimum": 400,
-                "maximum": 599
-              },
-              "description": "Error statuses to pick from (default 500, 502, 503)"
+              "description": "Error statuses to pick from: HTTP codes (default 500, 502, 503), or gRPC statuses for a gRPC stub (default UNAVAILABLE, INTERNAL, UNKNOWN)",
+              "oneOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 400,
+                    "maximum": 599
+                  }
+                },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_]+$"
+                  }
+                }
+              ]
             },
             "networkErrorRate": {
               "type": "number",
@@ -1264,7 +1586,7 @@
                   "type": "object"
                 },
                 "json": {
-                  "description": "Subset of the request JSON"
+                  "description": "Subset of the request JSON (the request message, with `grpc`)"
                 },
                 "form": {
                   "type": "object",
@@ -1273,6 +1595,10 @@
                 "body": {},
                 "variables": {
                   "description": "Subset of the GraphQL variables (with `graphql`)"
+                },
+                "metadata": {
+                  "type": "object",
+                  "description": "gRPC metadata (with `grpc`); values may be matchers"
                 }
               }
             },
@@ -1289,13 +1615,62 @@
             "graphql": {
               "type": "string",
               "description": "A GraphQL operation (its operationName, or the name in the document), instead of METHOD /path. Matches POST and GET GraphQL requests to any path"
+            },
+            "grpc": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z0-9_.]+/[A-Za-z0-9_]+$",
+              "description": "A gRPC method (package.Service/Method) of a gRPC stub, instead of METHOD /path"
             }
           },
           "not": {
-            "required": [
-              "call",
-              "graphql"
+            "anyOf": [
+              {
+                "required": [
+                  "call",
+                  "graphql"
+                ]
+              },
+              {
+                "required": [
+                  "call",
+                  "grpc"
+                ]
+              },
+              {
+                "required": [
+                  "graphql",
+                  "grpc"
+                ]
+              }
             ]
+          },
+          "if": {
+            "required": [
+              "grpc"
+            ]
+          },
+          "then": {
+            "properties": {
+              "when": {
+                "propertyNames": {
+                  "enum": [
+                    "json",
+                    "metadata"
+                  ]
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "when": {
+                "propertyNames": {
+                  "not": {
+                    "const": "metadata"
+                  }
+                }
+              }
+            }
           }
         },
         {
@@ -1409,19 +1784,18 @@
             "order": {
               "type": "array",
               "minItems": 2,
-              "description": "Calls to stubs in the order they must have happened (others may come in between): \"<stub> METHOD /path\" or { stub, call, when }",
+              "description": "Calls to stubs in the order they must have happened (others may come in between): \"<stub> METHOD /path\", \"<stub> package.Service/Method\" (a gRPC stub), { stub, call, when } or { stub, grpc, when }",
               "items": {
                 "oneOf": [
                   {
                     "type": "string",
-                    "pattern": "^\\S+\\s+([A-Za-z]+|\\*)\\s+/\\S*$"
+                    "pattern": "^\\S+\\s+(([A-Za-z]+|\\*)\\s+/\\S*|/?[A-Za-z0-9_.]+/[A-Za-z0-9_]+)$"
                   },
                   {
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
-                      "stub",
-                      "call"
+                      "stub"
                     ],
                     "properties": {
                       "stub": {
@@ -1430,6 +1804,10 @@
                       "call": {
                         "type": "string",
                         "pattern": "^([A-Za-z]+|\\*)\\s+/\\S*$"
+                      },
+                      "grpc": {
+                        "type": "string",
+                        "pattern": "^/?[A-Za-z0-9_.]+/[A-Za-z0-9_]+$"
                       },
                       "when": {
                         "type": "object",
@@ -1442,7 +1820,7 @@
                             "type": "object"
                           },
                           "json": {
-                            "description": "Subset of the request JSON"
+                            "description": "Subset of the request JSON (the request message, with `grpc`)"
                           },
                           "form": {
                             "type": "object",
@@ -1451,10 +1829,55 @@
                           "body": {},
                           "variables": {
                             "description": "Subset of the GraphQL variables (with `graphql`)"
+                          },
+                          "metadata": {
+                            "type": "object",
+                            "description": "gRPC metadata (with `grpc`); values may be matchers"
                           }
                         }
                       }
-                    }
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "call"
+                        ],
+                        "not": {
+                          "required": [
+                            "grpc"
+                          ]
+                        },
+                        "properties": {
+                          "when": {
+                            "propertyNames": {
+                              "not": {
+                                "const": "metadata"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "required": [
+                          "grpc"
+                        ],
+                        "not": {
+                          "required": [
+                            "call"
+                          ]
+                        },
+                        "properties": {
+                          "when": {
+                            "propertyNames": {
+                              "enum": [
+                                "json",
+                                "metadata"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ]
                   }
                 ]
               }
@@ -1739,6 +2162,137 @@
         }
       },
       "additionalProperties": true
+    },
+    "grpcStatus": {
+      "description": "A gRPC status name (UNAVAILABLE, NOT_FOUND, …) or its code",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^([A-Za-z_]+|.*\\{\\{.*)$"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        }
+      ]
+    },
+    "grpcFail": {
+      "description": "Answer with this error status instead of a message: UNAVAILABLE, or { status, message, metadata, trailers }",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/grpcStatus"
+            },
+            {
+              "not": {
+                "const": 0
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/grpcStatus"
+                },
+                {
+                  "not": {
+                    "const": 0
+                  }
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "metadata": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            },
+            "trailers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "grpcAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A gRPC answer: message (or stream, a list of messages) as JSON, checked against the .proto; fail ends with an error status",
+      "properties": {
+        "message": {
+          "description": "The reply message as JSON. May use {{call.json.x}}"
+        },
+        "stream": {
+          "type": "array",
+          "description": "The messages of a server-streaming reply"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "description": "Response headers (initial metadata)"
+        },
+        "trailers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "description": "Trailing metadata, sent with the status"
+        },
+        "interval": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Milliseconds between the messages of stream"
+        },
+        "fail": {
+          "$ref": "#/$defs/grpcFail"
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "message",
+              "stream"
+            ]
+          },
+          {
+            "required": [
+              "message",
+              "fail"
+            ]
+          }
+        ]
+      }
     }
   }
 }

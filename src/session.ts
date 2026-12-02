@@ -4,7 +4,8 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { ResolvedOptions } from "./config.js";
-import { buildScenario, type Entry, type Exchange } from "./record.js";
+import { buildScenario, loosen, type Entry, type Exchange } from "./record.js";
+import type { GrpcStatus } from "./grpc.js";
 import type { Runtime } from "./runtime.js";
 import type { RequestReport } from "./session-report.js";
 import { classifyChange, gitIgnored, restartInputs, sourceTimes } from "./watch.js";
@@ -57,6 +58,62 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
     return { notes };
   };
 
+  /** After a request: wait for its effects, then report what happened since `mark`. */
+  const finish = async (report: RequestReport, mark: ReturnType<Runtime["mark"]>) => {
+    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    const busy = await runtime.settle(IDLE_MS);
+    if (busy) report.busy = `${busy}\nEffects the app finishes later may be missing from this report.`;
+    if (!opts.db.none) {
+      try {
+        report.changes = await ctx.db.changes();
+      } catch (e) {
+        report.notes.push(`database changes unavailable: ${(e as Error).message}`);
+      }
+    }
+    Object.assign(report, runtime.since(mark));
+    return report;
+  };
+
+  /** `request gRPC package.Service/Method`: `json` is the message, `headers` the metadata. */
+  const grpcRequest = async (p: Record<string, any>, method: string, report: RequestReport) => {
+    if (p.form !== undefined || p.body !== undefined || p.auth) throw new SessionError("a gRPC request takes its message as json and its metadata as headers");
+    const mark = runtime.mark();
+    if (!opts.db.none) await ctx.db.checkpoint();
+    try {
+      const res = await ctx.grpc.call(method, p.json ?? {}, { metadata: p.headers });
+      report.grpc = { status: res.status, ...(res.statusMessage ? { statusMessage: res.statusMessage } : {}), messages: res.messages, metadata: res.metadata, durationMs: res.durationMs };
+      const streams = ctx.grpc.proto.method(method)?.serverStreaming;
+      const expect = {
+        ...(res.status !== "OK" ? { status: res.status } : {}),
+        ...(streams ? { messages: loosen(res.messages) } : res.message !== undefined ? { message: loosen(res.message) } : {}),
+      };
+      const values = Object.fromEntries(Object.entries((res.message ?? {}) as Record<string, unknown>).map(([k, v]) => [`message.${k}`, v]));
+      entries.push({ step: { grpc: method, ...(p.json !== undefined ? { message: p.json } : {}), ...(p.headers && Object.keys(p.headers).length ? { metadata: p.headers } : {}), ...(Object.keys(expect).length ? { expect } : {}) }, values });
+    } catch (e) {
+      report.error = (e as Error).message;
+    }
+    return finish(report, mark);
+  };
+
+  /** `stub <name> gRPC package.Service/Method`: `body` is the reply message (a list for a stream), a non-OK `status` fails the call. */
+  const grpcStub = (name: string, method: string, status: number | string, body: unknown, metadata: Record<string, string> | undefined, times: number | undefined) => {
+    const stub = ctx.stub(name);
+    if (!stub.proto) throw new SessionError(`stub ${name} isn't a gRPC stub: give it { grpc: { proto } } in the config, or stub it with METHOD /path`);
+    const m = stub.proto.require(method, `session stub ${name}`);
+    const failing = status !== 200 && status !== "OK" && status !== 0;
+    const answer = failing ? { fail: status as GrpcStatus, ...(metadata ? { metadata } : {}) } : { ...(m.serverStreaming ? { stream: (body ?? []) as unknown[] } : { message: body ?? {} }), ...(metadata ? { metadata } : {}) };
+    let builder = stub.grpc(m.key);
+    if (times !== undefined) builder = builder.times(times);
+    try {
+      builder.answer(answer);
+    } catch (e) {
+      throw new SessionError((e as Error).message.replace(/^slicetest: /, ""));
+    }
+    const saved = failing ? { fail: metadata ? { status, metadata } : status } : { reply: answer };
+    entries.push({ step: { stub: name, grpc: m.key, ...saved, ...(times !== undefined ? { times } : {}) } });
+    return { stub: name, routes: stub.describeRoutes() };
+  };
+
   const actions: Record<string, (p: Record<string, any>) => Promise<unknown>> = {
     async status() {
       return { url, app: runtime.app.url, stubs: Object.fromEntries([...runtime.stubs].map(([n, s]) => [n, s.url])), steps: entries.length };
@@ -65,10 +122,11 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
     async request(p) {
       const method = String(p.method ?? "GET").toUpperCase();
       const target = String(p.path ?? "/");
-      const report: RequestReport = { request: { method, path: target }, notes: [], changes: {}, stubCalls: [], stubErrors: [], contract: [], mail: [], unstubbedHosts: [], blockedHosts: [], exits: [], output: { app: "", services: {} } };
+      const report: RequestReport = { request: { method: method === "GRPC" ? "gRPC" : method, path: target }, notes: [], changes: {}, stubCalls: [], stubErrors: [], contract: [], mail: [], unstubbedHosts: [], blockedHosts: [], exits: [], output: { app: "", services: {} } };
       const { notes, error } = await refresh();
       report.notes = notes;
       if (error) return { ...report, error };
+      if (method === "GRPC") return grpcRequest(p, target, report);
 
       const headers: Record<string, string> = { ...(p.headers ?? {}) };
       if (p.auth) Object.assign(headers, ctx.auth.header(p.auth === true ? {} : p.auth));
@@ -108,23 +166,14 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       } catch (e) {
         report.error = (e as Error).message;
       }
-      await new Promise((r) => setTimeout(r, SETTLE_MS));
-      const busy = await runtime.settle(IDLE_MS);
-      if (busy) report.busy = `${busy}\nEffects the app finishes later may be missing from this report.`;
-      if (!opts.db.none) {
-        try {
-          report.changes = await ctx.db.changes();
-        } catch (e) {
-          report.notes.push(`database changes unavailable: ${(e as Error).message}`);
-        }
-      }
-      Object.assign(report, runtime.since(mark));
-      return report;
+      return finish(report, mark);
     },
 
     async stub(p) {
-      const { name, method, path: route, status = 200, body, headers, times } = p as { name: string; method: string; path: string; status?: number; body?: unknown; headers?: Record<string, string>; times?: number };
+      const { name, method, path: route, status = 200, body, headers, times } = p as { name: string; method: string; path: string; status?: number | string; body?: unknown; headers?: Record<string, string>; times?: number };
       if (!name || !method || !route) throw new SessionError("stub needs a stub name, a method and a path: session stub slack POST /hook --status 200");
+      if (method.toUpperCase() === "GRPC") return grpcStub(name, route, status, body, headers, times);
+      if (typeof status !== "number") throw new SessionError(`stub ${name} ${method} ${route}: --status is an HTTP status code here, got ${JSON.stringify(status)}`);
       let builder = ctx.stub(name).on(method, route);
       if (times !== undefined) builder = builder.times(times);
       builder.reply(status, body, headers);

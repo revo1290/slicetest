@@ -1,6 +1,6 @@
 # What slicetest's checks do and don't guarantee
 
-Each check below catches a defined kind of mistake. None of them proves the app is correct. For every one: what it catches, an example, and what it can't catch, with an example. This is read from the implementation (`src/openapi.ts`, `src/recording.ts`, `src/db.ts`, `src/trace.ts`) and its tests, not measured on real projects.
+Each check below catches a defined kind of mistake. None of them proves the app is correct. For every one: what it catches, an example, and what it can't catch, with an example. This is read from the implementation (`src/openapi.ts`, `src/grpc.ts`, `src/recording.ts`, `src/db.ts`, `src/trace.ts`) and its tests, not measured on real projects.
 
 ## OpenAPI: your app's responses
 
@@ -27,6 +27,21 @@ With `stubs: [{ name, openapi }]`, the app's calls to the stub and the stub's re
 
 `autoReply` answers calls from the spec's examples or values built from its schemas. Those are valid per the spec, not necessarily what your code needs: register routes for the replies a scenario depends on.
 
+## gRPC: `.proto` files
+
+With `grpc: { proto }` (the app's own API) and `stubs: [{ name, grpc: { proto } }]` (services the app calls), messages are checked against the `.proto` files in two ways. A message slicetest builds from JSON (a `grpc.call()` request, a stub's reply, a condition) is checked field by field before it is encoded. A message the app sends (its reply to `grpc.call()`, its request to a stub) arrives as bytes and is walked on the wire against the message type.
+
+| Catches | Can't catch |
+|---|---|
+| A method that isn't in the files, named with the closest one (`billing.v1.Billing/Authorize is not a method in billing.proto; closest: billing.v1.Billing/Charge`). The call fails the scenario. | Which statuses a method returns. A `.proto` doesn't document errors, so any status passes the check: an app answering `INTERNAL` where it should say `NOT_FOUND` is caught only by `toHaveGrpcStatus` / `expect.status`. |
+| In a request, reply or condition you write: a field the message doesn't have (with the fields it has), a wrong JSON type, an integer out of range or past what a JSON number holds, a value that isn't in the enum, two members of a oneof, a malformed `Any`, `Timestamp` or `Duration`. A stub reply that breaks its output type fails where it is registered; one built by a function is answered with `INTERNAL` and fails the scenario. | A field that is missing. In proto3 an unset field and a field set to its default (`0`, `""`, `false`) are the same bytes, so a reply that forgot `amount` reads as `amount: 0`. |
+| What the app sends, on the wire: a field number the message doesn't have, a field sent with another encoding than its type (`amount: sent as length-delimited, but int64 is varint`: the app was built from a `.proto` that declares it a string), an enum number with no value, a `string` that isn't UTF-8, bytes that aren't a protobuf message. | A field renamed or changed to another type with the same encoding, under the same number (`int32` ↔ `int64` ↔ `uint64`, `string` ↔ `bytes` holding UTF-8): names aren't on the wire and the bytes read the same. |
+| | Metadata (headers and trailers): neither their names nor their values are in a `.proto`. |
+| | A `.proto` that differs from what the real service runs. The check compares traffic with the files you give it; keep them pinned to the provider's published version. |
+| | Whether the values make sense: a well-formed `customer_id` that doesn't exist. |
+
+The coverage report at the end of the run counts **methods of the app's service** that answered a `grpc.call()` with any status, and lists the statuses seen; `grpc.minCoverage` fails a full run below it. As with OpenAPI coverage, 100% means each method answered once, not that its behaviour was tested. For a stub with a `.proto`, the run lists which of its methods the app called, deprecated ones flagged.
+
 ## Recording and replay
 
 A recorded stub replays what the real service answered **at the time of recording**, for requests identical in method, path, query and body. Credential-named values (`api_key`, `password`, …) are redacted before the comparison, so requests that differ only in those match.
@@ -36,6 +51,8 @@ A recorded stub replays what the real service answered **at the time of recordin
 | The app's request changed: no recording matches, the call gets a 501 (unless `autoReply` answers from the spec instead) and the scenario fails with a hint to record again. | The real service changing after the recording: a renamed field, a new error, a removed endpoint. Replays are offline, so nothing notices. |
 | Replies that contradict the provider's spec, when the stub also has one. | Recordings that were never right: recorded with a wrong account, a sandbox that behaves unlike production. |
 | | Secrets stored in places the redaction doesn't look at. Request headers are never stored and well-known credential names in the query or body become `[redacted]`; everything else is stored as sent. Review the file before committing it. |
+
+A gRPC stub with an `upstream` records the same way: a call is identified by its method and request message (with the same redaction), and the status, its message, the reply messages and response metadata other than transport headers are kept. A reply the real service sends that its `.proto` doesn't allow stops the recording with the problems listed.
 
 To keep recordings honest, re-record on a schedule (delete the entries, run once with `SLICETEST_RECORD`) and review the diff, or check the real service with a separate contract test. slicetest doesn't do either on its own.
 
@@ -87,7 +104,7 @@ A run filtered by file, `-t`, `--tag` or a shard prints its coverage marked as p
 
 A request's report is a record of what happened while that request ran, not a verdict: nothing in it passes or fails.
 
-**Shows:** the response; rows inserted, updated and deleted in the tables slicetest resets (the same set and `db.ignoreChanges` as `db.changes()`); every call the app made to a stub during the request, with the closest route for one no route answered; OpenAPI mismatches of the response and of stub traffic; the SQL the app sent through the `db.queries` proxy; mail; hosts reached without a stub; what the app and services printed; a process that exited.
+**Shows:** the response (for a `request gRPC`, the status, its message and the reply messages); rows inserted, updated and deleted in the tables slicetest resets (the same set and `db.ignoreChanges` as `db.changes()`); every call the app made to a stub during the request, with the closest route for one no route answered; OpenAPI and `.proto` mismatches of the response and of stub traffic; the SQL the app sent through the `db.queries` proxy; mail; hosts reached without a stub; what the app and services printed; a process that exited.
 
 **Doesn't show:** effects the app finishes after it answered, unless `app.idle` says when it is done (the report waits for it, up to 30 s, and says when it gave up); writes to tables slicetest doesn't reset (`db.keep`, other schemas) or outside the database (files, caches, Redis); calls that bypass the proxy settings, when `hosts` intercepts; whether the response or the rows are *right*. Requests are handled one at a time, so a report doesn't include another request's effects, but anything the app does on its own in that interval (a timer, a queue consumer) is included.
 

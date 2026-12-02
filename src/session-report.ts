@@ -14,6 +14,8 @@ export interface RequestReport {
     text: string;
     json?: unknown;
   };
+  /** A gRPC call to the app (`request` with method `gRPC`): its status and reply, instead of `response`. */
+  grpc?: { status: string; statusMessage?: string; messages: unknown[]; metadata: Record<string, string>; durationMs: number };
   /** The request didn't get an answer (connection refused, timeout), or the app couldn't be rebuilt. */
   error?: string;
   /** What the session did before the request (restarts) or noticed (a change that needs a new session). */
@@ -22,8 +24,10 @@ export interface RequestReport {
   stubCalls: StubCallReport[];
   /** Stub replies that threw; the app got an error response instead. */
   stubErrors: string[];
-  /** Responses and stub traffic that don't match their OpenAPI spec. */
+  /** Responses and stub traffic that don't match their OpenAPI spec or .proto files. */
   contract: string[];
+  /** The heading `contract` is printed under: "OpenAPI mismatches", ".proto mismatches" or both. */
+  contractLabel?: string;
   /** With `db.queries`: the statements the app ran, most frequent shapes first. */
   sql?: { count: number; shapes: { sql: string; count: number }[] };
   mail: { from: string; to: string[]; subject: string }[];
@@ -40,11 +44,16 @@ export interface RequestReport {
 
 export interface StubCallReport {
   stub: string;
+  /** `gRPC` for a call to a gRPC stub; `path` is then `package.Service/Method`. */
   method: string;
   path: string;
   query?: string;
-  /** Undefined when the call got no answer (a dropped connection). */
+  /** Undefined when the call got no answer (a dropped connection), or for a gRPC call. */
   status?: number;
+  /** The status a gRPC stub answered with: `OK`, `UNAVAILABLE`, … */
+  grpcStatus?: string;
+  /** The message sent with an error status. */
+  grpcMessage?: string;
   matched: boolean;
   /** Answered by a recording or the provider's spec, not a route of the session. */
   fallback?: boolean;
@@ -67,6 +76,11 @@ export function formatReport(r: RequestReport) {
     out.push(`${head} → ${r.response.status} (${r.response.durationMs}ms)${body && body.length <= 100 && !body.includes("\n") ? `  ${body}` : ""}`);
     for (const h of extra) out.push(`  ${h}`);
     if (body && (body.length > 100 || body.includes("\n"))) out.push(indent(body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}… (${body.length} characters)` : body));
+  } else if (r.grpc) {
+    const reply = JSON.stringify(r.grpc.messages.length === 1 ? r.grpc.messages[0] : r.grpc.messages);
+    const short = r.grpc.messages.length > 0 && reply.length <= 100;
+    out.push(`${head} → ${r.grpc.status}${r.grpc.statusMessage ? ` ${JSON.stringify(r.grpc.statusMessage)}` : ""} (${r.grpc.durationMs}ms)${short ? `  ${reply}` : ""}`);
+    if (r.grpc.messages.length > 0 && !short) out.push(indent(reply.length > MAX_BODY ? `${reply.slice(0, MAX_BODY)}… (${reply.length} characters)` : reply));
   } else out.push(`${head} → no response`);
   if (r.error) out.push(indent(r.error));
   if (r.notes.length) out.push("", ...r.notes.map((n) => `note: ${n}`));
@@ -78,14 +92,15 @@ export function formatReport(r: RequestReport) {
   if (r.stubCalls.length) {
     out.push("", "stub calls:");
     for (const c of r.stubCalls) {
-      const status = c.status === undefined ? (c.fault ?? "no answer") : String(c.status);
+      const status = c.grpcStatus ? `${c.grpcStatus}${c.grpcMessage ? `: ${c.grpcMessage}` : ""}` : c.status === undefined ? (c.fault ?? "no answer") : String(c.status);
       const why = !c.matched ? " (no route matched)" : c.fallback ? " (answered by the fallback)" : c.fault ? ` (chaos: ${c.fault})` : "";
       out.push(`  ${c.stub}: ${c.method} ${c.path}${c.query ? `?${c.query}` : ""} → ${status}${why}`);
+      if (c.method === "gRPC" && c.body) out.push(`    ${c.body}`);
       if (c.explain) out.push(`    ${c.explain}`);
     }
   } else out.push("", "stub calls: (none)");
   if (r.stubErrors.length) out.push("", "stub replies that threw:", ...r.stubErrors);
-  if (r.contract.length) out.push("", "OpenAPI mismatches:", ...r.contract.map((c) => `  ${c}`));
+  if (r.contract.length) out.push("", `${r.contractLabel ?? "OpenAPI mismatches"}:`, ...r.contract.map((c) => `  ${c}`));
   if (r.sql) {
     out.push("", r.sql.count ? `SQL (${r.sql.count} statements, most frequent first):` : "SQL: (none)");
     for (const s of r.sql.shapes) out.push(`  ${s.count > 1 ? `×${s.count} ` : ""}${s.sql.length > 160 ? `${s.sql.slice(0, 157)}...` : s.sql}`);

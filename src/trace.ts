@@ -2,6 +2,7 @@ import type { Changes } from "./db.js";
 import type { HttpResponse } from "./http.js";
 import type { Mailbox } from "./mail.js";
 import type { Stub } from "./stub.js";
+import type { GrpcResponse } from "./grpc-client.js";
 
 /**
  * Everything one scenario did at the three boundaries: the requests it made to
@@ -11,7 +12,10 @@ import type { Stub } from "./stub.js";
  */
 export interface Trace {
   http: { request: string; status: number; body?: unknown }[];
-  stubs: Record<string, { request: string; body?: unknown; status?: number }[]>;
+  /** gRPC calls to the app (`grpc.call()`), when the config has `grpc`: the method, the reply and the status name. */
+  grpc?: { call: string; status: string; message?: unknown }[];
+  /** A call to a gRPC stub has `request: "gRPC package.Service/Method"`, the request message as `body` and the status name as `grpcStatus`. */
+  stubs: Record<string, { request: string; body?: unknown; status?: number; grpcStatus?: string }[]>;
   db: Changes;
   /** Mail the app sent, when the `mail` option is on. */
   mail?: { from: string; to: string[]; subject: string; text: string }[];
@@ -52,7 +56,7 @@ export function mask<T>(value: T, opts: MaskOptions = {}): T {
   return walk(value) as T;
 }
 
-export function buildTrace(history: readonly HttpResponse[], stubs: Iterable<Stub>, db: Changes, mailbox?: Mailbox): Trace {
+export function buildTrace(history: readonly HttpResponse[], stubs: Iterable<Stub>, db: Changes, mailbox?: Mailbox, grpc?: readonly GrpcResponse[]): Trace {
   const trace: Trace = {
     http: history.map((r) => {
       const url = new URL(r.url, "http://app");
@@ -67,11 +71,18 @@ export function buildTrace(history: readonly HttpResponse[], stubs: Iterable<Stu
     if (calls.length === 0) continue;
     trace.stubs[stub.name] = calls.map((c) => {
       const body = c.json !== undefined ? c.json : c.body || undefined;
+      if (c.grpc) return { request: `gRPC ${c.grpc.method}`, ...(body !== undefined ? { body } : {}), ...(c.grpc.status ? { grpcStatus: c.grpc.status } : {}) };
       return {
         request: `${c.method} ${c.path}${c.query.size ? `?${c.query}` : ""}`,
         ...(body !== undefined ? { body } : {}),
         ...(c.response ? { status: c.response.status } : {}),
       };
+    });
+  }
+  if (grpc) {
+    trace.grpc = grpc.map((r) => {
+      const reply = r.messages.length > 1 ? r.messages : r.message;
+      return { call: r.method, status: r.status, ...(reply !== undefined ? { message: reply } : {}) };
     });
   }
   if (mailbox) trace.mail = mailbox.messages().map((m) => ({ from: m.from, to: m.to, subject: m.subject, text: m.text }));

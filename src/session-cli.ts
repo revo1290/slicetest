@@ -37,8 +37,12 @@ so each request reports what it did. Save the requests as a scenario when they'r
       --json <json>             JSON body          --form <a=1&b=2>  form body
       --body <text>             raw body           -H, --header <Name: value> (repeat)
       --auth                    bearer token from the \`auth\` issuer (--claims <json> for its claims)
+  request gRPC <pkg.Service/Method>  Call the app's gRPC API (\`grpc\` in the config): --json is the
+                                message, -H the metadata
   stub <name> <METHOD> <path>   Answer these calls on a stub: --status <n> --json <json> | --body <text>,
                                 -H <Name: value>, --times <n>
+  stub <name> gRPC <pkg.Service/Method>  On a gRPC stub: --json is the reply message (a list for a
+                                stream), --status UNAVAILABLE answers with that error, -H the metadata
   make <table> [<json>]         Insert a row that fits the schema, with these columns (--count <n>)
   db <table>                    Show a table's rows (--where <json>, --limit <n>), or --sql <query>
   reset                         Empty the database (and seed), clear stubs and cookies, forget the requests
@@ -84,7 +88,7 @@ export type SessionAction =
   | { command: "status" }
   | { command: "reset" }
   | { command: "request"; method: string; path: string; json?: unknown; form?: string; body?: string; headers?: Record<string, string>; auth?: true | Record<string, unknown> }
-  | { command: "stub"; name: string; method: string; path: string; status?: number; body?: unknown; headers?: Record<string, string>; times?: number }
+  | { command: "stub"; name: string; method: string; path: string; status?: number | string; body?: unknown; headers?: Record<string, string>; times?: number }
   | { command: "make"; table: string; rows?: Record<string, unknown> | Record<string, unknown>[]; count?: number }
   | { command: "db"; table?: string; sql?: string; where?: Record<string, unknown>; limit?: number }
   | { command: "save"; name: string; out?: string; force?: boolean };
@@ -127,8 +131,9 @@ export async function runSessionAction(configPath: string, action: SessionAction
       const { command: _, ...payload } = action;
       if (!payload.method || !payload.path) throw new Error("slicetest session: request needs a method and a path, e.g. npx slicetest session request POST /polls --json '{\"title\":\"Tea?\"}'");
       if ([payload.json, payload.form, payload.body].filter((v) => v !== undefined).length > 1) throw new Error("slicetest session: give one body: json, form or body");
+      if (/^grpc$/i.test(payload.method) && (payload.form !== undefined || payload.body !== undefined || payload.auth)) throw new Error("slicetest session: a gRPC request takes its message as --json and its metadata as -H");
       const report = await call<RequestReport>("request", payload);
-      return done(report, formatReport(report), !!report.response);
+      return done(report, formatReport(report), !!report.response || !!report.grpc);
     }
     case "stub": {
       const { command: _, ...payload } = action;
@@ -222,7 +227,8 @@ function cliAction(command: string, args: string[], values: ReturnType<typeof pa
         name,
         method,
         path: route,
-        status: values.status === undefined ? 200 : whole(values.status, "--status"),
+        // A gRPC stub's error status is a name (UNAVAILABLE) or its code.
+        status: values.status === undefined ? 200 : /^grpc$/i.test(method) && !/^\d+$/.test(values.status) ? values.status : whole(values.status, "--status"),
         ...(values.json !== undefined ? { body: json(values.json, "--json") } : values.body !== undefined ? { body: values.body } : {}),
         ...(values.header?.length ? { headers: headers(values.header) } : {}),
         ...(values.times !== undefined ? { times: whole(values.times, "--times") } : {}),

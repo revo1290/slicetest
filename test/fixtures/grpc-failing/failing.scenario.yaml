@@ -1,0 +1,11 @@
+scenarios:
+  - name: a YAML grpc step names its file, line and status
+    steps:
+      - stub: billing
+        grpc: billing.v1.Billing/Charge
+        reply: { message: { id: ch_1, status: SUCCEEDED } }
+      - grpc: orders.v1.Orders/GetOrder
+        message: { id: ord_9 }
+        expect: { message: { id: ord_9 } }
+      - received: billing
+        grpc: billing.v1.Billing/Charge

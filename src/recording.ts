@@ -4,7 +4,9 @@ import tls from "node:tls";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 import { send, Upstream } from "./network.js";
-import type { RecordedCall, StubResponse } from "./stub.js";
+import type { GrpcAnswer, RecordedCall, StubResponse } from "./stub.js";
+import { GrpcClient } from "./grpc-client.js";
+import type { GrpcMethod, ProtoSchema } from "./grpc.js";
 
 export interface RecorderNetwork {
   upstream: Upstream;
@@ -15,8 +17,20 @@ export interface RecorderNetwork {
 export interface Recording {
   /** A parameter sent more than once (`?ids=1&ids=2`) is a list of its values, in order. */
   request: { method: string; path: string; query?: Record<string, string | string[]>; json?: unknown; body?: string };
-  response: { status: number; headers?: Record<string, string>; json?: unknown; body?: string };
+  /** `grpc`: what a gRPC service answered (`status` is then 200, as HTTP/2 carries every gRPC answer). */
+  response: { status: number; headers?: Record<string, string>; json?: unknown; body?: string; grpc?: GrpcRecording };
 }
+
+/** A gRPC answer in a recordings file: the status, its message, and the reply messages as JSON. */
+export interface GrpcRecording {
+  status: string;
+  message?: string;
+  messages: unknown[];
+  metadata?: Record<string, string>;
+}
+
+/** gRPC request metadata not forwarded: transport headers, and what the client library sets for itself. */
+const GRPC_HOP = ["content-type", "te", "grpc-timeout", "grpc-encoding", "grpc-accept-encoding", "user-agent", "content-length", "accept-encoding"];
 
 /**
  * Response headers worth keeping. Everything else (dates, cookies, rate-limit
@@ -68,6 +82,43 @@ export class Recorder {
     this.#entries.push(entry);
     this.#added.push(entry);
     return toResponse(entry);
+  }
+
+  /** For a gRPC stub: the recorded answer to a call, or undefined to leave it unanswered. */
+  async answerGrpc(call: RecordedCall, method: GrpcMethod, proto: ProtoSchema): Promise<GrpcAnswer | undefined> {
+    const request = requestOf(call);
+    const key = keyOf(request);
+    const matches = this.#entries.filter((e) => e.response.grpc && keyOf(e.request) === key);
+    const n = this.#seen.get(key) ?? 0;
+    this.#seen.set(key, n + 1);
+    if (matches.length > 0 && (!this.recording || n < matches.length)) return toGrpcAnswer(matches[Math.min(n, matches.length - 1)]!, method);
+    if (!this.recording) return undefined;
+    const entry: Recording = { request, response: { status: 200, grpc: await this.#forwardGrpc(call, method, proto) } };
+    this.#entries.push(entry);
+    this.#added.push(entry);
+    return toGrpcAnswer(entry, method);
+  }
+
+  async #forwardGrpc(call: RecordedCall, method: GrpcMethod, proto: ProtoSchema): Promise<GrpcRecording> {
+    this.#client ??= new GrpcClient(this.upstream, proto);
+    const metadata = Object.fromEntries(Object.entries(call.grpc?.metadata ?? {}).filter(([k]) => !GRPC_HOP.includes(k)));
+    const res = await this.#client.call(method.key, call.json ?? {}, { metadata, timeout: 30_000 });
+    if (res.code === 14 && res.statusMessage.startsWith("slicetest:")) throw new Error(`slicetest: recording stub ${this.name}: ${method.key} at ${this.upstream} failed: ${res.statusMessage.replace(/^slicetest: /, "")}`);
+    if (res.problems.length) throw new Error(`slicetest: recording stub ${this.name}: ${this.upstream} answered ${method.key} with what its .proto doesn't allow:\n${res.problems.map((p) => `  ${p}`).join("\n")}`);
+    const kept = Object.fromEntries(Object.entries(res.metadata).filter(([k]) => !/^(date|server|content-length|x-envoy-|grpc-)/i.test(k) && !k.endsWith("-bin")));
+    return {
+      status: res.status,
+      ...(res.statusMessage ? { message: res.statusMessage } : {}),
+      messages: res.messages,
+      ...(Object.keys(kept).length ? { metadata: kept } : {}),
+    };
+  }
+
+  #client?: GrpcClient;
+
+  /** Close the connection to a gRPC upstream. */
+  close() {
+    this.#client?.close();
   }
 
   /** Why a call went unanswered, for the stub's 501 reply. */
@@ -172,6 +223,13 @@ function sortKeys(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortKeys);
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sortKeys(x)]));
   return v;
+}
+
+function toGrpcAnswer(e: Recording, method: GrpcMethod): GrpcAnswer {
+  const g = e.response.grpc!;
+  const fail = g.status !== "OK" ? { fail: { status: g.status, ...(g.message ? { message: g.message } : {}) } } : {};
+  const body = method.serverStreaming ? { stream: g.messages } : g.messages.length ? { message: g.messages[0] } : {};
+  return { ...body, ...fail, ...(g.metadata ? { metadata: g.metadata } : {}) } as GrpcAnswer;
 }
 
 function toResponse(e: Recording): StubResponse {

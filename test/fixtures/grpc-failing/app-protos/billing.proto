@@ -1,0 +1,55 @@
+// The app's copy has a method the contract (Billing in ../grpc/protos) doesn't.
+syntax = "proto3";
+
+package billing.v1;
+
+import "common/v1/money.proto";
+import "google/protobuf/timestamp.proto";
+
+// The payment provider the orders service calls.
+service Billing {
+  rpc Charge(ChargeRequest) returns (Payment);
+  rpc Authorize(ChargeRequest) returns (Payment);
+  rpc Refund(RefundRequest) returns (Payment);
+  rpc WatchCharge(WatchChargeRequest) returns (stream ChargeEvent);
+  rpc LegacyCharge(ChargeRequest) returns (Payment) {
+    option deprecated = true;
+  }
+}
+
+enum ChargeStatus {
+  CHARGE_STATUS_UNSPECIFIED = 0;
+  PENDING = 1;
+  SUCCEEDED = 2;
+  FAILED = 3;
+}
+
+message ChargeRequest {
+  string customer_id = 1;
+  common.v1.Money total = 2;
+  map<string, string> metadata = 3;
+  repeated string tags = 4;
+  oneof source {
+    string card_token = 5;
+    string bank_account = 6;
+  }
+}
+
+message Payment {
+  string id = 1;
+  ChargeStatus status = 2;
+  common.v1.Money total = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+message RefundRequest {
+  string charge_id = 1;
+}
+
+message WatchChargeRequest {
+  string charge_id = 1;
+}
+
+message ChargeEvent {
+  ChargeStatus status = 1;
+}

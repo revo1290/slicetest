@@ -20,6 +20,8 @@ export default defineConfig({
       "test/fixtures/no-db/vitest.config.ts",
       "test/fixtures/neon/vitest.config.ts",
       "test/fixtures/graphql/vitest.config.ts",
+      // grpcio from the examples' Python venv: the app side of gRPC is a real implementation, not this repo's client.
+      "test/fixtures/grpc/vitest.config.ts",
       "test/fixtures/migrate-env/vitest.config.ts",
       "test/fixtures/data-seed/vitest.config.ts",
     ],

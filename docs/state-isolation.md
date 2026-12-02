@@ -9,8 +9,8 @@ Everything marked "reset" happens at the **start** of the next scenario, so it a
 | State | Before each scenario | Notes |
 |---|---|---|
 | Database rows | Reset | Every ordinary table in `db.schemas` (default `public`) is truncated with `RESTART IDENTITY CASCADE`, except migration bookkeeping tables and `db.keep`; `db.seed` runs again. Rows inserted by migrations are truncated too: put shared rows in the seed. The exception is what Django's `migrate` writes through `post_migrate` (`django_content_type`, `auth_permission`, `django_site`, when `django_migrations` is there), which nothing writes again and no seed can reproduce: those rows stay. Postgres's `CASCADE` also empties tables that reference a truncated one, in any schema and even if listed in `db.keep`. SQLite has one schema, so `db.schemas` doesn't apply. The table list is read again at every reset, so a table created while the run is going is emptied from the next scenario on (it is not in `db.changes()` of the scenario that created it). Roles and extensions aren't touched. |
-| Stubs, recordings, mail, auth issuer's token counter, query log, `hosts` bookkeeping | Reset | Routes, calls, `once()` counters, chaos, collected mail. A stub's routes registered by a failed scenario don't reach the next. A key switched with `auth.rotate()` stays rotated for the rest of the file. |
-| The scenario's `http` client | Reset | Cookies and request history. |
+| Stubs, recordings, mail, auth issuer's token counter, query log, `hosts` bookkeeping | Reset | Routes, calls, `once()` counters, chaos, collected mail; the same for gRPC stubs' routes and calls. A stub's routes registered by a failed scenario don't reach the next. A key switched with `auth.rotate()` stays rotated for the rest of the file. |
+| The scenario's `http` and `grpc` clients | Reset | Cookies and request history; the gRPC calls `trace()` and the failure output list. The gRPC client's HTTP/2 connection is kept, and opened again when the app restarts. |
 | Extra `containers` | Reset only if `reset` is set | Without a `reset` command (`["redis-cli", "FLUSHALL"]`), what the app wrote there stays. |
 | The app process | **Kept** | Unless it crashed (restarted), `restart: scenario` is set, or `idle` timed out (restarted). Anything the app holds in memory survives: caches, singletons, static fields, scheduled timers. See below. |
 | `services` (workers, other APIs) | **Kept** | Same as the app; `restart`, `reset` and `idle` can be set on each service. A worker's own queue or files are not reset by slicetest. |
@@ -51,7 +51,7 @@ Order of what happens around a scenario:
 
 1. If the previous scenario failed or timed out before its `idle` check, ask each such process once whether it is idle; those that aren't are restarted in step 2.
 2. Stop the processes that are to restart: the app first, then services in reverse order.
-3. Reset the database and seed, stubs, recordings, mail, the auth issuer, the query log, intercepted-host bookkeeping, containers with `reset`, and the `http` client.
+3. Reset the database and seed, stubs, recordings, mail, the auth issuer, the query log, intercepted-host bookkeeping, containers with `reset`, and the `http` and `grpc` clients.
 4. Start the stopped processes: services in order, on their old ports, then the app.
 5. Call each `reset` endpoint.
 6. Run the scenario.

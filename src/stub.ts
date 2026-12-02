@@ -1,9 +1,11 @@
 import http from "node:http";
+import http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { describeGraphQL, graphqlErrors, graphqlOf, type GraphQLCall } from "./graphql.js";
 import { timeline } from "./timeline.js";
 import { requestUrl } from "./request-url.js";
+import { conditionToJson, decodeMessage, encodeJson, encodeStatusMessage, frame, fromJson, metadataOf, statusCode, statusName, unframe, type GrpcMethod, type GrpcStatus, type ProtoSchema } from "./grpc.js";
 
 export interface RecordedCall {
   method: string;
@@ -32,6 +34,54 @@ export interface RecordedCall {
   fault?: string;
   /** The GraphQL operation, when the call is a GraphQL request. */
   graphql?: GraphQLCall;
+  /** The gRPC side of a call to a gRPC stub; `json` is then the request message (a list of them for a client stream). */
+  grpc?: GrpcCall;
+}
+
+/** A call to a gRPC stub: the method, the messages as JSON and what the stub answered. */
+export interface GrpcCall {
+  /** `package.Service/Method`. */
+  method: string;
+  /** Request messages as JSON (one, unless the method takes a client stream). */
+  messages: unknown[];
+  /** Request metadata (HTTP/2 headers without the transport ones); `-bin` values as sent, in base64. */
+  metadata: Record<string, string>;
+  /** The status the stub answered with (`OK`, `UNAVAILABLE`), once it has. */
+  status?: string;
+  /** The status message sent with an error status. */
+  statusMessage?: string;
+  /** Reply messages as JSON. */
+  replies?: unknown[];
+  /** The method streams its replies (`replies` is then the whole stream, even of one message). */
+  serverStreaming?: boolean;
+  /** Where the request doesn't match the .proto: unknown method, fields or enum values, wrong types. */
+  problems: string[];
+  /** Where the stub's reply doesn't match the .proto; the app got INTERNAL instead. */
+  replyProblems: string[];
+}
+
+/** How a gRPC stub answers: a message, a server stream, or an error status. */
+export interface GrpcAnswer {
+  /** The reply message, as JSON (checked against the method's output type). */
+  message?: unknown;
+  /** The messages of a server-streaming reply. */
+  stream?: unknown[];
+  /** End with this status instead of OK (after `stream`'s messages, if any): `"NOT_FOUND"` or `{ status, message }`. */
+  fail?: GrpcStatus | { status: GrpcStatus; message?: string };
+  /** Response headers (initial metadata). */
+  metadata?: Record<string, string>;
+  /** Trailing metadata, sent with the status. */
+  trailers?: Record<string, string>;
+  /** Milliseconds between the messages of `stream`. */
+  interval?: number;
+}
+
+export type GrpcResponder = GrpcAnswer | ((call: RecordedCall) => GrpcAnswer | Promise<GrpcAnswer>);
+
+/** Conditions on a gRPC call: the request message as a subset (`json`) and its metadata. */
+export interface GrpcMatchOptions {
+  json?: unknown;
+  metadata?: Record<string, Matcher>;
 }
 
 /**
@@ -52,6 +102,11 @@ export interface ChaosOptions {
   latency?: number | [number, number];
   /** Seed for the random choices. Default: `SLICETEST_CHAOS_SEED`, else random. */
   seed?: number;
+}
+
+/** `chaos()` on a gRPC stub: `statuses` are gRPC statuses. Default `["UNAVAILABLE", "INTERNAL", "UNKNOWN"]`. */
+export interface GrpcChaosOptions extends Omit<ChaosOptions, "statuses"> {
+  statuses?: GrpcStatus[];
 }
 
 export interface StubResponse {
@@ -117,6 +172,8 @@ interface Route {
   label?: string;
   /** Not reported when never called. */
   optional?: boolean;
+  /** How a gRPC route answers (`respond` is unused). */
+  grpc?: GrpcResponder;
 }
 
 /** Builder returned by `stub.on()`. Finish it with `reply()` or `networkError()`. */
@@ -149,12 +206,39 @@ export interface GraphQLRouteBuilder extends RouteBuilder {
   errors(errors: (string | { message: string; [k: string]: unknown })[], data?: unknown): Stub;
 }
 
+/** Builder returned by `stub.grpc()`. Finish it with `reply()`, `stream()`, `fail()`, `answer()` or `networkError()`. */
+export interface GrpcRouteBuilder {
+  /** Answer only the next `n` matching calls; later calls fall through to other routes. */
+  times(n: number): GrpcRouteBuilder;
+  once(): GrpcRouteBuilder;
+  /** Wait before answering, e.g. to exercise the app's deadlines. */
+  delay(ms: number): GrpcRouteBuilder;
+  /** The app may or may not call this method: it isn't reported as unused (`strictStubs`). */
+  optional(): GrpcRouteBuilder;
+  /** Answer OK with this message (a function receives the call, with `call.json`). Checked against the method's output type. */
+  reply(message: (call: RecordedCall) => unknown, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
+  reply(message: unknown, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
+  /** Answer a server-streaming method with these messages, then OK (or `opts.fail`). */
+  stream(messages: unknown[] | ((call: RecordedCall) => unknown[] | Promise<unknown[]>), opts?: Omit<GrpcAnswer, "message" | "stream">): Stub;
+  /** Answer with an error status: `fail("UNAVAILABLE")`, `fail("NOT_FOUND", "no such customer")`. */
+  fail(status: GrpcStatus, message?: string, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
+  /** Answer however `answer` says, e.g. a function that fails for some requests and replies to others. */
+  answer(answer: GrpcResponder): Stub;
+  /** Answer each matching call with the next answer in the list; the last one repeats. */
+  replySequence(answers: GrpcAnswer[]): Stub;
+  /** Drop the connection without answering: the app sees UNAVAILABLE. */
+  networkError(): Stub;
+}
+
 /**
  * A fake outbound service. The app is pointed at `url`; tests register routes
- * with `on()` and inspect what the app sent with `calls()`.
+ * with `on()` and inspect what the app sent with `calls()`. A stub with a `.proto`
+ * (`grpc` in the config) is a gRPC server instead: routes come from `grpc()`.
  */
 export class Stub {
-  #server: http.Server;
+  #server: http.Server | http2.Http2Server;
+  #sessions = new Set<http2.ServerHttp2Session>();
+  #port = 0;
   #routes: Route[] = [];
   #calls: RecordedCall[] = [];
   #fallback?: (call: RecordedCall) => StubResponse | undefined | Promise<StubResponse | undefined>;
@@ -163,9 +247,29 @@ export class Stub {
   #chaos?: { opts: ChaosOptions; seed: number; random: () => number; calls: number };
   /** Reply functions (and fallbacks) that threw: the app got a 500 / 502, the scenario must fail with the error. */
   #errors: { call: RecordedCall; error: unknown }[] = [];
+  #grpcFallback?: (call: RecordedCall, method: GrpcMethod) => GrpcAnswer | undefined | Promise<GrpcAnswer | undefined>;
+  /** `http://127.0.0.1:<port>`, or `127.0.0.1:<port>` for a gRPC stub (the form gRPC clients take). */
   url = "";
 
-  private constructor(readonly name: string) {
+  private constructor(
+    readonly name: string,
+    /** The services a gRPC stub answers for; undefined for an HTTP stub. */
+    readonly proto?: ProtoSchema,
+  ) {
+    if (proto) {
+      const server = http2.createServer();
+      server.on("session", (session) => {
+        this.#sessions.add(session);
+        session.on("close", () => this.#sessions.delete(session));
+        session.on("error", () => {});
+      });
+      server.on("stream", (stream, headers) => {
+        stream.on("error", () => {});
+        this.#handleGrpc(stream as http2.ServerHttp2Stream, headers).catch(() => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR));
+      });
+      this.#server = server;
+      return;
+    }
     this.#server = http.createServer((req, res) => {
       // An aborted request rejects while reading the body; don't let that crash the worker.
       this.#handle(req, res).catch(() => res.destroy());
@@ -178,14 +282,19 @@ export class Stub {
   }
 
   get port() {
-    return Number(new URL(this.url).port);
+    return this.#port;
   }
 
-  static async start(name: string) {
-    const stub = new Stub(name);
+  static async start(name: string, opts: { proto?: ProtoSchema } = {}) {
+    const stub = new Stub(name, opts.proto);
     await new Promise<void>((resolve) => stub.#server.listen(0, "127.0.0.1", resolve));
-    stub.url = `http://127.0.0.1:${(stub.#server.address() as AddressInfo).port}`;
+    stub.#port = (stub.#server.address() as AddressInfo).port;
+    stub.url = opts.proto ? `127.0.0.1:${stub.#port}` : `http://127.0.0.1:${stub.#port}`;
     return stub;
+  }
+
+  #httpOnly(what: string) {
+    if (this.proto) throw new Error(`slicetest: stub "${this.name}" is a gRPC stub (${this.proto.label}): use stub("${this.name}").grpc("${[...this.proto.methods.keys()][0]}") instead of ${what}`);
   }
 
   /**
@@ -194,6 +303,7 @@ export class Stub {
    * A query in `path` (`/search?q=tea`) is a condition on those parameters; others may come along.
    */
   on(method: string, path: string | RegExp, match: MatchOptions = {}): RouteBuilder {
+    this.#httpOnly("on()");
     return this.#on(method, path, match);
   }
 
@@ -203,6 +313,7 @@ export class Stub {
    * The operation is `operationName`, or the name in the document when the client sends none.
    */
   graphql(operation: string | RegExp, match: Omit<MatchOptions, "graphql"> & { variables?: unknown; path?: string | RegExp } = {}): GraphQLRouteBuilder {
+    this.#httpOnly("graphql()");
     const { variables, path, ...rest } = match;
     const builder = this.#on("*", path ?? /.*/, { ...rest, graphql: { operation, variables } }, `GraphQL ${operation}${path ? ` at ${path}` : ""}`);
     const gql: GraphQLRouteBuilder = {
@@ -215,6 +326,53 @@ export class Stub {
       errors: (errors, data) => builder.reply({ status: 200, body: { errors: graphqlErrors(errors), ...(data === undefined ? {} : { data }) } }),
     };
     return gql;
+  }
+
+  /**
+   * Answer a gRPC method of the stub's `.proto`: `stub("billing").grpc("billing.v1.Billing/Charge", { json: { amount: 1200 } }).reply({ id: "ch_1" })`.
+   * `json` is a subset of the request message, `metadata` conditions on its metadata. Later routes win.
+   * The method, the fields in `json` and the reply are checked against the .proto when the route is registered.
+   */
+  grpc(method: string, match: GrpcMatchOptions = {}): GrpcRouteBuilder {
+    const proto = this.proto;
+    if (!proto) throw new Error(`slicetest: stub "${this.name}" has no .proto: declare it as { name: "${this.name}", grpc: { proto: "path/to/service.proto" } } to answer gRPC`);
+    const m = proto.require(method, `stub("${this.name}").grpc()`);
+    const extra = Object.keys(match).filter((k) => k !== "json" && k !== "metadata");
+    if (extra.length) throw new Error(`slicetest: stub("${this.name}").grpc(${m.key}): unknown condition ${extra.join(", ")} (gRPC routes take json and metadata)`);
+    if (match.json !== undefined) {
+      const problems = conditionProblems(m.clientStreaming ? m.input : m.input, m.clientStreaming && Array.isArray(match.json) ? match.json : [match.json]);
+      if (problems.length) throw new Error(`slicetest: stub("${this.name}").grpc(${m.key}): the json condition can never match ${m.input.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+    }
+    const builder = this.#on("POST", `/${m.key}`, grpcConditions(m, match), `gRPC ${m.key}`);
+    const where = `stub("${this.name}").grpc(${m.key})`;
+    const add = (answer: GrpcResponder) => {
+      if (typeof answer !== "function") checkAnswer(m, answer, where);
+      return builder.reply({ grpc: answer } as unknown as Responder);
+    };
+    const g: GrpcRouteBuilder = {
+      times: (n) => (builder.times(n), g),
+      once: () => (builder.once(), g),
+      delay: (ms) => (builder.delay(ms), g),
+      optional: () => (builder.optional(), g),
+      reply: (message: unknown, opts: Pick<GrpcAnswer, "metadata" | "trailers"> = {}) => {
+        if (m.serverStreaming) throw new Error(`slicetest: ${where}: the method streams its replies; answer with .stream([...])`);
+        return add(typeof message === "function" ? async (call) => ({ ...opts, message: await (message as (c: RecordedCall) => unknown)(call) }) : { ...opts, message });
+      },
+      stream: (messages, opts = {}) => {
+        if (!m.serverStreaming) throw new Error(`slicetest: ${where}: the method answers with one message; use .reply(message)`);
+        return add(typeof messages === "function" ? async (call) => ({ ...opts, stream: await messages(call) }) : { ...opts, stream: messages });
+      },
+      fail: (status, message, opts = {}) => add({ ...opts, fail: { status, ...(message !== undefined ? { message } : {}) } }),
+      answer: (answer) => add(answer),
+      replySequence: (answers) => {
+        if (answers.length === 0) throw new Error("slicetest: replySequence() needs at least one answer");
+        for (const a of answers) checkAnswer(m, a, where);
+        let i = 0;
+        return add(() => answers[Math.min(i++, answers.length - 1)]!);
+      },
+      networkError: () => builder.networkError(),
+    };
+    return g;
   }
 
   #on(method: string, fullPath: string | RegExp, fullMatch: MatchOptions, label?: string): RouteBuilder {
@@ -232,7 +390,8 @@ export class Stub {
       label,
     };
     const add = (respond: Responder, extra: Partial<Route> = {}) => {
-      this.#routes.unshift({ ...route, ...extra, respond });
+      const grpc = typeof respond === "object" && respond && "grpc" in respond ? { grpc: (respond as { grpc: GrpcResponder }).grpc } : {};
+      this.#routes.unshift({ ...route, ...extra, ...grpc, respond });
       return this;
     };
     const builder: RouteBuilder = {
@@ -258,17 +417,23 @@ export class Stub {
    * `chaos({ errorRate: 0.3, latency: [50, 200] })` to test resilience.
    * Calls that fault don't use up `once()` / `times()` routes.
    */
-  chaos(opts: ChaosOptions) {
+  chaos(opts: ChaosOptions | GrpcChaosOptions) {
     for (const key of ["errorRate", "networkErrorRate"] as const) {
       const v = opts[key];
       if (v !== undefined && !(v >= 0 && v <= 1)) throw new Error(`slicetest: chaos ${key} must be between 0 and 1, got ${v}`);
     }
-    if (opts.statuses && (opts.statuses.length === 0 || opts.statuses.some((s) => !Number.isInteger(s) || s < 400 || s > 599))) {
-      throw new Error(`slicetest: chaos statuses must be 4xx/5xx codes, got ${JSON.stringify(opts.statuses)}`);
+    const statuses = opts.statuses as unknown[] | undefined;
+    if (this.proto) {
+      if (statuses && statuses.length === 0) throw new Error(`slicetest: chaos statuses of gRPC stub "${this.name}" must list gRPC statuses, e.g. ["UNAVAILABLE"]`);
+      for (const st of statuses ?? []) {
+        if (statusCode(st, `chaos statuses of gRPC stub "${this.name}"`) === 0) throw new Error(`slicetest: chaos statuses of gRPC stub "${this.name}": OK isn't a fault`);
+      }
+    } else if (statuses && (statuses.length === 0 || statuses.some((s) => !Number.isInteger(s) || (s as number) < 400 || (s as number) > 599))) {
+      throw new Error(`slicetest: chaos statuses must be 4xx/5xx codes, got ${JSON.stringify(statuses)}`);
     }
     const envSeed = Number(process.env.SLICETEST_CHAOS_SEED);
     const seed = opts.seed ?? (Number.isInteger(envSeed) ? envSeed : Math.floor(Math.random() * 2 ** 31));
-    this.#chaos = { opts, seed, random: mulberry32(seed), calls: 0 };
+    this.#chaos = { opts: opts as ChaosOptions, seed, random: mulberry32(seed), calls: 0 };
     return this;
   }
 
@@ -297,7 +462,9 @@ export class Stub {
     const lat = opts.latency;
     const ms = lat === undefined ? 0 : Array.isArray(lat) ? lat[0] + Math.floor(random() * (lat[1] - lat[0] + 1)) : lat;
     if (ms > 0) await new Promise((r) => setTimeout(r, ms));
-    const statuses = opts.statuses ?? [500, 502, 503];
+    const statuses = this.proto
+      ? ((opts.statuses as unknown[] | undefined) ?? ["UNAVAILABLE", "INTERNAL", "UNKNOWN"]).map((st) => statusCode(st))
+      : (opts.statuses ?? [500, 502, 503]);
     const pick = () => statuses[Math.floor(random() * statuses.length)]!;
     if (opts.failFirst !== undefined && n <= opts.failFirst) return { status: pick() };
     const roll = random();
@@ -318,8 +485,20 @@ export class Stub {
     this.#send(call, res, { status: fault.status, headers: retry, body: { error: "slicetest chaos", status: fault.status } });
   }
 
-  /** Calls received so far, optionally filtered by method, path and conditions (same syntax as `on()`). */
-  calls(method?: string, fullPath?: string | RegExp, fullMatch: MatchOptions = {}): RecordedCall[] {
+  /**
+   * Calls received so far, optionally filtered by method, path and conditions (same syntax as `on()`).
+   * On a gRPC stub: `calls("billing.v1.Billing/Charge", { json: { ... } })`.
+   */
+  calls(method?: string, fullPath?: string | RegExp, fullMatch?: MatchOptions): RecordedCall[];
+  calls(grpcMethod: string, match?: GrpcMatchOptions): RecordedCall[];
+  calls(method?: string, fullPath?: string | RegExp | GrpcMatchOptions, fullMatch: MatchOptions = {}): RecordedCall[] {
+    if (this.proto && method !== undefined && method !== "*" && isGrpcMethod(method) && (fullPath === undefined || (typeof fullPath === "object" && !(fullPath instanceof RegExp)))) {
+      const key = method.replace(/^\//, "");
+      const m = this.proto.method(key);
+      const match = (fullPath ?? {}) as GrpcMatchOptions;
+      return this.calls("POST", `/${key}`, m ? grpcConditions(m, match) : { ...(match.json !== undefined ? { json: match.json } : {}), ...(match.metadata ? { headers: match.metadata } : {}) });
+    }
+    if (fullPath !== undefined && typeof fullPath === "object" && !(fullPath instanceof RegExp)) throw new TypeError(`slicetest: calls(${JSON.stringify(method)}, {...}): conditions without a path are for gRPC methods (package.Service/Method) on a gRPC stub`);
     const { path, match } = fullPath === undefined ? { path: undefined, match: fullMatch } : splitQuery(fullPath, fullMatch);
     const compiled = path === undefined ? undefined : compilePath(path);
     return this.#calls.filter(
@@ -359,6 +538,7 @@ export class Stub {
    * `closest route POST /v1/charges: json.amount: expected 100, got "100"`. Undefined without routes.
    */
   explain(call: RecordedCall): string | undefined {
+    if (call.grpc) return this.#explainGrpc(call, call.grpc);
     let best: { route: Route; reasons: string[]; score: number } | undefined;
     for (const route of this.#routes) {
       const reasons: string[] = [];
@@ -387,6 +567,35 @@ export class Stub {
     return `closest route ${label}: ${best.reasons.join("; ") || "matches now (registered after the call arrived?)"}`;
   }
 
+  #explainGrpc(call: RecordedCall, g: GrpcCall): string | undefined {
+    if (this.proto && !this.proto.method(g.method)) {
+      const near = this.proto.closest(g.method);
+      return `${g.method} is not a method in ${this.proto.label}${near ? `; closest: ${near}` : ""}`;
+    }
+    let best: { route: Route; reasons: string[]; score: number } | undefined;
+    for (const route of this.#routes) {
+      const reasons: string[] = [];
+      let score = 0;
+      const routeMethod = typeof route.path === "string" ? route.path.slice(1) : String(route.path);
+      if (routeMethod !== g.method) {
+        reasons.push(`method is ${g.method}, the route is ${routeMethod}`);
+        score += 2 + Math.min(distance(routeMethod, g.method) / 4, 3);
+      }
+      const why = conditionMismatch(route.match, call);
+      if (why) {
+        reasons.push(why.replace(/^header /, "metadata "));
+        score += 1;
+      }
+      if (reasons.length === 0 && route.remaining <= 0) {
+        reasons.push(`the route already answered its ${route.hits} call(s) (once() / times())`);
+        score += 0.5;
+      }
+      if (!best || score < best.score) best = { route, reasons, score };
+    }
+    if (!best) return undefined;
+    return `closest route ${best.route.label}: ${best.reasons.join("; ") || "matches now (registered after the call arrived?)"}`;
+  }
+
   reset() {
     this.#routes = [];
     this.#calls = [];
@@ -405,9 +614,164 @@ export class Stub {
     return this;
   }
 
+  /** `fallback()` for a gRPC stub: answer calls to methods of the .proto that no route matches (a recording, a default message). */
+  grpcFallback(respond: ((call: RecordedCall, method: GrpcMethod) => GrpcAnswer | undefined | Promise<GrpcAnswer | undefined>) | undefined, hint?: string) {
+    this.#grpcFallback = respond;
+    this.#hint = hint;
+    return this;
+  }
+
   async close() {
-    this.#server.closeAllConnections();
+    if (this.#server instanceof http.Server) this.#server.closeAllConnections();
+    for (const s of this.#sessions) s.destroy();
     await new Promise((resolve) => this.#server.close(resolve));
+  }
+
+  async #handleGrpc(stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) {
+    const start = performance.now();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    const raw = Buffer.concat(chunks);
+    const proto = this.proto!;
+    const key = String(headers[":path"] ?? "").replace(/^\//, "");
+    const method = proto.method(key);
+    const metadata = metadataOf(headers);
+    const g: GrpcCall = { method: key, messages: [], metadata, ...(method?.serverStreaming ? { serverStreaming: true } : {}), problems: [], replyProblems: [] };
+    const contentType = String(headers["content-type"] ?? "");
+    let frames: Uint8Array[] = [];
+    if (!/^application\/grpc(\+proto)?(;|$)/i.test(contentType)) g.problems.push(`not a gRPC request: content-type is ${contentType || "missing"} (${headers[":method"]} ${headers[":path"]})`);
+    else {
+      try {
+        frames = unframe(raw, headers["grpc-encoding"] as string | undefined);
+      } catch (e) {
+        g.problems.push((e as Error).message);
+      }
+    }
+    if (!method) {
+      const near = proto.closest(key);
+      g.problems.push(`${key} is not a method in ${proto.label}${near ? ` (closest: ${near})` : ""}`);
+    } else {
+      frames.forEach((bytes, i) => {
+        const { json, problems } = decodeMessage(method.input, bytes, method.clientStreaming ? `message ${i + 1}` : "");
+        g.messages.push(json);
+        g.problems.push(...problems);
+      });
+      if (!method.clientStreaming && frames.length !== 1 && g.problems.length === 0) g.problems.push(`${key} takes one request message, ${frames.length} arrived`);
+    }
+    const json = method?.clientStreaming ? g.messages : g.messages[0];
+    const call: RecordedCall = {
+      method: "POST",
+      path: `/${key}`,
+      query: new URLSearchParams(),
+      headers: Object.fromEntries(Object.entries(headers).filter(([k]) => !k.startsWith(":"))) as http.IncomingHttpHeaders,
+      body: json === undefined ? "" : JSON.stringify(json),
+      json,
+      params: {},
+      matched: false,
+      grpc: g,
+    };
+    timeline.set(call, { start });
+    stream.once("close", () => (timeline.get(call)!.end = performance.now()));
+    this.#calls.push(call);
+    if (!/^application\/grpc/i.test(contentType)) {
+      stream.respond({ ":status": 415, "content-type": "text/plain" });
+      stream.end(`slicetest: stub ${this.name} answers gRPC (content-type application/grpc), got ${contentType || "no content-type"}`);
+      return;
+    }
+    if (!method) return this.#sendGrpc(call, stream, undefined, { fail: { status: "UNIMPLEMENTED", message: `slicetest: ${g.problems.at(-1)}` } }, false);
+
+    let route: Route | undefined;
+    for (const r of this.#routes) {
+      if (r.remaining <= 0 || r.path !== call.path || !matchConditions(r.match, call)) continue;
+      route = r;
+      break;
+    }
+    if (route || this.#grpcFallback) {
+      const fault = await this.#injectFault();
+      if (fault === "reset") {
+        call.matched = true;
+        call.fault = "reset";
+        stream.session?.destroy();
+        return;
+      }
+      if (fault) {
+        call.matched = true;
+        call.fault = statusName(fault.status);
+        return this.#sendGrpc(call, stream, method, { fail: { status: fault.status, message: "slicetest chaos" } }, false);
+      }
+    }
+    if (!route) {
+      let out: GrpcAnswer | undefined;
+      try {
+        out = await this.#grpcFallback?.(call, method);
+      } catch (e) {
+        this.#errors.push({ call, error: e });
+        return this.#sendGrpc(call, stream, method, { fail: { status: "UNAVAILABLE", message: `slicetest: ${(e as Error).message}` } }, false);
+      }
+      if (!out) {
+        const hint = this.#hint ? ` (${this.#hint})` : "";
+        return this.#sendGrpc(call, stream, method, { fail: { status: "UNIMPLEMENTED", message: `slicetest: no stub for ${key}${hint}` } }, false);
+      }
+      call.matched = true;
+      call.fallback = true;
+      return this.#sendGrpc(call, stream, method, out, true);
+    }
+    call.matched = true;
+    route.remaining--;
+    route.hits++;
+    if (route.delayMs > 0) await new Promise((r) => setTimeout(r, route.delayMs));
+    if (route.fault === "reset") {
+      stream.session?.destroy();
+      return;
+    }
+    let answer: GrpcAnswer;
+    try {
+      answer = typeof route.grpc === "function" ? await route.grpc(call) : route.grpc!;
+    } catch (e) {
+      this.#errors.push({ call, error: e });
+      return this.#sendGrpc(call, stream, method, { fail: { status: "UNKNOWN", message: `slicetest: stub handler threw: ${e}` } }, false);
+    }
+    return this.#sendGrpc(call, stream, method, answer, true);
+  }
+
+  /** `check`: the answer comes from the scenario (or a recording) and is checked against the .proto first. */
+  async #sendGrpc(call: RecordedCall, stream: http2.ServerHttp2Stream, method: GrpcMethod | undefined, answer: GrpcAnswer, check: boolean) {
+    const g = call.grpc!;
+    let frames: Buffer[] = [];
+    let messages: unknown[] = [];
+    if (method && check) {
+      const problems = answerProblems(method, answer);
+      if (problems.length) {
+        g.replyProblems.push(...problems);
+        answer = { fail: { status: "INTERNAL", message: `slicetest: stub ${this.name}'s reply doesn't match ${method.output.fullName.replace(/^\./, "")}: ${problems.join("; ")}` } };
+      }
+    }
+    if (method) {
+      messages = answer.stream ?? (answer.message !== undefined || !answer.fail ? [answer.message ?? {}] : []);
+      frames = messages.map((m) => frame(encodeJson(method.output, m, `stub ${this.name} reply`)));
+    }
+    const fail = answer.fail === undefined ? undefined : typeof answer.fail === "object" ? answer.fail : { status: answer.fail };
+    const code = fail ? statusCode(fail.status) : 0;
+    const trailers: http2.OutgoingHttpHeaders = { ...answer.trailers, "grpc-status": String(code), ...(fail?.message ? { "grpc-message": encodeStatusMessage(fail.message) } : {}) };
+    g.status = statusName(code);
+    if (fail?.message) g.statusMessage = fail.message;
+    g.replies = messages;
+    const replyJson = method?.serverStreaming ? messages : messages[0];
+    call.response = { status: 200, headers: { ...answer.metadata }, body: replyJson === undefined ? "" : JSON.stringify(replyJson) };
+    if (stream.destroyed || stream.closed) return;
+    const head = { ":status": 200, "content-type": "application/grpc", ...answer.metadata };
+    if (frames.length === 0) {
+      stream.respond({ ...head, ...trailers }, { endStream: true });
+      return;
+    }
+    stream.respond(head, { waitForTrailers: true });
+    stream.once("wantTrailers", () => stream.sendTrailers(trailers));
+    for (const [i, f] of frames.entries()) {
+      if (i > 0 && answer.interval) await new Promise((r) => setTimeout(r, answer.interval));
+      if (stream.destroyed) return;
+      stream.write(f);
+    }
+    stream.end();
   }
 
   async #handle(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -505,6 +869,64 @@ export class Stub {
     res.end(payload);
   }
 }
+
+/** `package.Service/Method`, as gRPC methods are written. */
+function isGrpcMethod(s: string) {
+  return /^\/?[\w.]+\/\w+$/.test(s);
+}
+
+/** What in a gRPC answer doesn't fit the method: its messages against the output type, and its shape. */
+function answerProblems(m: GrpcMethod, a: GrpcAnswer): string[] {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return [`an answer is { message }, { stream } or { fail }, got ${JSON.stringify(a)}`];
+  const unknown = Object.keys(a).filter((k) => !["message", "stream", "fail", "metadata", "trailers", "interval"].includes(k));
+  if (unknown.length) return [`unknown key ${unknown.join(", ")} in the answer (message, stream, fail, metadata, trailers, interval)`];
+  const out: string[] = [];
+  if (a.stream !== undefined && a.message !== undefined) out.push("an answer has message or stream, not both");
+  if (a.stream !== undefined && !Array.isArray(a.stream)) out.push("stream must be a list of messages");
+  if (a.stream !== undefined && !m.serverStreaming) out.push(`${m.key} answers with one message, not a stream`);
+  if (a.message !== undefined && m.serverStreaming) out.push(`${m.key} streams its replies: answer with stream: [...]`);
+  if (a.message !== undefined && a.fail !== undefined) out.push("an answer has message or fail, not both");
+  if (a.fail !== undefined) {
+    try {
+      const code = statusCode(typeof a.fail === "object" ? (a.fail as { status: unknown }).status : a.fail, "fail");
+      if (code === 0) out.push("fail takes an error status, not OK");
+    } catch (e) {
+      out.push((e as Error).message.replace(/^slicetest: /, ""));
+    }
+  }
+  if (out.length) return out;
+  const messages = Array.isArray(a.stream) ? a.stream : a.fail !== undefined && a.message === undefined ? [] : [a.message ?? {}];
+  messages.forEach((msg, i) => out.push(...fromJson(m.output, msg, Array.isArray(a.stream) ? `stream.${i}` : "").problems));
+  return out;
+}
+
+function checkAnswer(m: GrpcMethod, a: GrpcAnswer, where: string) {
+  const problems = answerProblems(m, a);
+  if (problems.length) throw new Error(`slicetest: ${where}: the answer doesn't match ${m.output.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+}
+
+/**
+ * Fields of a `json` condition the request type can't have: a misspelt one would never match. Values are
+ * checked only where they are plain JSON; matchers (`expect.any(String)`, RegExps, functions) are left alone.
+ */
+/** gRPC conditions as HTTP ones on the recorded call: the message is its JSON, metadata its headers. */
+function grpcConditions(m: GrpcMethod, match: GrpcMatchOptions): MatchOptions {
+  const json = match.json === undefined ? undefined : m.clientStreaming && Array.isArray(match.json) ? match.json.map((j) => conditionToJson(m.input, j)) : conditionToJson(m.input, match.json);
+  return { ...(json !== undefined ? { json } : {}), ...(match.metadata ? { headers: match.metadata } : {}) };
+}
+
+function conditionProblems(type: GrpcMethod["input"], values: unknown[]): string[] {
+  return values.flatMap((v) => fromJson(type, plainPart(v)).problems);
+}
+
+function plainPart(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(plainPart).filter((x) => x !== SKIP);
+  if (isAsymmetric(v) || v instanceof RegExp || typeof v === "function") return SKIP;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (plainPart(x) === SKIP ? [[k, null]] : [[k, plainPart(x)]])));
+  return v;
+}
+
+const SKIP = Symbol("matcher");
 
 /** `/search?q=tea` is the path `/search` with the query condition `q: "tea"`; `match.query` wins over the path's. */
 function splitQuery(path: string | RegExp, match: MatchOptions) {

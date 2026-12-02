@@ -72,6 +72,19 @@
                   "description": "A line the process prints when ready"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "grpc"
+              ],
+              "properties": {
+                "grpc": {
+                  "const": true,
+                  "description": "Wait until the port accepts an HTTP/2 connection (the default with top-level grpc, without separatePort)"
+                }
+              }
             }
           ]
         },
@@ -345,6 +358,40 @@
                 "type": "string",
                 "description": "The provider's OpenAPI spec"
               },
+              "grpc": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "proto"
+                ],
+                "description": "A gRPC service instead of an HTTP one: {{stub.<name>}} is 127.0.0.1:<port>, and calls and replies are checked against the .proto files",
+                "properties": {
+                  "proto": {
+                    "description": "A .proto file, or several, relative to the root",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  },
+                  "include": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Directories imports are looked up in (like protoc -I), relative to the root"
+                  }
+                }
+              },
               "autoReply": {
                 "type": "boolean",
                 "description": "Answer unmatched calls from the spec"
@@ -365,6 +412,12 @@
                 },
                 "description": "Hosts the app calls directly, answered by this stub"
               }
+            },
+            "not": {
+              "required": [
+                "openapi",
+                "grpc"
+              ]
             }
           }
         ]
@@ -415,6 +468,50 @@
         "timeout": {
           "type": "number",
           "exclusiveMinimum": 0
+        }
+      }
+    },
+    "grpc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proto"
+      ],
+      "description": "The gRPC API the app serves: grpc.call() and `grpc:` steps check requests and replies against these .proto files",
+      "properties": {
+        "proto": {
+          "description": "A .proto file, or several, relative to the root",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Directories imports are looked up in (like protoc -I), relative to the root"
+        },
+        "separatePort": {
+          "type": "boolean",
+          "description": "The app serves gRPC on a port of its own, {{app.grpcPort}} (GRPC_PORT when app.env isn't given), instead of {{app.port}}"
+        },
+        "minCoverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Fail the run when the scenarios called fewer than this percentage of the methods"
         }
       }
     },
@@ -482,6 +579,19 @@
                   "log": {
                     "type": "string",
                     "description": "A line the process prints when ready"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "grpc"
+                ],
+                "properties": {
+                  "grpc": {
+                    "const": true,
+                    "description": "Wait until the port accepts an HTTP/2 connection (the default with top-level grpc, without separatePort)"
                   }
                 }
               }

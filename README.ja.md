@@ -83,7 +83,7 @@ stub calls:
 …
 ```
 
-レポートには、レスポンスと、そのリクエストの間のデータベースの差分、スタブへの呼び出し（どのルートにも一致しなかった呼び出しは、最も近いルートと最初の違い付き）、OpenAPI の不一致、SQL（`db.queries` のとき）、メール、スタブのないホストへの呼び出し、アプリと `services` の出力、終了したプロセスが入ります。`app.idle` があればアプリの後処理を待ってから返します。`--format json` で同じ内容を JSON で出します。
+レポートには、レスポンスと、そのリクエストの間のデータベースの差分、スタブへの呼び出し（どのルートにも一致しなかった呼び出しは、最も近いルートと最初の違い付き）、OpenAPI の不一致、SQL（`db.queries` のとき）、メール、スタブのないホストへの呼び出し、アプリと `services` の出力、終了したプロセスが入ります。`app.idle` があればアプリの後処理を待ってから返します。`--format json` で同じ内容を JSON で出します。`session request gRPC <package.Service/Method> --json '{...}'` でアプリの gRPC API を呼ぶと、ステータスと応答メッセージが同じ形式のレポートに出ます。
 
 ```sh
 npx slicetest session stub slack POST /hook --status 200 --body ok   # スタブの応答を登録
@@ -125,6 +125,7 @@ TypeError: Cannot read properties of undefined (reading 'email')
 - **1 シナリオで 3 つの境界を確認**: HTTP レスポンス、実 DB の行、外部 API への呼び出し。
 - **`changes`（`db.changes()`）**: シナリオ中に追加・更新・削除されたすべての行の差分。想定外の書き込みも検出できます。
 - **提供元の OpenAPI 仕様と照合されるスタブ**: 仕様にない応答を返すスタブはテストを失敗させます（仕様が正しく網羅的であることが前提です）。
+- **gRPC**: `.proto` を渡したスタブは gRPC サーバーになり（`stub(name).grpc(method).reply()` / `.stream()` / `.fail()`、YAML は `stub:` + `grpc:`）、アプリ自身の gRPC API は `grpc.call()`（YAML の `grpc:` 手順）で呼べます。メッセージはどちらの向きも `.proto` と照合され、どのルートにも一致しない呼び出しは最も近いメソッドと最初に違うフィールド付きで失敗します。最後にメソッドのカバレッジを出します（`grpc.minCoverage`）。`protobufjs` は任意の peer 依存です。
 - **実サービスを一度記録し、オフラインで再生**: `SLICETEST_RECORD=1` や HAR ファイルの取り込み。
 - **`npx slicetest record`**: プロキシ経由でアプリを操作すると、その流れが YAML シナリオになります。
 - **社内プロキシ・社内 CA・閉域網**: `HTTPS_PROXY` / `NO_PROXY`（または `network`）の上流プロキシを経由し、マシンが信頼している CA（OS の証明書ストア、`NODE_EXTRA_CA_CERTS`、JVM のトラストストアなど）をアプリの信頼設定に引き継ぎます。詳しくは [Corporate networks](docs/corporate-network.md)（英語）。

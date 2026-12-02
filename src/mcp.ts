@@ -27,12 +27,12 @@ export const TOOLS: Tool[] = [
   {
     name: "session_request",
     description:
-      "Send an HTTP request to the running app. Returns the response and, for this request only: database changes (rows inserted, updated, deleted), calls the app made to stubbed services (an unmatched one with the closest route), OpenAPI mismatches, SQL, mail and the app's output. A change to the app's source restarts it first. Read the whole report: extra rows, repeated stub calls and N+1 queries show there.",
+      "Send an HTTP request to the running app (or, with method gRPC, call its gRPC API: path is package.Service/Method, json the message, headers the metadata). Returns the response and, for this request only: database changes (rows inserted, updated, deleted), calls the app made to stubbed services (an unmatched one with the closest route), OpenAPI mismatches, SQL, mail and the app's output. A change to the app's source restarts it first. Read the whole report: extra rows, repeated stub calls and N+1 queries show there.",
     inputSchema: {
       type: "object",
       properties: {
-        method: { type: "string", description: "GET, POST, PUT, PATCH, DELETE, …" },
-        path: { type: "string", description: "Path and query on the app, e.g. /polls?limit=5" },
+        method: { type: "string", description: "GET, POST, PUT, PATCH, DELETE, …, or gRPC" },
+        path: { type: "string", description: "Path and query on the app, e.g. /polls?limit=5; for gRPC, package.Service/Method" },
         json: { description: "A JSON body (any JSON value)" },
         form: { type: "string", description: "A form body, url-encoded: a=1&b=2" },
         body: { type: "string", description: "A raw body (set content-type in headers)" },
@@ -46,14 +46,15 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "session_stub",
-    description: "Make a stub (declared in the config's `stubs`) answer calls to METHOD path with this reply, until session_reset. Kept as a step by session_save.",
+    description:
+      "Make a stub (declared in the config's `stubs`) answer calls to METHOD path with this reply, until session_reset. On a gRPC stub, method is gRPC, path package.Service/Method, body the reply message (a list for a server stream) and a status such as UNAVAILABLE answers with that error. Kept as a step by session_save.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string", description: "The stub's name in the config" },
         method: { type: "string" },
         path: { type: "string", description: "Path on the stub; `:id` segments match any value" },
-        status: { type: "integer", description: "Default 200" },
+        status: { description: "Default 200; on a gRPC stub, an error status such as UNAVAILABLE", anyOf: [{ type: "integer" }, { type: "string" }] },
         body: { description: "The reply body: JSON, or a string sent as it is" },
         headers,
         times: { type: "integer", description: "Answer only this many calls" },

@@ -86,6 +86,7 @@ npx slicetest --failed     # or: run only what failed last time
 - **Webhooks signed like the real sender.** Stripe, GitHub, Slack, Shopify and Standard Webhooks signatures, plus forged and replayed deliveries, so signature checks are tested instead of bypassed.
 - **Reproducible chaos.** Stubs can fail the first calls, drop connections or add latency, from a seed the failure output prints, so a resilience test that fails once fails again on demand.
 - **GraphQL on both sides.** Stubs answer by operation name and variables rather than by path, and `toHaveGraphQLData()` fails on the `errors` a GraphQL server returns with status 200.
+- **gRPC on both sides.** Give a stub the provider's `.proto` files and it is a gRPC server, with unary and server-streaming replies, error statuses and chaos; give the config your own and scenarios call the app with `grpc.call()`. Every message is checked against the files, an unmatched call names the closest method and the first differing field, and the run ends with method coverage.
 - **Forms as a browser sends them.** `http.submit()` presses a button on a server-rendered page, hidden fields included, so CSRF tokens and Next.js server actions work without knowing their internals.
 - **Hard-coded APIs, stubbed anyway.** `hosts: [api.github.com]` catches calls to URLs written in the code or built into a framework, over HTTPS, from Node, Python, Go, Ruby or the JVM, with no change to the app. Redirects to those hosts are followed to the stub, so OAuth logins run end to end.
 - **N+1 detection for any stack.** A wire-protocol proxy records the SQL the app runs, so query counts are asserted at the HTTP boundary, whatever the ORM or language.
@@ -464,6 +465,55 @@ stub("search").chaos({ errorRate: 0.3, networkErrorRate: 0.1, latency: [50, 300]
 
 Faulted calls don't use up `once()` / `times()` routes, so a retry gets the answer you registered. 429 and 503 come with `Retry-After: 1`. Random faults are drawn from a seeded generator: a failing scenario prints `chaos on search: …; 4 of 12 calls faulted. Replay with SLICETEST_CHAOS_SEED=1840211`, and running with that variable gives the same faults. `stub.faults()` lists the calls that faulted. YAML: `- chaos: payments` with `failFirst`, `errorRate`, `statuses`, `networkErrorRate`, `latency` and `seed`.
 
+### gRPC: stubs, the app's own gRPC API, and `.proto` contracts
+
+Give a stub the provider's `.proto` files and it is a gRPC server instead of an HTTP one; give the top-level `grpc` your app's own, and scenarios call the app over gRPC. Every message either way is checked against the files.
+
+```ts
+slicetest({
+  app: { command: "python app.py", env: { GRPC_PORT: "{{app.grpcPort}}", BILLING_ADDR: "{{stub.billing}}" } },
+  stubs: [{ name: "billing", grpc: { proto: "protos/billing/v1/billing.proto", include: ["protos"] } }],
+  grpc: { proto: "protos/orders/v1/orders.proto", separatePort: true, minCoverage: 100 },   // the app's own API
+});
+```
+
+`{{stub.billing}}` is `127.0.0.1:<port>`, the form gRPC clients take (`grpc.insecure_channel(...)`, `grpc.NewClient(...)`). `include` lists the import roots (`import "billing/v1/types.proto"`; the well-known `google/protobuf/*.proto` are built in). The app serves its gRPC API on `{{app.port}}`, or with `separatePort: true` on `{{app.grpcPort}}` next to an HTTP port (`GRPC_PORT` is set to it when `app.env` isn't given). On the app's port, `app.ready` defaults to `{ grpc: true }`: ready once the port completes an HTTP/2 handshake.
+
+```ts
+import { scenario } from "slicetest";
+
+scenario("an order charges billing", async ({ grpc, stub, db }) => {
+  stub("billing").grpc("billing.v1.Billing/Charge", { json: { customer_id: "c1" }, metadata: { authorization: /^Bearer / } })
+    .reply((call) => ({ id: `ch_${call.json.customerId}`, status: "SUCCEEDED" }));
+  stub("billing").grpc("billing.v1.Billing/WatchCharge").stream([{ status: "PENDING" }, { status: "SUCCEEDED" }], { interval: 10 });
+  stub("billing").grpc("billing.v1.Billing/Refund").once().fail("NOT_FOUND", "no such charge");
+
+  const res = await grpc.call("orders.v1.Orders/PlaceOrder", { customer_id: "c1", amount: 1200 }, { metadata: { "x-tenant": "t1" }, timeout: 5000 });
+  expect(res).toHaveGrpcStatus("OK");                        // a failure shows the status message
+  expect(res.message).toMatchObject({ status: "PAID", chargeId: "ch_c1" });
+  expect(stub("billing")).toHaveReceived("billing.v1.Billing/Charge", { json: { total: { amount: 1200 } } });
+  expect(stub("billing")).toHaveReceivedTimes(1, "billing.v1.Billing/Charge");
+});
+```
+
+- **Messages are JSON**, in the proto3 JSON mapping: `call.json`, `res.message` and `res.messages` (a stream) have lowerCamelCase names, enums by name, `Timestamp` as an RFC 3339 string. What you write (a reply, `grpc.call()`'s message, a condition) may use the `.proto`'s own field names or the JSON ones, enum names or numbers, and 64-bit integers as numbers or strings. A condition is a subset match, with asymmetric matchers and RegExps anywhere, like `json` on an HTTP route.
+- **Answers:** `reply(message | fn, { metadata, trailers })`, `stream(messages, { interval, fail })` for a server-streaming method, `fail(status, message?)`, `answer(fn)` to decide per call, `replySequence([...])`, `networkError()`; `once()`, `times(n)`, `delay(ms)` and `optional()` as on HTTP routes. A client-streaming method gets its messages in `call.grpc.messages`. `grpc.call()` resolves with whatever status came back (`status`, `code`, `statusMessage`, `message`, `messages`, `metadata`, `trailers`, `durationMs`): a `NOT_FOUND` is a response to check, not an exception.
+- **`.proto` checks.** A method that isn't in the files, a field the message doesn't have, a wrong type or an unknown enum value fails where it is written: `stub("billing").grpc(billing.v1.Billing/Charge): the answer doesn't match billing.v1.Payment: status: "DONE" isn't a value of billing.v1.ChargeStatus (…)`. What the app sends (its replies, its calls to stubs) is read on the wire, so an app built from a different `.proto` shows up: `app: gRPC orders.v1.Orders/PlaceOrder: amount: sent as length-delimited, but int64 is varint`. A call no route answers gets `UNIMPLEMENTED` and fails the scenario with the closest route and the first field that differs (`closest route gRPC billing.v1.Billing/Charge: json.total.amount: expected 1200, got 1000`), or the closest method when the name is wrong. What these checks can't see (statuses, missing fields, metadata) is in [What the checks guarantee](docs/guarantees.md#grpc-proto-files).
+- **Chaos** on a gRPC stub takes gRPC statuses: `stub("billing").chaos({ failFirst: 1, statuses: ["UNAVAILABLE"] })`; the default is `UNAVAILABLE`, `INTERNAL` and `UNKNOWN`. `autoReply: true` answers methods no route covers with an empty message (every field at its default).
+- **Hosts and TLS.** A stub with `hosts: [ledger.internal]` answers a gRPC client that dials `ledger.internal:443` over TLS through the proxy settings, with a certificate from the run's authority; the C-core clients (Python's `grpcio`, Ruby, PHP, C++) read it from `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, which is set with the others. Checked with Python's `grpcio`; a client that ignores `https_proxy` goes to the real host.
+- **Recording.** `upstream: "https://billing.example.com"` (or `http://host:port`) on a gRPC stub records and replays as for HTTP: `SLICETEST_RECORD=billing` forwards unanswered calls with their metadata and keeps the status, its message, the reply messages and response metadata in `recordings/billing.yaml`.
+- **Coverage.** The run ends with which methods of the app's service answered a `grpc.call()` and with which statuses, and fails a full run below `grpc.minCoverage`; for each gRPC stub, which of the provider's methods the app called, deprecated ones flagged:
+
+```
+slicetest: gRPC coverage (protos/orders/v1/orders.proto): 2/4 methods (50%)
+  orders.v1.Orders/PlaceOrder   ✓ OK, UNAVAILABLE
+  orders.v1.Orders/GetOrder     ✓ NOT_FOUND
+  orders.v1.Orders/TrackOrder   ✗
+  orders.v1.Orders/CancelOrder  ✗
+```
+
+The failure output lists the gRPC calls to the app (`orders.v1.Orders/PlaceOrder → UNAVAILABLE "billing: …" (12ms)`) and each stub call with its status and message, `trace()` has a `grpc` list and the stub calls as `gRPC <method>` with `grpcStatus`, and `--diagrams` draws both. In YAML, a stub step takes `grpc:` instead of `on`, with `reply: { message }` (or `stream`, `metadata`, `trailers`), `fail: UNAVAILABLE` or `fail: { status, message }`; a `grpc:` step calls the app; a received step takes `grpc:` instead of `call` (see [YAML scenarios](#yaml-scenarios)). `protobufjs` (7.6 or later) is an optional peer dependency, needed only when a config has `grpc`: `npm i -D protobufjs`. The fixture in `test/fixtures/grpc` is a Python `grpcio` app, with an HTTP facade on the same stubs.
+
 ### Hard-coded hosts: `hosts`
 
 Stubs normally take over by giving the app their URL (`{{stub.github}}`) instead of the real one. When the URL is written in the code (`https://api.github.com`), or built into a framework (Spring Security's GitHub login), give the stub the hosts instead:
@@ -559,6 +609,8 @@ expect(stub("slack")).toHaveReceivedTimes(1, "POST", "/hook");
 expect(stub("mail")).not.toHaveReceived("POST", "/send");
 expect(stub).toHaveReceivedInOrder([["stripe", "POST", "/v1/charges"], ["mail", "POST", "/send"]]); // across stubs, others may come between
 expect(stub("github")).toHaveReceivedGraphQL("CreateIssue", { title: "Bug" });
+expect(stub("billing")).toHaveReceived("billing.v1.Billing/Charge", { json: { amount: 1200 } }); // a gRPC stub: method, then { json, metadata }
+expect(await grpc.call("orders.v1.Orders/GetOrder", { id: "o1" })).toHaveGrpcStatus("NOT_FOUND"); // failure shows the status message
 expect(await http.graphql(QUERY)).toHaveGraphQLData({ poll: { title: "x" } }); // no errors, data as a subset
 await expect(db).toHaveRow("polls", { title: "x" });             // at least one row
 await expect(db).toHaveRow("votes", { poll_id: 1 }, 3);          // exactly three
@@ -731,7 +783,7 @@ In YAML, add `within: <ms>` to a `db`, `sql`, `received` or `changes` step.
 
 ### Snapshot the whole scenario: `trace()`
 
-Because every scenario starts from the same database, ids and rows come out the same on every run. `trace()` returns everything the scenario did at the three boundaries: requests to the app with their responses, calls to each stub with the replies' statuses, and the database changes. Snapshot it, and a change in any of them shows up in review:
+Because every scenario starts from the same database, ids and rows come out the same on every run. `trace()` returns everything the scenario did at the three boundaries: requests to the app with their responses, calls to each stub with the replies' statuses, and the database changes (with `grpc`, also the gRPC calls to the app with their statuses). Snapshot it, and a change in any of them shows up in review:
 
 ```ts
 scenario("voting flow", async ({ http, stub, trace }) => {
@@ -772,7 +824,7 @@ sequenceDiagram
 ### Scenarios
 
 ```ts
-scenario("name", async ({ http, db, stub, app, service, container, trace, diagram }) => { ... }, timeoutMs?);
+scenario("name", async ({ http, grpc, db, stub, app, service, container, trace, diagram }) => { ... }, timeoutMs?);
 scenario("refunds a charge", async (ctx) => { ... }, { tags: ["payments", "slow"], timeout: 10_000 });
 scenario.only / scenario.skip / scenario.todo
 scenario.each([{ choice: "a", status: 204 }, { choice: "x", status: 400 }])(
@@ -796,7 +848,7 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 | `db` | Postgres in a container | Database options (below), or `false` for an app without a database: nothing is started, `{{db.*}}` aren't set and `db.*` in scenarios explains that it's off. `slicetest init` writes `false` when it finds no migrations, no database service and no database library. |
 | `app.env` | `{ PORT, DATABASE_URL }` | Values may use `{{app.port}}`, `{{db.url}}` (`postgresql://…`, `mysql://…`, `sqlite:////…`), `{{stub.<name>}}`. For apps that don't take one URL, or a SQLAlchemy URL with a driver (`postgresql+psycopg://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}`): `{{db.jdbcUrl}}` (`jdbc:postgresql://…`), `{{db.adoNet}}` (an ADO.NET connection string, `Host=…;Port=…;Database=…;Username=…;Password=…`, for .NET's `ConnectionStrings__Default`), `{{db.host}}`, `{{db.port}}`, `{{db.name}}`, `{{db.user}}`, `{{db.password}}`. The rest of `process.env` is inherited. |
 | `app.cwd` | vitest root | |
-| `app.ready` | `{ path: "/" }` | Poll a path until it answers below 500, or `{ log: "listening" \| /regex/ }`. |
+| `app.ready` | `{ path: "/" }`, or `{ grpc: true }` with a top-level `grpc` on the app's port | Poll a path until it answers below 500, `{ log: "listening" \| /regex/ }`, or `{ grpc: true }`: wait until the port completes an HTTP/2 handshake. Also on `services`. |
 | `app.readyTimeout` | `30000` | |
 | `app.restart` | `"never"` | `"scenario"`: stop the process before each scenario's reset and start it after, so nothing in its memory survives. Also on `services`. See [state between scenarios](docs/state-isolation.md). |
 | `app.reset` | none | `{ path, method?, timeout? }`: an endpoint the app serves to drop its in-process state, called (`POST` by default) after the reset and before each scenario. `path` is a path on the app, `method` one of GET / POST / PUT / PATCH / DELETE / HEAD. Redirects aren't followed and a status of 300 or more fails the scenario. Also on `services`. |
@@ -822,8 +874,9 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 | `network` | from the environment | `{ proxy?, noProxy?, ca? }` for a company network: the upstream proxy for hosts no stub answers and for recording (`http://user:password@host:port`, sent as Basic; `false` to connect directly; default `HTTPS_PROXY` / `HTTP_PROXY`), the hosts reached without it (default `NO_PROXY`), and CA files (PEM or DER) trusted on top of those found on the machine. PAC files, NTLM / Kerberos and SOCKS aren't supported. See [Corporate networks](docs/corporate-network.md). |
 | `strictStubs` | `false` | Fail a scenario that registered a stub route the app never called, so a test can't pass without reaching the code it set up for. Exempt a route with `.optional()` (YAML `optional: true`). Unused routes are listed in the failure output either way. |
 | `workers` | Vitest's default | Most Vitest workers (`maxWorkers`). Each has its own app and database. |
-| `stubs` | `[]` | Names of stubbed services, or `{ name, openapi?, autoReply?, upstream?, recordings?, hosts? }`: check calls against the provider's spec, answer from it, [replay recordings](#recording-a-real-service) of the real service, or answer for [hard-coded hosts](#hard-coded-hosts-hosts). |
+| `stubs` | `[]` | Names of stubbed services, or `{ name, openapi?, grpc?, autoReply?, upstream?, recordings?, hosts? }`: check calls against the provider's spec, answer from it, [replay recordings](#recording-a-real-service) of the real service, or answer for [hard-coded hosts](#hard-coded-hosts-hosts). `grpc: { proto, include? }` makes it a [gRPC](#grpc-stubs-the-apps-own-grpc-api-and-proto-contracts) server checked against those `.proto` files (not together with `openapi`). |
 | `openapi` | none | The app's OpenAPI 3 spec, or `{ spec, minCoverage }`, or `{ fromApp: "/v3/api-docs" }` for a spec the running app serves (springdoc, FastAPI's `/openapi.json`, NestJS). Every response must match it; the run ends with a coverage report. |
+| `grpc` | none | The app's own gRPC API: `{ proto, include?, separatePort?, minCoverage? }`. Scenarios call it with `grpc.call()` (YAML `grpc:` steps), on `{{app.port}}`, or on `{{app.grpcPort}}` with `separatePort: true`; replies are checked against the files and the run ends with method coverage. See [gRPC](#grpc-stubs-the-apps-own-grpc-api-and-proto-contracts). |
 | `http` | `{}` | Default `headers` / `query` for every request. |
 
 The config is validated up front: a missing `app.command`, an ambiguous `db.migrate` or a duplicate stub name fails with a clear message instead of a timeout.
@@ -874,9 +927,10 @@ scenarios:
 
 | Step | Keys |
 |---|---|
-| `stub: <name>` | `on: METHOD /path` (`:params` allowed) or `graphql: <operation>`, `when: { query, headers, json, form, body, variables }`, one of `reply: { status, headers, body }` (`{ file }` for a fixture file, `{ data, errors }` for GraphQL) / `sequence: [...]` / `networkError: true`, plus `times`, `delay`. Replies may echo the call: `{{call.params.id}}`, `{{call.json.name}}`, `{{call.form.amount}}`, `{{call.variables.id}}`. |
+| `stub: <name>` | `on: METHOD /path` (`:params` allowed), `graphql: <operation>` or `grpc: <package.Service/Method>`, `when: { query, headers, json, form, body, variables }` (`{ json, metadata }` for gRPC), one of `reply: { status, headers, body }` (`{ file }` for a fixture file, `{ data, errors }` for GraphQL, `{ message }` or `{ stream, interval }` with `metadata`, `trailers` for gRPC) / `sequence: [...]` / `fail: <status>` or `{ status, message, metadata, trailers }` (gRPC) / `networkError: true`, plus `times`, `delay`. Replies may echo the call: `{{call.params.id}}`, `{{call.json.name}}`, `{{call.form.amount}}`, `{{call.variables.id}}`, `{{call.metadata.x-tenant}}`. |
 | `submit: <button>` | `form`, `fields` (`{ file: path }` for a file input), `headers`, `follow`, `expect: { status, headers, json, text }` (`status` may be a class, `2xx`, or a list, `[200, 204]`; `duration: 300` fails a response slower than 300 ms, `duration: { $lt: 300 }` takes matchers; `cookies: { sid: { httpOnly: true, sameSite: Lax }, tracking: null }` checks the cookies it sets and their attributes, `null` for one it must not set; `events: [{ event: message_start }, { data: "[DONE]" }]` checks a `text/event-stream` response's events in order, others allowed between), `capture` (also from `events.0.data.id`). Submits a form of the page the last request returned, like `http.submit()`; `submit: true` presses the form's only button. |
 | `request: METHOD /path` | `headers`, `query`, one of `json` / `form` / `multipart` / `body` / `graphql: { query, variables, operationName }`, `expect.schema` (a JSON Schema, or `../openapi.yaml#/components/schemas/Poll` relative to the file), `follow`, `expect: { status, headers, json, text }` (a header set to `null` must be absent: `x-powered-by: null`), `capture`. `timeout: <ms>` fails it, by name, when the app doesn't answer in time. `concurrency: n` sends it `n` times at once; `expect` then applies to each response, and `expect.statuses: { 201: 1, 409: 9 }` counts them (classes count the responses no listed code takes: `{ 201: 1, 4xx: 9 }`). |
+| `grpc: <package.Service/Method>` | `message` (a list for a client stream), `metadata`, `timeout`, `expect: { status, statusMessage, message, messages, metadata, trailers, duration }` (`status` defaults to `OK`, by name or code), `capture` (from `status`, `code`, `statusMessage`, `message`, `messages`, `metadata`, `trailers`), `within`, `every`. Calls the app's gRPC API, like `grpc.call()`. |
 | `insert: <table>` | `rows`, `capture` (from `row` / `rows`) |
 | `request` with `auth` | `auth: true` or the claims: sends a bearer token from the `auth` issuer |
 | `request` with `webhook` | `{ provider, secret, event, stale, invalidSignature }`: signs the body like that provider's deliveries |
@@ -884,8 +938,8 @@ scenarios:
 | `make: <table>` | `rows` (a mapping, or a list for several rows), `count`, `capture` (from `row` / `rows`) — like `db.make()` |
 | `db: <table>` | `where`, `orderBy`, `expect: { rows, count }`, `capture` |
 | `sql: <query>` | `params`, `expect: { rows, count }`, `capture` |
-| `received: <stub>` | `call: METHOD /path` or `graphql: <operation>`, `when`, `times` (exact; default at least once) |
-| `order: [...]` | Calls to stubs in the order they must have come, others allowed between: `"stripe POST /v1/charges"` or `{ stub, call, when }`. Like `toHaveReceivedInOrder`. |
+| `received: <stub>` | `call: METHOD /path`, `graphql: <operation>` or `grpc: <package.Service/Method>`, `when`, `times` (exact; default at least once) |
+| `order: [...]` | Calls to stubs in the order they must have come, others allowed between: `"stripe POST /v1/charges"`, `"billing billing.v1.Billing/Charge"`, `{ stub, call, when }` or `{ stub, grpc, when }`. Like `toHaveReceivedInOrder`. |
 | `log: <regex>` | `from` (a service; default the app), `within` (ms, default 5000). Waits for a matching line printed during the scenario. |
 | `changes: { <table>: { inserted, updated, deleted } }` | Each is a count or a list of subset rows (`updated` matches the row after the update). Tables that aren't listed must be unchanged. `ignore: [updated_at, sessions.*]` leaves out columns and tables. |
 | `checkpoint: true` | Later `changes` steps only see what happens after this step. |
@@ -893,6 +947,25 @@ scenarios:
 | `mail: { to, from, subject, text, html }` | `times` (exact; default at least one), `within` (ms, default 5000), `capture` from the last match (`subject`, `text`, `links.0`). Waits for mail the app sends. `{}` matches any message. A field takes a string or `{ $regex, $options }`. |
 | `use: <definition>` | `with: { param: value }`. Runs the steps of a `define:` entry. |
 | `snapshot: true` | The scenario's [trace](#snapshot-the-whole-scenario-trace) so far must match its stored snapshot. `mask: [keys]` hides more values. |
+
+A gRPC scenario, against the config in [gRPC](#grpc-stubs-the-apps-own-grpc-api-and-proto-contracts):
+
+```yaml
+- stub: billing
+  grpc: billing.v1.Billing/Charge
+  when: { json: { customer_id: c2 }, metadata: { authorization: { $regex: "^Bearer " } } }
+  reply: { message: { id: "ch_{{call.json.customerId}}", status: SUCCEEDED } }
+- grpc: orders.v1.Orders/PlaceOrder
+  message: { customer_id: c2, amount: 800 }
+  expect: { message: { status: PAID, chargeId: ch_c2 } }
+  capture: { order: message.id }
+- grpc: orders.v1.Orders/GetOrder
+  message: { id: nope }
+  expect: { status: NOT_FOUND, statusMessage: { $contains: "no such order" } }
+- received: billing
+  grpc: billing.v1.Billing/Charge
+  times: 1
+```
 
 `db`, `sql`, `received` and `changes` steps take `within: <ms>` to retry until they pass, for effects the app applies asynchronously. A `request` step with `within` sends the request again (every 200 ms, or `every: <ms>`) until its `expect` passes, for a job the app answers `202` and finishes later:
 
@@ -1073,6 +1146,8 @@ Here the stray `votes` row and the second Slack call are visible before any test
 
 ```sh
 npx slicetest session request GET /polls/2 -H 'Accept-Language: ja'   # also --form, --body, --auth [--claims '{"sub":"u1"}']
+npx slicetest session request gRPC orders.v1.Orders/PlaceOrder --json '{"customer_id":"c1","amount":1200}' -H 'x-tenant: t1'   # the app's gRPC API: status and reply
+npx slicetest session stub billing gRPC billing.v1.Billing/Charge --json '{"id":"ch_1"}'   # or --status UNAVAILABLE; a list for a stream
 npx slicetest session make polls '{"title":"Tea?"}'                  # a row that fits the schema (--count n)
 npx slicetest session db votes --where '{"poll_id":2}'               # or --sql 'select …'
 npx slicetest session reset                                          # database back to the seed, stubs and cookies cleared
@@ -1083,7 +1158,7 @@ npx slicetest polls-create                                           # from then
 
 When the app's source changes (by the same rules as `--watch`), the next request runs `app.build`, restarts the app and services and says so; an app that exited is started again too. A change to the migrations or the config needs `session stop` and `start`, and the report says that instead. Cookies the app sets are kept from request to request.
 
-`save` writes the `stub` and `make` steps and the requests in the order they ran, the status and body each request got as its expectation (dates and UUIDs loosened, as `record` does), a `capture` for any value a later request reuses, the calls the app made to stubs, and the rows written per table. Those expectations are what the app answered, not what it should answer: review them before committing. `--out` names the file, `--force` overwrites it.
+`save` writes the `stub` and `make` steps and the requests in the order they ran (gRPC ones as `grpc:` steps and gRPC stub steps), the status and body each request got as its expectation (dates and UUIDs loosened, as `record` does), a `capture` for any value a later request reuses, the calls the app made to stubs, and the rows written per table. Those expectations are what the app answered, not what it should answer: review them before committing. `--out` names the file, `--force` overwrites it.
 
 One session runs per project; its address is in `node_modules/.cache/slicetest/session.json` and its output in `session.log` next to it. The control URL listens on `127.0.0.1` only and takes a random token from that file.
 
