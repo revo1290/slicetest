@@ -80,7 +80,7 @@ describe("compatibility", () => {
     const weekly = workflow("compatibility.yml");
     expect(weekly.on.schedule).toEqual([{ cron: "23 19 * * 1" }]);
     expect(weekly.on).toHaveProperty("workflow_dispatch");
-    expect(weekly.on.pull_request).toEqual({ paths: [".github/workflows/compatibility.yml"] });
+    expect(weekly.on.push).toEqual({ paths: [".github/workflows/compatibility.yml"] });
     const { latest, notify } = weekly.jobs;
     expect(runs(latest!)).toContain("https://nodejs.org/dist/index.json");
     expect(runs(latest!)).toContain("npm install --no-save --package-lock=false");
