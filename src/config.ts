@@ -1,5 +1,6 @@
 import type { AuthOptions } from "./auth.js";
 import type { RequestOptions } from "./http.js";
+import type { NetworkOptions } from "./network.js";
 
 export interface SlicetestOptions {
   app: AppOptions;
@@ -55,6 +56,13 @@ export interface SlicetestOptions {
    * scenario, naming the host, so a forgotten stub can't reach a real service.
    */
   offline?: boolean;
+  /**
+   * How slicetest reaches hosts no stub answers (passing the app's calls on, recording stubs)
+   * on a network with a mandatory proxy or a TLS-inspecting one. Without it, slicetest uses
+   * HTTPS_PROXY / HTTP_PROXY / NO_PROXY and the CAs found on the machine (NODE_EXTRA_CA_CERTS,
+   * SSL_CERT_FILE, the OS store, the JVM's trust store).
+   */
+  network?: NetworkOptions;
   /**
    * Fail a scenario that registered a stub route the app never called: the test may not be
    * exercising what it set up. Routes marked `.optional()` (YAML `optional: true`) are exempt.
@@ -284,6 +292,7 @@ export interface ResolvedOptions {
   containers: Record<string, ContainerOptions>;
   mail: boolean;
   offline: boolean;
+  network: NetworkOptions;
   strictStubs: boolean;
   workers?: number;
   auth: AuthOptions | false;
@@ -319,6 +328,7 @@ export function resolveOptions(opts: SlicetestOptions, root: string): ResolvedOp
     containers: opts.containers ?? {},
     mail: opts.mail ?? false,
     offline: opts.offline ?? false,
+    network: opts.network ?? {},
     strictStubs: opts.strictStubs ?? false,
     workers: opts.workers,
     auth: opts.auth === true ? {} : (opts.auth ?? false),
@@ -403,7 +413,8 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
 
 const SERVERS = ["auto", "container", "local"] as const;
 
-export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
+export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "network", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
+export const NETWORK_KEYS = ["proxy", "noProxy", "ca"] as const satisfies readonly (keyof NetworkOptions)[];
 export const APP_KEYS = ["command", "build", "cwd", "env", "ready", "readyTimeout", "scope", "restart", "reset", "idle", "baseEnv"] as const;
 export const STUB_KEYS = ["name", "openapi", "grpc", "autoReply", "upstream", "recordings", "hosts"] as const satisfies readonly (keyof StubOptions)[];
 export const CONTAINER_KEYS = ["image", "port", "env", "command", "ready", "reset"] as const satisfies readonly (keyof ContainerOptions)[];
@@ -522,6 +533,17 @@ function validate(opts: SlicetestOptions) {
   }
   if (opts.workers !== undefined && !(Number.isInteger(opts.workers) && opts.workers >= 1)) fail(`workers must be a positive whole number, got ${JSON.stringify(opts.workers)}`);
   if (opts.offline !== undefined && typeof opts.offline !== "boolean") fail(`offline must be true or false, got ${JSON.stringify(opts.offline)}`);
+  const network = opts.network;
+  if (network !== undefined) {
+    if (!network || typeof network !== "object" || Array.isArray(network)) fail(`network must be { proxy, noProxy, ca }, got ${JSON.stringify(network)}`);
+    checkKeys(network, NETWORK_KEYS, "network.");
+    const { proxy, noProxy, ca } = network;
+    if (proxy !== undefined && proxy !== false && !(typeof proxy === "string" && /^https?:\/\/[^/]/.test(proxy))) {
+      fail(`network.proxy must be an http(s) URL such as http://proxy.example.com:8080 (credentials as http://user:password@host:port), or false to connect directly; got ${JSON.stringify(typeof proxy === "string" ? proxy.replace(/\/\/([^:/@]*):[^@/]*@/, "//$1:***@") : proxy)}`);
+    }
+    if (noProxy !== undefined && !(Array.isArray(noProxy) && noProxy.every((h) => typeof h === "string" && h.trim()))) fail(`network.noProxy must be a list of hosts, domains or CIDR ranges, e.g. [internal.example.com, .corp.example.com, 10.0.0.0/8], got ${JSON.stringify(noProxy)}`);
+    if (ca !== undefined && !(Array.isArray(ca) && ca.every((f) => typeof f === "string" && f.trim()))) fail(`network.ca must be a list of CA certificate files (PEM or DER), e.g. [certs/corp-root.pem], got ${JSON.stringify(ca)}`);
+  }
   if (opts.strictStubs !== undefined && typeof opts.strictStubs !== "boolean") fail(`strictStubs must be true or false, got ${JSON.stringify(opts.strictStubs)}`);
   if (opts.mail !== undefined && typeof opts.mail !== "boolean") fail(`mail must be true or false, got ${JSON.stringify(opts.mail)}`);
   if (opts.auth !== undefined && typeof opts.auth !== "boolean") {

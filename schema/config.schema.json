@@ -756,6 +756,41 @@
     "offline": {
       "type": "boolean"
     },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How slicetest reaches hosts no stub answers (passing the app's calls on, recording stubs) behind a mandatory or TLS-inspecting proxy. Without it: HTTPS_PROXY / HTTP_PROXY / NO_PROXY and the CAs found on the machine.",
+      "properties": {
+        "proxy": {
+          "description": "The upstream proxy, http://host:port or http://user:password@host:port (Basic). Default: HTTPS_PROXY / HTTP_PROXY. false connects directly.",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^https?://[^/]"
+            },
+            {
+              "const": false
+            }
+          ]
+        },
+        "noProxy": {
+          "type": "array",
+          "description": "Hosts reached without the proxy: internal.example.com (and its subdomains), .corp.example.com, 10.0.0.0/8, host:port. Default: NO_PROXY.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ca": {
+          "type": "array",
+          "description": "CA certificate files (PEM or DER, relative to the config file) trusted on top of the ones found on the machine, e.g. the company's root CA.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
     "strictStubs": {
       "type": "boolean"
     },

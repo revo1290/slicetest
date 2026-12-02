@@ -1,10 +1,17 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import tls from "node:tls";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
+import { send, Upstream } from "./network.js";
 import type { GrpcAnswer, RecordedCall, StubResponse } from "./stub.js";
 import { GrpcClient } from "./grpc-client.js";
 import type { GrpcMethod, ProtoSchema } from "./grpc.js";
+
+export interface RecorderNetwork {
+  upstream: Upstream;
+  roots: readonly string[];
+}
 
 /** One recorded exchange with the real service, as stored in the recordings file. */
 export interface Recording {
@@ -51,12 +58,14 @@ export class Recorder {
     readonly upstream: string,
     readonly recording: boolean,
     entries: Recording[],
+    readonly network: RecorderNetwork,
   ) {
     this.#entries = entries;
   }
 
-  static async load(name: string, file: string, upstream: string, recording: boolean) {
-    return new Recorder(name, file, upstream, recording, await readRecordings(file));
+  /** `network`: the upstream proxy and the roots recording trusts. Default: direct, Node's bundled roots. */
+  static async load(name: string, file: string, upstream: string, recording: boolean, network: RecorderNetwork = { upstream: Upstream.from({}), roots: tls.rootCertificates }) {
+    return new Recorder(name, file, upstream, recording, await readRecordings(file), network);
   }
 
   /** What recording a call gets, or undefined to leave it unanswered. */
@@ -136,13 +145,13 @@ export class Recorder {
     for (const [k, v] of Object.entries(call.headers)) {
       if (v !== undefined && !HOP_HEADERS.includes(k)) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
     }
-    let res: Response;
+    let res: Awaited<ReturnType<typeof send>>;
     try {
-      res = await fetch(url, { method: call.method, headers, body: ["GET", "HEAD"].includes(call.method) ? undefined : call.body });
+      res = await send(url, { method: call.method, headers, body: ["GET", "HEAD"].includes(call.method) ? undefined : call.body }, this.network.upstream, this.network.roots);
     } catch (e) {
       throw new Error(`slicetest: recording stub ${this.name}: ${call.method} ${url} failed: ${(e as Error).message}`);
     }
-    const text = await res.text();
+    const text = res.body.toString("utf8");
     const kept = Object.fromEntries(KEPT_HEADERS.flatMap((h) => (res.headers.has(h) ? [[h, res.headers.get(h)!]] : [])));
     const json = parse(text);
     return {

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { buildScenario, type Exchange } from "../src/record.js";
@@ -137,4 +138,10 @@ test("calls to a gRPC stub become gRPC stub and received steps; unanswered ones 
   ]);
   expect(summary.unanswered).toEqual(["billing: gRPC billing.v1.Billing/Charge"]);
   expect(() => parseScenarioFile(yaml, "saved.scenario.yaml")).not.toThrow();
+});
+
+test("the scenario's $schema line points at the schema relative to where it is written", () => {
+  const file = path.join(import.meta.dirname, "fixtures", "record", "recorded", "x.scenario.yaml");
+  const { yaml } = buildScenario([], {}, {}, { file });
+  expect(yaml).toContain("\n# yaml-language-server: $schema=../../../../schema/scenario.schema.json\n");
 });

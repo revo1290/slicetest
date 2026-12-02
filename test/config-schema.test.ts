@@ -4,7 +4,7 @@ import path from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
-import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../src/config.js";
+import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, NETWORK_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../src/config.js";
 
 const root = path.join(import.meta.dirname, "..");
 const schema = JSON.parse(readFileSync(path.join(root, "schema/config.schema.json"), "utf8"));
@@ -22,6 +22,7 @@ test("the schema lists the keys config.ts accepts", () => {
   expect(Object.keys(p.containers.additionalProperties.properties).sort()).toEqual([...CONTAINER_KEYS].sort());
   expect(Object.keys(p.stubs.items.oneOf[1].properties.grpc.properties).sort()).toEqual([...PROTO_KEYS].sort());
   expect(Object.keys(p.grpc.properties).sort()).toEqual([...GRPC_KEYS].sort());
+  expect(Object.keys(p.network.properties).sort()).toEqual([...NETWORK_KEYS].sort());
 });
 
 test.each(["examples/slicetest.config.yaml", "examples/slicetest.spring.config.yaml"])("%s matches the schema", (file) => {
@@ -56,6 +57,7 @@ http: { headers: { accept: application/json }, timeout: 5000, follow: true }
 grpc: { proto: protos/orders.proto, include: [protos], separatePort: true, minCoverage: 50 }
 mail: true
 offline: true
+network: { proxy: "http://user:pw@proxy.corp:8080", noProxy: [.corp.example, 10.0.0.0/8], ca: [certs/corp-root.pem] }
 strictStubs: true
 workers: 2
 auth: { audience: api }
@@ -71,4 +73,7 @@ include: [scenarios/**/*.scenario.yaml]
   expect(errors({ app: { command: "x" }, grpc: { include: ["p"] } })).toContain("/grpc must have required property 'proto'");
   expect(errors({ app: { command: "x" }, stubs: [{ name: "b", grpc: { proto: "a.proto", imports: [] } }] })).toContain("/stubs/0/grpc must NOT have additional properties");
   expect(errors({ app: { command: "x" }, stubs: [{ name: "b", openapi: "a.yaml", grpc: { proto: "a.proto" } }] })).not.toEqual([]);
+  expect(errors({ app: { command: "x" }, network: { proxy: false } })).toEqual([]);
+  expect(errors({ app: { command: "x" }, network: { proxy: "socks5://p:1080" } })).toContain("/network/proxy must match pattern \"^https?://[^/]\"");
+  expect(errors({ app: { command: "x" }, network: { ca: "corp.pem" } })).toContain("/network/ca must be array");
 });

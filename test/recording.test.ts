@@ -188,3 +188,29 @@ test("a repeated query parameter is recorded with every value and tells requests
     await live.close();
   }
 });
+
+test("in record mode, calls to the upstream go through the company proxy and trust its CA", async () => {
+  const { Upstream } = await import("../src/network.js");
+  const { Authority } = await import("../src/x509.js");
+  const { startUpstreamProxy } = await import("./upstream-proxy.mjs");
+  const tls = await import("node:tls");
+  const corp = new Authority("Example Corp Root CA");
+  const proxy = await startUpstreamProxy({ inspect: corp, user: "jane", password: "pw" });
+  const network = { upstream: Upstream.from({ HTTPS_PROXY: proxy.url.replace("//", "//jane:pw@") }), roots: [...tls.rootCertificates, corp.pem] };
+  const recorder = await Recorder.load("svc", path.join(dir, "proxied.yaml"), "https://api.recorded.test/v1", true, network);
+  const stub = await stubWith(recorder);
+  try {
+    const res = await fetch(`${stub.url}/items?page=2`);
+    expect(await res.json()).toEqual({ via: "company-proxy (inspected)", host: "api.recorded.test", path: "/v1/items?page=2" });
+    expect(proxy.seen).toEqual(["api.recorded.test:443"]);
+    expect(recorder.added()).toEqual([
+      {
+        request: { method: "GET", path: "/items", query: { page: "2" } },
+        response: { status: 200, headers: { "content-type": "application/json" }, json: { via: "company-proxy (inspected)", host: "api.recorded.test", path: "/v1/items?page=2" } },
+      },
+    ]);
+  } finally {
+    await stub.close();
+    await proxy.close();
+  }
+});

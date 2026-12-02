@@ -75,7 +75,8 @@ const OID = {
 
 const name = (cn: string) => seq(set(seq(oid(OID.organization), utf8("slicetest"))), set(seq(oid(OID.commonName), utf8(cn))));
 const extension = (id: string, critical: boolean, value: Buffer) => seq(oid(id), ...(critical ? [bool(true)] : []), octets(value));
-const keyId = (key: KeyObject) => createHash("sha1").update(createPublicKey(key).export({ type: "spki", format: "der" })).digest();
+const publicOf = (key: KeyObject) => (key.type === "public" ? key : createPublicKey(key));
+const keyId = (key: KeyObject) => createHash("sha1").update(publicOf(key).export({ type: "spki", format: "der" })).digest();
 
 interface Issued {
   key: KeyObject;
@@ -107,7 +108,7 @@ function certificate(opts: { subject: string; publicKey: KeyObject; issuer: stri
     name(opts.issuer),
     seq(time(new Date(now - 60 * 60_000)), time(new Date(now + (opts.ca ? 7 : 2) * 24 * 60 * 60_000))),
     name(opts.subject),
-    createPublicKey(opts.publicKey).export({ type: "spki", format: "der" }),
+    publicOf(opts.publicKey).export({ type: "spki", format: "der" }),
     explicit(3, seq(...extensions)),
   );
   return seq(tbs, algorithm, bits(sign("sha256", tbs, opts.signer)));
@@ -123,12 +124,17 @@ export class Authority {
   readonly #keyId: Buffer;
   readonly #leaves = new Map<string, Issued>();
 
-  constructor() {
+  constructor(readonly name = "slicetest test CA") {
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     this.key = privateKey;
     this.#keyId = keyId(privateKey);
-    this.der = certificate({ subject: "slicetest test CA", publicKey: privateKey, issuer: "slicetest test CA", signer: privateKey, issuerKeyId: this.#keyId, ca: true });
+    this.der = certificate({ subject: name, publicKey: privateKey, issuer: name, signer: privateKey, issuerKeyId: this.#keyId, ca: true });
     this.pem = toPem(this.der);
+  }
+
+  /** A certificate for `subject`'s existing public key, signed by this authority. */
+  certify(subject: string, publicKey: KeyObject) {
+    return toPem(certificate({ subject, publicKey, issuer: this.name, signer: this.key, issuerKeyId: this.#keyId, ca: false, hosts: [subject] }));
   }
 
   /** A certificate for `host`, signed by this authority (cached). */
@@ -136,7 +142,7 @@ export class Authority {
     let issued = this.#leaves.get(host);
     if (!issued) {
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-      const der = certificate({ subject: host, publicKey: privateKey, issuer: "slicetest test CA", signer: this.key, issuerKeyId: this.#keyId, ca: false, hosts: [host] });
+      const der = certificate({ subject: host, publicKey: privateKey, issuer: this.name, signer: this.key, issuerKeyId: this.#keyId, ca: false, hosts: [host] });
       issued = { key: privateKey, der, pem: toPem(der) };
       this.#leaves.set(host, issued);
     }
