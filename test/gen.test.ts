@@ -132,3 +132,11 @@ paths:
     ["POST /orders → 403 — TODO: arrange the state that produces this", true, [{ request: "POST /orders", auth: { scope: "orders:write" }, expect: { status: 403 } }]],
   ]);
 });
+
+test("the generated files reference the installed package's schema relative to themselves", async () => {
+  await mkdir(path.join(root, "node_modules", "slicetest", "schema"), { recursive: true });
+  await writeFile(path.join(root, "node_modules", "slicetest", "schema", "scenario.schema.json"), "{}");
+  await gen(root, { spec: "openapi.yaml", out: "tests/slices" });
+  const first = (await readFile(path.join(root, "tests", "slices", "users.gen.scenario.yaml"), "utf8")).split("\n")[0];
+  expect(first).toBe("# yaml-language-server: $schema=../../node_modules/slicetest/schema/scenario.schema.json");
+});

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { buildScenario, type Exchange } from "../src/record.js";
@@ -97,4 +98,10 @@ test("a session's arranged steps keep their place, made rows become captures, an
     { changes: { polls: { inserted: 1 } } },
   ]);
   expect(() => parseScenarioFile(yaml, "polls.scenario.yaml")).not.toThrow();
+});
+
+test("the scenario's $schema line points at the schema relative to where it is written", () => {
+  const file = path.join(import.meta.dirname, "fixtures", "record", "recorded", "x.scenario.yaml");
+  const { yaml } = buildScenario([], {}, {}, { file });
+  expect(yaml).toContain("\n# yaml-language-server: $schema=../../../../schema/scenario.schema.json\n");
 });

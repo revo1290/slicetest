@@ -13,6 +13,7 @@ import { appendSummary } from "./ci.js";
 import { engineFor, type Engine } from "./drivers/index.js";
 import { formatHistory, HttpClient, type HttpResponse } from "./http.js";
 import { Interceptor } from "./intercept.js";
+import { machineNetwork, needsNetwork } from "./network.js";
 import { Mailbox } from "./mail.js";
 import { NEON_DOMAIN, NeonEndpoint, neonUrl } from "./neon.js";
 import { appSpecFile, OpenApiSpec } from "./openapi.js";
@@ -131,7 +132,8 @@ export class Runtime {
       };
       for (const [name, file] of Object.entries(opts.openapi.stubs)) specs.stubs.set(name, await OpenApiSpec.load(path.resolve(opts.root, file), file));
       for (const name of opts.stubs) stubs.set(name, await Stub.start(name));
-      for (const [name, r] of Object.entries(opts.recordings)) recorders.set(name, await Recorder.load(name, path.resolve(opts.root, r.file), r.upstream, r.record));
+      const network = needsNetwork(opts) ? await machineNetwork(opts.root, opts.network) : undefined;
+      for (const [name, r] of Object.entries(opts.recordings)) recorders.set(name, await Recorder.load(name, path.resolve(opts.root, r.file), r.upstream, r.record, network));
       // A registered route wins, then a recording of the real service, then an answer made up from its spec.
       for (const [name, stub] of stubs) {
         const recorder = recorders.get(name);
@@ -178,7 +180,7 @@ export class Runtime {
         vars[`container.${name}.port`] = String(c.port);
       }
       for (const [name, stub] of stubs) vars[`stub.${name}`] = stub.url;
-      if (Object.keys(opts.intercept).length > 0 || opts.offline || neon) {
+      if (network && (Object.keys(opts.intercept).length > 0 || opts.offline || neon)) {
         const routes = new Map(Object.entries(opts.intercept).map(([host, name]) => {
           const stub = stubs.get(name)!;
           return [host, { attach: (s: import("node:net").Socket) => stub.attach(s), port: stub.port }];
@@ -187,7 +189,7 @@ export class Runtime {
           const endpoint = neon;
           routes.set(`*.${NEON_DOMAIN}`, { attach: (s) => endpoint.attach(s), port: endpoint.port });
         }
-        interceptor = await Interceptor.start(routes);
+        interceptor = await Interceptor.start(routes, network);
         interceptor.offline = opts.offline;
         Object.assign(vars, { "proxy.url": interceptor.url, "proxy.ca": interceptor.files.ca, "proxy.bundle": interceptor.files.bundle, "proxy.truststore": interceptor.files.trustStore });
         // Every process gets the proxy settings; a key in its own `env` still wins.
@@ -343,6 +345,7 @@ export class Runtime {
     this.queryLog?.reset();
     this.interceptor?.passedThrough.clear();
     this.interceptor?.blocked.clear();
+    this.interceptor?.failures.clear();
     await Promise.all([...this.containers.values()].map((c) => c.reset()));
     this.http.reset();
     for (const [name, old] of services) {
@@ -497,7 +500,7 @@ export class Runtime {
     }
     if (this.mailbox) sections.push(this.mailbox.describe());
     if (this.interceptor?.passedThrough.size) {
-      sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${[...this.interceptor.passedThrough].map((h) => `  ${h}`).join("\n")}`);
+      sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${[...this.interceptor.passedThrough].map((h) => `  ${this.#passedLine(h)}`).join("\n")}`);
     }
     if (this.queryLog) {
       const q = this.queryLog.queries();
@@ -511,6 +514,12 @@ export class Runtime {
       sections.push(out ? `service ${name} output during this scenario:\n${out}` : `service ${name} output during this scenario: (none)`);
     }
     return sections.join("\n\n");
+  }
+
+  /** A host the app reached for real, and why it couldn't be reached if it couldn't. */
+  #passedLine(host: string) {
+    const failure = this.interceptor?.failures.get(host);
+    return failure ? `${host} (not reached: ${failure})` : host;
   }
 
   /** For `slicetest session`: a point to report from with `since()`. */
@@ -569,7 +578,7 @@ export class Runtime {
       contract: [...new Set(contract)],
       ...(queries ? { sql: { count: queries.length, shapes: queries.shapes().slice(0, 10) } } : {}),
       mail: (this.mailbox?.messages() ?? []).slice(mark.mail).map((m) => ({ from: m.from, to: m.to, subject: m.subject })),
-      unstubbedHosts: [...(this.interceptor?.passedThrough ?? [])].filter((h) => !mark.passed.has(h)),
+      unstubbedHosts: [...(this.interceptor?.passedThrough ?? [])].filter((h) => !mark.passed.has(h)).map((h) => this.#passedLine(h)),
       blockedHosts: [...(this.interceptor?.blocked ?? [])].filter((h) => !mark.blocked.has(h)),
       exits: this.#processes().flatMap((p) => (p.exited ? [`${p.label} exited (code ${p.exited.code}, signal ${p.exited.signal}); it is restarted before the next request`] : [])),
       output: { app: logsOf(this.app), services: Object.fromEntries([...this.services].map(([n, s]) => [n, logsOf(s)])) },

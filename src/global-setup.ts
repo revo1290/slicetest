@@ -14,6 +14,7 @@ import { engineFor } from "./drivers/index.js";
 import type { Admin, Engine } from "./drivers/index.js";
 import { coverageCacheFile } from "./gen.js";
 import { appSpecFile, formatCoverage, formatUsage, OpenApiSpec } from "./openapi.js";
+import { machineNetwork, needsNetwork } from "./network.js";
 import { mergeRecordings, type Recording } from "./recording.js";
 import { applySqlFiles, sqlMigrationFiles } from "./sql-migrations.js";
 import "./provided.js";
@@ -25,6 +26,16 @@ const exec = promisify(execFile);
 /** Runs once per vitest run: start the database server, migrate a template database, hand its location to the workers. */
 export default async function setup(project: TestProject) {
   const opts = project.getProvidedContext().slicetestOptions;
+  // Checked once here, so a bad proxy URL or network.ca fails the run up front and warnings print once, not per worker.
+  if (needsNetwork(opts)) {
+    try {
+      const { trust } = await machineNetwork(opts.root, opts.network);
+      for (const w of trust.warnings) process.stderr.write(`slicetest: ${w}\n`);
+    } catch (e) {
+      markSetupFailed();
+      throw e;
+    }
+  }
   // Builds don't need the database, so they run while it starts.
   const builds = buildAll(opts);
   builds.catch(() => {});

@@ -4,7 +4,7 @@ import path from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
-import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../src/config.js";
+import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, NETWORK_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../src/config.js";
 
 const root = path.join(import.meta.dirname, "..");
 const schema = JSON.parse(readFileSync(path.join(root, "schema/config.schema.json"), "utf8"));
@@ -20,6 +20,7 @@ test("the schema lists the keys config.ts accepts", () => {
   expect(Object.keys(p.db.oneOf[1].properties).sort()).toEqual([...DB_KEYS].sort());
   expect(Object.keys(p.stubs.items.oneOf[1].properties).sort()).toEqual([...STUB_KEYS].sort());
   expect(Object.keys(p.containers.additionalProperties.properties).sort()).toEqual([...CONTAINER_KEYS].sort());
+  expect(Object.keys(p.network.properties).sort()).toEqual([...NETWORK_KEYS].sort());
 });
 
 test.each(["examples/slicetest.config.yaml", "examples/slicetest.spring.config.yaml"])("%s matches the schema", (file) => {
@@ -53,6 +54,7 @@ openapi: { spec: openapi.yaml, minCoverage: 80 }
 http: { headers: { accept: application/json }, timeout: 5000, follow: true }
 mail: true
 offline: true
+network: { proxy: "http://user:pw@proxy.corp:8080", noProxy: [.corp.example, 10.0.0.0/8], ca: [certs/corp-root.pem] }
 strictStubs: true
 workers: 2
 auth: { audience: api }
@@ -63,4 +65,7 @@ include: [scenarios/**/*.scenario.yaml]
   expect(errors({ app: { command: "x" }, stub: ["a"] })).toContain(" must NOT have additional properties");
   expect(errors({ app: { command: "x", readyTimeout: "30s" } })).toContain("/app/readyTimeout must be number");
   expect(errors({ app: { command: "x", env: { A: null } } })).toContain("/app/env/A must be string,number,boolean");
+  expect(errors({ app: { command: "x" }, network: { proxy: false } })).toEqual([]);
+  expect(errors({ app: { command: "x" }, network: { proxy: "socks5://p:1080" } })).toContain("/network/proxy must match pattern \"^https?://[^/]\"");
+  expect(errors({ app: { command: "x" }, network: { ca: "corp.pem" } })).toContain("/network/ca must be array");
 });

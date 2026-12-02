@@ -9,6 +9,7 @@ import type { ScenarioContext } from "./runtime.js";
 import { parseForm, type RecordedCall } from "./stub.js";
 import { mask } from "./trace.js";
 import { requestUrl } from "./request-url.js";
+import { schemaLine } from "./schema-ref.js";
 
 /**
  * `npx slicetest record`: use the app for real (a browser, curl, a mobile
@@ -114,7 +115,7 @@ export async function runSession(ctx: ScenarioContext, session: RecordSession) {
 
   const calls = Object.fromEntries(session.stubs.map((name) => [name, ctx.stub(name).calls()]));
   const changes = await ctx.db.changes();
-  const { yaml, summary } = buildScenario(exchanges, calls, changes, { name: path.basename(session.out).replace(/\.scenario\.ya?ml$/, "") });
+  const { yaml, summary } = buildScenario(exchanges, calls, changes, { name: path.basename(session.out).replace(/\.scenario\.ya?ml$/, ""), file: session.out });
   await writeFile(session.out, yaml);
   await writeFile(session.stateFile, JSON.stringify({ url, done: true, summary }));
 }
@@ -128,7 +129,8 @@ export interface Summary {
 }
 
 /** The recorded session as a YAML scenario, with a comment header of what to review. */
-export function buildScenario(entries: Entry[], calls: Record<string, RecordedCall[]>, changes: Changes, { name = "recorded session", now = new Date(), tool = "record" as "record" | "session" } = {}) {
+/** `file`: where the scenario is written, which the `$schema` line is relative to. */
+export function buildScenario(entries: Entry[], calls: Record<string, RecordedCall[]>, changes: Changes, { name = "recorded session", now = new Date(), tool = "record" as "record" | "session", file = path.resolve("recorded.scenario.yaml") } = {}) {
   const exchanges = entries.filter((e): e is Exchange => !arranged(e));
   const kept = entries.filter((e) => arranged(e) || !ASSET.test(e.path));
   const steps: Record<string, unknown>[] = [];
@@ -236,7 +238,7 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     "# - dates and UUIDs in responses are matched by type only, and `changes` only counts rows;",
     "#   tighten what matters (see https://github.com/revo1290/slicetest#yaml-scenarios).",
     ...notes.map((n) => `# - ${n}`),
-    "# yaml-language-server: $schema=https://unpkg.com/slicetest/schema/scenario.schema.json",
+    schemaLine("scenario", file),
     "",
   ].join("\n");
   const yaml = header + stringify({ scenarios: [{ name, steps }] }, { lineWidth: 0 });

@@ -474,7 +474,7 @@ stubs:
     hosts: [api.github.com]
 ```
 
-The app is then started with `HTTPS_PROXY` / `HTTP_PROXY` pointing at slicetest and a certificate authority made for the run in the trust settings each runtime reads: `NODE_USE_ENV_PROXY` and `NODE_EXTRA_CA_CERTS` for Node (22.21+ / 24.5+), `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` for Python, Ruby, Go and curl, and proxy and trust-store system properties in `JAVA_TOOL_OPTIONS` for the JVM (`HttpURLConnection`, `java.net.http.HttpClient`, Spring's `RestClient` and `RestTemplate`). Calls to those hosts reach the stub with their path and `Host` header, over HTTPS or HTTP; calls to other hosts go to the real ones and are listed in the failure output. Nothing changes in the app. Variables you set in `app.env` win over these, and `{{proxy.url}}`, `{{proxy.ca}}`, `{{proxy.bundle}}` and `{{proxy.truststore}}` are there for clients configured some other way.
+The app is then started with `HTTPS_PROXY` / `HTTP_PROXY` pointing at slicetest and a certificate authority made for the run in the trust settings each runtime reads: `NODE_USE_ENV_PROXY` and `NODE_EXTRA_CA_CERTS` for Node (22.21+ / 24.5+), `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` for Python, Ruby, Go and curl, and proxy and trust-store system properties in `JAVA_TOOL_OPTIONS` for the JVM (`HttpURLConnection`, `java.net.http.HttpClient`, Spring's `RestClient` and `RestTemplate`). Calls to those hosts reach the stub with their path and `Host` header, over HTTPS or HTTP; calls to other hosts go to the real ones, through the proxy slicetest's own environment names (`HTTPS_PROXY`, `NO_PROXY`, or [`network`](docs/corporate-network.md)), and are listed in the failure output. The trust files also hold the CAs the machine already trusted (the files in `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`, the OS store, the JVM's trust store, `network.ca`), so a company proxy that inspects TLS still verifies: see [Corporate networks](docs/corporate-network.md). Nothing changes in the app. Variables you set in `app.env` win over these, and `{{proxy.url}}`, `{{proxy.ca}}`, `{{proxy.bundle}}` and `{{proxy.truststore}}` are there for clients configured some other way.
 
 `*.connpass.com` covers every subdomain (one stub for `findy.connpass.com`, `mercari.connpass.com`, …); the stub sees the `Host` header, so a reply can depend on it (`{{call.headers.host}}`, or `call.headers.host` in a reply function).
 
@@ -524,7 +524,7 @@ Record once, with real credentials in the app's environment:
 SLICETEST_RECORD=github npx vitest     # or SLICETEST_RECORD=1 for every stub with an upstream
 ```
 
-Calls no route matches are forwarded to `upstream` (under its path prefix, headers included) and the answers are written to `recordings/github.yaml` (`recordings:` changes the path). Later runs replay them without touching the network. A request is identified by method, path, query and body (JSON key order doesn't matter); identical requests replay their recordings in the order they were made. Only `content-type`, `location`, `retry-after`, `link` and `etag` response headers are kept, and request headers are never stored, so tokens stay out of the file. Credentials sent in the query or the body (`api_key`, `key` in the query, `appid`, `access_token`, `client_secret`, `password`, signatures, …) are stored as `[redacted]` and match any value on replay, so the test environment's dummy key replays what the real key recorded. Other values are stored as sent, so review the file before committing it.
+Calls no route matches are forwarded to `upstream` (under its path prefix, headers included; through `HTTPS_PROXY` or `network.proxy` behind a [company proxy](docs/corporate-network.md)) and the answers are written to `recordings/github.yaml` (`recordings:` changes the path). Later runs replay them without touching the network. A request is identified by method, path, query and body (JSON key order doesn't matter); identical requests replay their recordings in the order they were made. Only `content-type`, `location`, `retry-after`, `link` and `etag` response headers are kept, and request headers are never stored, so tokens stay out of the file. Credentials sent in the query or the body (`api_key`, `key` in the query, `appid`, `access_token`, `client_secret`, `password`, signatures, …) are stored as `[redacted]` and match any value on replay, so the test environment's dummy key replays what the real key recorded. Other values are stored as sent, so review the file before committing it.
 
 #### From a HAR file: `npx slicetest import`
 
@@ -785,7 +785,7 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 
 ### Configuration reference
 
-`slicetest.config.yaml` has a JSON Schema for editor completion and checks: put `# yaml-language-server: $schema=https://unpkg.com/slicetest/schema/config.schema.json` on its first line (VS Code with the YAML extension, JetBrains IDEs), as `slicetest init` does. In YAML, `env` values may be numbers or booleans; they reach the process as strings.
+`slicetest.config.yaml` has a JSON Schema for editor completion and checks: put `# yaml-language-server: $schema=./node_modules/slicetest/schema/config.schema.json` on its first line (VS Code with the YAML extension, and other editors using yaml-language-server), as `slicetest init` does. The path is relative to the file and points at the installed package, so it works offline and matches the installed version; without a local install, `init` writes the URL of its version, `https://unpkg.com/slicetest@<version>/schema/config.schema.json`. In YAML, `env` values may be numbers or booleans; they reach the process as strings.
 
 | Option | Default | |
 |---|---|---|
@@ -817,6 +817,7 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 | `auth` | `false` | `true` or `{ audience, claims }`: an OpenID Connect issuer at `{{auth.issuer}}` (JWKS at `{{auth.jwks}}`) whose tokens scenarios mint with `auth.token()`. See [Auth](#auth-a-real-openid-issuer-tokens-with-any-claims). |
 | `services` | `{}` | Other processes: `{ name: { command, env?, cwd?, ready?, readyTimeout? } }`. Without `ready` a service is not waited for. |
 | `offline` | `false` | Refuse the app's HTTP(S) calls to hosts no stub intercepts, and fail the scenario naming them. |
+| `network` | from the environment | `{ proxy?, noProxy?, ca? }` for a company network: the upstream proxy for hosts no stub answers and for recording (`http://user:password@host:port`, sent as Basic; `false` to connect directly; default `HTTPS_PROXY` / `HTTP_PROXY`), the hosts reached without it (default `NO_PROXY`), and CA files (PEM or DER) trusted on top of those found on the machine. PAC files, NTLM / Kerberos and SOCKS aren't supported. See [Corporate networks](docs/corporate-network.md). |
 | `strictStubs` | `false` | Fail a scenario that registered a stub route the app never called, so a test can't pass without reaching the code it set up for. Exempt a route with `.optional()` (YAML `optional: true`). Unused routes are listed in the failure output either way. |
 | `workers` | Vitest's default | Most Vitest workers (`maxWorkers`). Each has its own app and database. |
 | `stubs` | `[]` | Names of stubbed services, or `{ name, openapi?, autoReply?, upstream?, recordings?, hosts? }`: check calls against the provider's spec, answer from it, [replay recordings](#recording-a-real-service) of the real service, or answer for [hard-coded hosts](#hard-coded-hosts-hosts). |
@@ -830,7 +831,7 @@ The config is validated up front: a missing `app.command`, an ambiguous `db.migr
 Everything above is also available as data, for teams that don't write JavaScript. Files named `*.scenario.yaml` are picked up automatically, next to your `.test.ts` files, and run with the same app, database and stubs:
 
 ```yaml
-# yaml-language-server: $schema=https://unpkg.com/slicetest/schema/scenario.schema.json
+# yaml-language-server: $schema=../node_modules/slicetest/schema/scenario.schema.json
 scenarios:
   - name: creating a poll stores it and notifies Slack
     steps:
@@ -1090,7 +1091,7 @@ Nothing to configure. When `GITHUB_ACTIONS` is set, a failing YAML step is annot
 
 ### Is everything in place? `npx slicetest doctor`
 
-Checks what a run needs before it starts, instead of failing with a timeout halfway: the config, the container runtime or the installed PostgreSQL a run would start, with its version against `db.image` and the user it runs as under root (or the database server at `db.url` / `SLICETEST_DATABASE_URL`, with the password hidden), the migrations, seed and working directories, the `atlas` CLI, `mysql2` for MySQL, the programs the app and services start, the OpenAPI files and missing recordings. Each problem says what to do, and the exit code is 1 when something must be fixed, so it also works as the first step of a CI job.
+Checks what a run needs before it starts, instead of failing with a timeout halfway: the config, the container runtime or the installed PostgreSQL a run would start, with its version against `db.image` and the user it runs as under root (or the database server at `db.url` / `SLICETEST_DATABASE_URL`, with the password hidden), the migrations, seed and working directories, the `atlas` CLI, `mysql2` for MySQL, the programs the app and services start, the OpenAPI files and missing recordings, whether each image is there or can be pulled, and, for a project with `hosts`, `offline`, recordings or `network`, the upstream proxy and the CAs it found ([Corporate networks](docs/corporate-network.md#checking-it-npx-slicetest-doctor)). Each problem says what to do, and the exit code is 1 when something must be fixed, so it also works as the first step of a CI job.
 
 ```
   ✓ Node.js 24.13.0

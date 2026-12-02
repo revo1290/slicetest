@@ -162,7 +162,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       if (existsSync(file) && !p.force) throw new SessionError(`${path.relative(process.cwd(), file)} already exists. Pass --force to overwrite it, or another name.`);
       const calls = Object.fromEntries([...runtime.stubs].map(([n, s]) => [n, s.calls()]));
       const changes = opts.db.none ? {} : await ctx.db.changesSinceStart();
-      const { yaml, summary } = buildScenario(entries, calls, changes, { name, tool: "session" });
+      const { yaml, summary } = buildScenario(entries, calls, changes, { name, tool: "session", file });
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, yaml);
       return { file, summary, run: `npx slicetest ${path.relative(opts.root, file).replace(/\\/g, "/")}` };
