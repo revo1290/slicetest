@@ -27,8 +27,9 @@ test("an app.scope: worker app doesn't outlive a worker that is killed without r
   await expectGone(Number(await readFile(pidFile, "utf8")));
 }, 60_000);
 
-// Windows runners can't run Linux containers. Ryuk off, as with Podman: it would remove the container in its own time.
-test.skipIf(process.platform === "win32")("a container of an app.scope: worker run doesn't outlive a worker that is killed without running its handlers", async () => {
+// The local-server CI jobs have no Linux container runtime. Ryuk could clean up a leak independently of slicetest.
+const withoutContainers = process.platform === "win32" || process.env.SLICETEST_DB_SERVER === "local";
+test.skipIf(withoutContainers)("a container of an app.scope: worker run doesn't outlive a worker that is killed without running its handlers", async () => {
   const output = await runFailingFixture("worker-containers", { TESTCONTAINERS_RYUK_DISABLED: "true" });
   expect(output).toContain("Worker exited unexpectedly");
   const id = (await readFile(path.join(import.meta.dirname, "fixtures/worker-containers/container.log"), "utf8")).trim();

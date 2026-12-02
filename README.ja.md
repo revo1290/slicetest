@@ -175,6 +175,17 @@ claude mcp add slicetest -- npx slicetest mcp      # Claude Code。プロジェ�
 
 JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "command": "npx", "args": ["slicetest", "mcp"] } } }` です。サーバーはクライアントが起動したディレクトリの `slicetest.config.yaml`（または `--config`）を使います。MCP クライアントは環境変数の一部だけを渡してサーバーを起動することがある（SDK のクライアントは `PATH`、`HOME` など数個だけ）ので、`SLICETEST_DB_SERVER` や `SLICETEST_DATABASE_URL` はクライアントの `env` 設定（`claude mcp add -e SLICETEST_DB_SERVER=local slicetest -- npx slicetest mcp`）か、設定ファイル（`db.server`、`db.url`）で渡してください。
 
+## 対応環境
+
+| 対象 | push・プルリクエストでの検証 |
+|---|---|
+| Node.js | Linux で 22.22.0、24.7.0、26.0.0。利用時は対象メジャーの最新パッチを推奨。 |
+| Vitest | Linux で 4.1.11、5.0.2、最新の 5.x。Vitest 4 で TypeScript のマッチャーを使う場合は `skipLibCheck: true` が必要。 |
+| macOS・Windows | Node 24.x とロックファイルの Vitest でユニットテストとビルド済みパッケージ・CLI を検証。PostgreSQL はローカル起動。macOS は Homebrew の PostgreSQL 17、Windows はランナーに付属する版を使用。 |
+| Linux の DB | Docker の PostgreSQL 17 と MySQL 8.4（ロックファイルの `mysql2` を使用）、Node 組み込みの SQLite。 |
+
+週次 CI では最新の安定版 Node.js と最新の npm 依存関係を組み合わせて検証します。定期実行が失敗すると、同じ障害を追跡する Issue が開いていない場合に新規 Issue を作成します。対応方針と組み合わせの詳細は[英語版の互換性表](README.md#compatibility-and-releases)を参照してください。
+
 ## フィードバック
 
 不具合報告・機能提案・質問は [Issues](https://github.com/revo1290/slicetest/issues/new/choose) で受け付けています。日本語でお気軽にどうぞ。投稿方法は [貢献ガイド](CONTRIBUTING.md) をご覧ください。

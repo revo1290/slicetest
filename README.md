@@ -117,11 +117,13 @@ Set `db: { engine: "mysql" }` (or give a `mysql://` URL) and install the driver:
 npm i -D mysql2 @testcontainers/mysql   # the second is only needed without db.url
 ```
 
+The container tests use the lockfile's `mysql2` 3.24.5. With `mysql2` 3.26.0, authentication to slicetest's default MySQL container fails because the driver requires TLS or a trusted RSA key by default for full authentication. See the [mysql2 advisory](https://github.com/sidorares/node-mysql2/security/advisories/GHSA-cc6q-ch5m-cffx).
+
 Everything works the same: `mysql:8.4` in a container, a migrated template cloned per worker (tables, foreign keys, views and triggers; stored routines are not copied), a `TRUNCATE` reset that only touches tables that were written to, and `db.*` helpers whose rows look like Postgres's (`BOOLEAN` as `true`/`false`, `BIGINT` ids as numbers, `DATETIME` in UTC). Only the SQL you write yourself differs: `?` placeholders in `db.query` and YAML `sql` steps. `db.schemas` defaults to the database in the URL. `SLICETEST_DATABASE_URL` is only used by projects on the same engine as its scheme, so a CI job can provide one Postgres server while a MySQL project starts its own container.
 
 ### SQLite
 
-Set `db: { engine: "sqlite" }`. There's nothing to install and no container: slicetest uses Node's built-in `node:sqlite` (Node.js 22.5 or later), creates the database files in a temporary directory, migrates a template once and gives each worker a copy (`VACUUM INTO`). Point the app at the file:
+Set `db: { engine: "sqlite" }`. There's nothing to install and no container: slicetest uses Node's built-in `node:sqlite`, creates the database files in a temporary directory, migrates a template once and gives each worker a copy (`VACUUM INTO`). Point the app at the file:
 
 ```ts
 slicetest({
@@ -1235,18 +1237,23 @@ Report vulnerabilities privately using the [security policy](SECURITY.md). See t
 
 ## Compatibility and releases
 
-Version 0.x, early. What is run, and where:
+A combination is supported to the extent covered by [CI](.github/workflows/ci.yml) on pushes and pull requests. We test selected combinations and the minimum Node.js versions in the table. Use a maintained [Node.js LTS](https://nodejs.org/en/about/previous-releases) line from the table and its latest patch. We review Node.js lines as their release and maintenance status changes, and add Vitest majors, operating systems and database versions after adding CI coverage.
 
-| | Verified in CI on every push | Used by hand, not in CI | Not verified |
-|---|---|---|---|
-| Node.js | 24 | the maintainer's machine (also 24); 2026-10-05, the Node example app's 31 tests by hand: Node 22.23.3 (containers) and Node 20.20.2 with Vitest 5.0.2 against a database server you run (`SLICETEST_DATABASE_URL`) | the rest of the suite on 20 and 22. On Node below 22.22 the container library doesn't load (Testcontainers' requirement; checked on 20.20.2), so a database or dependency in a container needs 22.22+, and the error says so. SQLite needs 22.5+; `hosts` for Node apps needs 22.21+ / 24.5+ |
-| Vitest | 5.0.x (the version in the lockfile) | 4.x on one project (the maintainer's report); 2026-10-05, Vitest 4.1.11 in a copy of the repo: the Node example's 31 tests, the unit project's 369 tests, the CLI against the example's YAML scenarios (14) and the `record` round trip. With Vitest 4 the matcher types resolve with `skipLibCheck: true`; with `skipLibCheck: false` TypeScript reports TS2428 in `dist/matchers.d.ts`, because Vitest 4 and 5 declare `Matchers` with different type parameters | 6 and later |
-| OS | Ubuntu (the full suite); Windows (unit tests, the fixtures that crash and fail, and the built package with the CLI) | macOS | Windows with Docker-based databases: Windows CI starts PostgreSQL from the runner's installed binaries instead of containers |
-| Database | PostgreSQL 17 (`postgres:17-alpine`, on Ubuntu) and PostgreSQL installed on the runners without a container (`db.server: local`): the Windows runner's for every run of that job, the Ubuntu runner's in the unit tests that start, reuse and kill a local server (neither version is pinned); MySQL 8.4 and SQLite (Ubuntu; SQLite also in the isolation tests on Windows) | 2026-12-01, PostgreSQL 16.15 installed in a cloud agent sandbox with no Docker daemon, running as root (server as the `postgres` user): the unit project, the fixture projects on Postgres and the CLI against the example's YAML scenarios | the installed PostgreSQL on macOS (Homebrew, Postgres.app); other PostgreSQL / MySQL versions, MariaDB, other SQLite builds |
-| Container runtime | Docker (Ubuntu) | Podman (macOS) | |
-| App stacks | Node, Python and Spring Boot (Java 21, Maven) example apps (Ubuntu; the Spring one in its own job), small Node fixtures. From `slicetest init` to a passing run, on projects made by each framework's own generator, with the packed package (`test/stacks`, `npm run test:stacks`, Ubuntu, its own job): Express + SQL, Express + Prisma, FastAPI + SQLAlchemy + Alembic on psycopg 3, FastAPI + SQLAlchemy on SQLite, Flask + `sqlite3`, Django as `startproject` writes it (SQLite), Django + dj-database-url + psycopg 3 (Postgres), Rails 8 (SQLite), Laravel 12 (SQLite), Go + pgx, ASP.NET Core (no database) | Next.js and others, on the maintainer's own projects (the maintainer's report; no automated test) | the rest of what `slicetest init` recognizes (Symfony, Phoenix, Deno, Rust, NestJS, …): detection is tested on fixture projects, not on running apps |
+| Component | Tested on pushes and pull requests |
+|---|---|
+| Node.js and Vitest on Ubuntu | Node **22.22.0** with Vitest **4.1.11** and **5.0.2**, Node **24.7.0** with the lockfile's Vitest, and Node **26.0.0** with the latest Vitest **5.x**. Each job type-checks and builds slicetest using the lockfile, then runs the full Node/Python suite, built-package tests and CLI with its selected Vitest version. The npm ranges are Node `^22.22.0 \|\| ^24.7.0 \|\| ^26.0.0` and Vitest `^4.1.11 \|\| ^5.0.2`. |
+| macOS and Windows | Node **24.x** and the lockfile's Vitest. Both run type checking, the unit project and the built-package and CLI tests with `SLICETEST_DB_SERVER=local`. |
+| PostgreSQL | **17** (`postgres:17-alpine`) in Docker on Ubuntu. In local mode, **17** from Homebrew on macOS and the runner's installed PostgreSQL on Windows and in Ubuntu's local-server unit tests (runner major versions can change). |
+| MySQL and SQLite | **MySQL 8.4** in Docker on Ubuntu with the lockfile's `mysql2`. **SQLite** via the Node binary's `node:sqlite` in Ubuntu's full suite and in the isolation tests on macOS and Windows. |
+| App stacks on Ubuntu | Node and Python examples above. Separate Node **24.x** jobs cover the Spring Boot example and JUnit comparison (Java 21, Maven), and test `slicetest init` through a passing run with the packed package on Express with SQL or Prisma, FastAPI with Alembic/PostgreSQL or SQLite, Flask with SQLite, Django with SQLite or PostgreSQL, Rails, Laravel, Go with pgx, and ASP.NET Core without a database. |
 
-The built package, not only the sources, is checked: `npm run test:dist` runs the Node example and the CLI (with the Node example's config) against `dist/` and type-checks them against the published types.
+The Node 24 minimum includes [the SQLite fix for numbered positional parameters](https://nodejs.org/en/blog/release/v24.7.0).
+
+Vitest 4 users of the TypeScript matchers need `skipLibCheck: true`. With declaration checking enabled, TypeScript reports TS2428 because Vitest 4 and 5 declare `Matchers` with different type parameters.
+
+Docker on Ubuntu is the container runtime covered by CI. Podman on macOS has been used by the maintainer. Container-based tests on macOS and Windows, Postgres.app, extra PostgreSQL and MySQL major versions, and MariaDB are outside this CI coverage. Track the [additional database matrix](https://github.com/revo1290/slicetest/issues/15) for other versions.
+
+The [weekly compatibility workflow](.github/workflows/compatibility.yml) runs the Ubuntu Node/Python suite and built-package tests on the latest stable Node.js and the npm `latest` versions of direct runtime and development dependencies, including Vitest, with a freshly resolved dependency tree. It runs on Mondays at 19:23 UTC, on demand, and on pushes that change the workflow. If a scheduled run fails, it opens a GitHub issue linking to the run when no compatibility issue is already open. The weekly results are an early signal for dependency changes. The declared ranges and CI table define support.
 
 **Releases.** Before 1.0, a minor version (`0.N.0`) may change behavior or configuration, and a patch version (`0.N.P`) only fixes bugs. [CHANGELOG.md](CHANGELOG.md) lists every change. Pin the minor (`"slicetest": "~0.11.0"`) and upgrade on purpose: read the entries between your version and the new one, run `npx slicetest doctor`, and review snapshot diffs instead of running `-u`. A change that can make a passing suite fail (a check that got stricter, a key that was removed) is called out in that version's entry as it is released.
 
