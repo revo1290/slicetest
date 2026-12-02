@@ -127,6 +127,7 @@ TypeError: Cannot read properties of undefined (reading 'email')
 - **提供元の OpenAPI 仕様と照合されるスタブ**: 仕様にない応答を返すスタブはテストを失敗させます（仕様が正しく網羅的であることが前提です）。
 - **実サービスを一度記録し、オフラインで再生**: `SLICETEST_RECORD=1` や HAR ファイルの取り込み。
 - **`npx slicetest record`**: プロキシ経由でアプリを操作すると、その流れが YAML シナリオになります。
+- **社内プロキシ・社内 CA・閉域網**: `HTTPS_PROXY` / `NO_PROXY`（または `network`）の上流プロキシを経由し、マシンが信頼している CA（OS の証明書ストア、`NODE_EXTRA_CA_CERTS`、JVM のトラストストアなど）をアプリの信頼設定に引き継ぎます。詳しくは [Corporate networks](docs/corporate-network.md)（英語）。
 - **`npx slicetest gen`**: OpenAPI 仕様に書かれた応答ごとのシナリオの雛形。
 - **メール・認証・Webhook**: アプリが送る SMTP をプロセス内で受信、任意のクレームでトークンを発行する OpenID 発行者、各社の署名付き Webhook。
 - **Postgres / MySQL / SQLite** で同じシナリオと同じヘルパー。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。

@@ -49,7 +49,7 @@ stubs: [notify]
 
 ```yaml
 # scenarios/todos.scenario.yaml
-# yaml-language-server: $schema=https://unpkg.com/slicetest/schema/scenario.schema.json
+# yaml-language-server: $schema=../node_modules/slicetest/schema/scenario.schema.json
 scenarios:
   - name: creating a todo stores it and sends a notification
     steps:

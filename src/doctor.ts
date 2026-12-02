@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
+import net from "node:net";
 import path from "node:path";
+import tls from "node:tls";
 import { promisify } from "node:util";
 import { parse } from "yaml";
 import { seedRows } from "./db.js";
@@ -11,6 +13,7 @@ import { configureContainerRuntime, loadContainers } from "./container-runtime.j
 import { lookedText, noServer } from "./db-server.js";
 import { engineFor } from "./drivers/index.js";
 import { findPostgres, imageMajor, lookedIn, serverUser, type PostgresInstall } from "./drivers/local-postgres.js";
+import { connectVia, needsNetwork, trustedCertificates, Upstream, type ProxyServer } from "./network.js";
 import { OpenApiSpec } from "./openapi.js";
 
 /**
@@ -33,6 +36,12 @@ export interface Probes {
   resolvePackage(name: string, from: string): boolean;
   /** The installed PostgreSQL a run would start (and as whom, under root), and where it was looked for. */
   localPostgres(preferMajor?: number): Promise<{ install?: PostgresInstall & { user?: string }; looked: string[] }>;
+  /** Reach the proxy; with `target`, open a tunnel through it (which checks its credentials too). */
+  proxy(server: ProxyServer, target: { host: string; port: number } | undefined, roots: readonly string[]): Promise<void>;
+  /** The OS's trust store. */
+  systemCertificates(): string[];
+  /** Whether the container runtime has the image or can pull it, and its name after TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX. */
+  image(name: string): Promise<{ name: string; pulled: boolean }>;
 }
 
 const exec = promisify(execFile);
@@ -57,6 +66,37 @@ export const machine: Probes = {
     const install = await findPostgres(major);
     const user = install && serverUser()?.name;
     return { install: install && { ...install, ...(user ? { user } : {}) }, looked: lookedIn() };
+  },
+  async proxy(server, target, roots) {
+    if (target) {
+      (await connectVia(server, target.host, target.port, roots, 10_000)).destroy();
+      return;
+    }
+    await withTimeout(
+      new Promise<void>((resolve, reject) => {
+        const socket = server.secure ? tls.connect({ host: server.host, port: server.port, ...(net.isIP(server.host) ? {} : { servername: server.host }), ca: [...roots] }) : net.connect(server.port, server.host);
+        socket.once(server.secure ? "secureConnect" : "connect", () => {
+          socket.destroy();
+          resolve();
+        });
+        socket.once("error", reject);
+      }),
+      10_000,
+      "no answer within 10s",
+    );
+  },
+  systemCertificates() {
+    const get = (tls as { getCACertificates?: (type: string) => string[] }).getCACertificates;
+    return get ? get("system") : [];
+  },
+  async image(name) {
+    configureContainerRuntime();
+    const { getContainerRuntimeClient, ImageName } = await loadContainers(() => import("testcontainers"));
+    const client = await withTimeout(getContainerRuntimeClient(), 15_000, "no answer from the container runtime");
+    const image = ImageName.fromString(name);
+    if (await client.image.exists(image)) return { name: image.string, pulled: false };
+    await withTimeout(client.image.pull(image), 300_000, "the pull took longer than 5 minutes");
+    return { name: image.string, pulled: true };
   },
   resolvePackage(name, from) {
     try {
@@ -103,12 +143,12 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   const url = opts.db.engine === "sqlite" ? undefined : (opts.db.url ?? env.SLICETEST_DATABASE_URL);
   if (opts.db.none) {
     add("ok", "no database (db: false)");
-    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, `runs ${Object.values(opts.containers).map((c) => c.image).join(", ")}`, true);
+    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, Object.values(opts.containers).map((c) => c.image), true);
   } else if (opts.db.engine === "sqlite") {
     const [maj = 0, min = 0] = process.versions.node.split(".").map(Number);
     if (maj > 22 || (maj === 22 && min >= 5)) add("ok", "sqlite (node:sqlite, no server needed)");
     else add("fail", "sqlite needs Node.js 22.5 or later", `this is ${process.versions.node}; slicetest uses the built-in node:sqlite`);
-    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, `runs ${Object.values(opts.containers).map((c) => c.image).join(", ")}`, true);
+    if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, Object.values(opts.containers).map((c) => c.image), true);
   } else if (url) {
     try {
       await probes.database(opts, url);
@@ -117,7 +157,7 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
       add("fail", `${opts.db.engine} at ${redact(url)}`, `can't connect: ${(e as Error).message}. It must be a superuser (root) connection that can create databases`);
     }
   } else if (opts.db.engine !== "postgres" || opts.db.server === "container") {
-    await checkContainerRuntime(add, probes, `runs ${[opts.db.image, ...Object.values(opts.containers).map((c) => c.image)].join(", ")}`);
+    await checkContainerRuntime(add, probes, [opts.db.image, ...Object.values(opts.containers).map((c) => c.image)]);
   } else {
     await checkPostgresServer(add, probes, opts);
   }
@@ -195,13 +235,62 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
     if (existsSync(r.file)) add("ok", `stub ${name}: recordings ${rel(r.file)}`);
     else add("warn", `stub ${name}: no recordings yet (${rel(r.file)})`, `run once with SLICETEST_RECORD=${name} to record ${r.upstream}`);
   }
+  await checkNetwork(add, probes, opts, env, rel);
   return checks;
 }
 
+/**
+ * The upstream proxy and the CAs, for a project whose runs connect anywhere for the app
+ * (`hosts`, `offline`, Neon) or may record a stub's upstream, or that sets `network`.
+ */
+async function checkNetwork(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, opts: ResolvedOptions, env: NodeJS.ProcessEnv, rel: (p: string) => string) {
+  // Recordings count whether or not SLICETEST_RECORD is set now: recording is when the proxy matters.
+  if (!needsNetwork({ ...opts, recordings: {} }) && !Object.keys(opts.recordings).length && !Object.keys(opts.network).length) return;
+  let roots: string[] = [...tls.rootCertificates];
+  try {
+    const trust = await trustedCertificates({ env, ca: (opts.network.ca ?? []).map((file) => ({ file: path.resolve(opts.root, file), label: "network.ca" })), system: () => probes.systemCertificates() });
+    roots = [...roots, ...trust.extra];
+    const found = trust.sources.filter((s) => s.count > 0).map((s) => `${s.label}${s.file ? ` ${s.label === "network.ca" ? rel(s.file) : s.file}` : ""} (${s.count})`);
+    add("ok", `${trust.extra.length} CA certificate(s) trusted besides the public roots`, found.length ? `from ${found.join(", ")}; the app gets them in its trust settings` : undefined);
+    for (const w of trust.warnings) add("warn", "a CA file in the environment was left out", w);
+  } catch (e) {
+    add("fail", "network.ca", (e as Error).message.replace(/^slicetest: network\.ca: /, ""));
+  }
+  let upstream: Upstream;
+  try {
+    upstream = Upstream.from(env, opts.network);
+  } catch (e) {
+    add("fail", "upstream proxy", (e as Error).message.replace(/^slicetest: /, ""));
+    return;
+  }
+  const servers = [...new Set([upstream.https, upstream.http].filter((s): s is ProxyServer => !!s))];
+  if (!servers.length) {
+    add("ok", "no upstream proxy", opts.network.proxy === false ? "network.proxy is false: hosts no stub answers are reached directly" : "HTTPS_PROXY / HTTP_PROXY aren't set: hosts no stub answers are reached directly");
+    return;
+  }
+  const noProxy = upstream.noProxy.entries.filter((e) => e.trim());
+  for (const server of servers) {
+    // A recording stub's upstream is a host the run will tunnel to: trying it checks the credentials as well.
+    const target = Object.values(opts.recordings)
+      .map((r) => new URL(r.upstream))
+      .map((u) => ({ host: u.hostname, port: Number(u.port || (u.protocol === "https:" ? 443 : 80)), scheme: u.protocol === "https:" ? ("https" as const) : ("http" as const) }))
+      .find((t) => upstream.for(t.host, t.port, t.scheme) === server);
+    const label = `upstream proxy ${server.display} (${server.source})`;
+    try {
+      await probes.proxy(server, target, roots);
+      add("ok", label, `${target ? `CONNECT ${target.host}:${target.port} went through` : "answers"}; ${noProxy.length ? `reached directly: ${noProxy.join(", ")}` : "no NO_PROXY hosts"}`);
+    } catch (e) {
+      add("fail", label, (e as Error).message.replace(/^slicetest: /, ""));
+    }
+  }
+}
+
 /** `containersOnly`: the database doesn't need it, only `containers` do, so a database URL is no way out. */
-async function checkContainerRuntime(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, forWhat?: string, containersOnly = false) {
+async function checkContainerRuntime(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, images: string[] = [], containersOnly = false) {
+  const forWhat = images.length ? `runs ${images.join(", ")}` : undefined;
   try {
     add("ok", `container runtime: ${await probes.containerRuntime()}`, forWhat);
+    await checkImages(add, probes, images);
   } catch (e) {
     const why = (e as Error).message.split("\n")[0];
     add(
@@ -219,11 +308,16 @@ async function checkPostgresServer(add: (s: Check["status"], l: string, d?: stri
   const containers = Object.values(opts.containers).map((c) => c.image);
   let noRuntime: string | undefined;
   if (opts.db.server === "auto") {
+    let runtime: string | undefined;
     try {
-      add("ok", `container runtime: ${await probes.containerRuntime()}`, `runs ${[opts.db.image, ...containers].join(", ")}`);
-      return;
+      runtime = await probes.containerRuntime();
     } catch (e) {
       noRuntime = (e as Error).message.split("\n")[0]!;
+    }
+    if (runtime) {
+      add("ok", `container runtime: ${runtime}`, `runs ${[opts.db.image, ...containers].join(", ")}`);
+      await checkImages(add, probes, [opts.db.image, ...containers]);
+      return;
     }
   }
   const wanted = imageMajor(opts.db.image);
@@ -252,7 +346,24 @@ async function checkPostgresServer(add: (s: Check["status"], l: string, d?: stri
       add("warn", `db.image is ${opts.db.image}, not the postgres image`, "the installed PostgreSQL may lack the extensions that image adds (pgvector, PostGIS, …): migrations that create them fail. Install them, or use a container");
     }
   }
-  if (containers.length) await checkContainerRuntime(add, probes, `runs ${containers.join(", ")}`, true);
+  if (containers.length) await checkContainerRuntime(add, probes, containers, true);
+}
+
+/** Each image is there or can be pulled: behind a company network, pulls are what fails first. */
+async function checkImages(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, images: string[]) {
+  for (const image of [...new Set(images)]) {
+    try {
+      const got = await probes.image(image);
+      add("ok", `image ${got.name}${got.name !== image ? ` (${image}, through TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX)` : ""}`, got.pulled ? "pulled" : "already there");
+    } catch (e) {
+      add(
+        "fail",
+        `can't pull image ${image}`,
+        `${(e as Error).message.split("\n")[0]}. The container runtime pulls with its own proxy settings, not slicetest's: set the proxy for Docker's daemon or Docker Desktop, or for Podman. ` +
+          "For a company registry mirror, set TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX (e.g. registry.example.com/dockerhub/), or name the mirror's image in db.image / containers.<name>.image (docs/corporate-network.md)",
+      );
+    }
+  }
 }
 
 async function checkPath(add: (s: Check["status"], l: string, d?: string) => void, label: string, p: string, root: string, rel: (p: string) => string) {

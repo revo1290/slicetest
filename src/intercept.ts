@@ -6,8 +6,11 @@
  * throwaway CA in the trust settings each runtime reads (Node, Python, Ruby, Go,
  * curl, the JVM). For an intercepted host the proxy terminates TLS with a
  * certificate from that CA and hands the connection to the stub's HTTP server;
- * every other host is tunnelled through untouched.
+ * every other host is tunnelled through untouched, via the upstream proxy the machine
+ * uses (HTTPS_PROXY / `network.proxy`) unless NO_PROXY says otherwise. The trust files
+ * also hold the CAs the machine trusted before (a company's TLS-inspecting proxy).
  */
+import { X509Certificate } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
+import { connectVia, requestVia, type Trust, type Upstream } from "./network.js";
 import { Authority, pemBundle, pemToDer, pkcs12TrustStore } from "./x509.js";
 
 /** Where an intercepted host's calls go: its stub's server (TLS connections) and port (plain HTTP). */
@@ -44,11 +48,26 @@ export function lookupHost<T>(map: ReadonlyMap<string, T>, host: string): T | un
   return undefined;
 }
 
+/**
+ * DER of a certificate the JVM can load. One it can't (a bundled root with a 0-bit RSA key in some
+ * Node builds) makes the whole trust store unreadable, and every TLS call of the app fails.
+ */
+export function javaReadable(pem: string) {
+  const der = pemToDer(pem);
+  if (!der) return undefined;
+  const key = new X509Certificate(der).publicKey;
+  const details = key.asymmetricKeyDetails ?? {};
+  if (key.asymmetricKeyType === "rsa" && (details.modulusLength ?? 0) < 512) return undefined;
+  return der;
+}
+
 export class Interceptor {
   /** Hosts the app reached that no stub intercepts, in the order first seen. */
   readonly passedThrough = new Set<string>();
   /** With `offline`, hosts the app tried to reach and was refused. */
   readonly blocked = new Set<string>();
+  /** Hosts no stub intercepts that couldn't be reached, and why (the upstream proxy refused, …). */
+  readonly failures = new Map<string, string>();
   /** Refuse hosts no stub intercepts instead of passing calls through. */
   offline = false;
   readonly #server: http.Server;
@@ -58,7 +77,10 @@ export class Interceptor {
   private constructor(
     server: http.Server,
     readonly routes: ReadonlyMap<string, Route>,
-    readonly files: { dir: string; ca: string; bundle: string; trustStore: string },
+    readonly files: { dir: string; ca: string; extra: string; bundle: string; trustStore: string },
+    readonly upstream: Upstream | undefined,
+    /** Every root the proxy's own outbound TLS (to an https upstream proxy) trusts. */
+    readonly roots: readonly string[],
   ) {
     this.#server = server;
   }
@@ -67,21 +89,27 @@ export class Interceptor {
     return `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
   }
 
-  /** `routes` maps lower-case host names to the stub that answers for them. */
-  static async start(routes: ReadonlyMap<string, Route>) {
+  /**
+   * `routes` maps lower-case host names to the stub that answers for them. Other hosts go
+   * through `upstream` (directly without one); `trust` adds the machine's CAs to the trust files.
+   */
+  static async start(routes: ReadonlyMap<string, Route>, network: { upstream?: Upstream; trust?: Trust } = {}) {
     authority ??= new Authority();
     const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-intercept-"));
-    const files = { dir, ca: path.join(dir, "ca.pem"), bundle: path.join(dir, "ca-bundle.pem"), trustStore: path.join(dir, "truststore.p12") };
+    const files = { dir, ca: path.join(dir, "ca.pem"), extra: path.join(dir, "extra-ca.pem"), bundle: path.join(dir, "ca-bundle.pem"), trustStore: path.join(dir, "truststore.p12") };
+    const extra = network.trust?.extra ?? [];
     await writeFile(files.ca, authority.pem);
-    await writeFile(files.bundle, pemBundle(tls.rootCertificates, authority.pem));
-    const roots = tls.rootCertificates.flatMap((pem, i) => {
-      const der = pemToDer(pem);
+    // Node keeps its bundled roots and adds NODE_EXTRA_CA_CERTS to them.
+    await writeFile(files.extra, pemBundle(extra, authority.pem));
+    await writeFile(files.bundle, pemBundle([...tls.rootCertificates, ...extra], authority.pem));
+    const roots = [...tls.rootCertificates, ...extra].flatMap((pem, i) => {
+      const der = javaReadable(pem);
       return der ? [{ alias: `root-${i}`, der }] : [];
     });
     await writeFile(files.trustStore, pkcs12TrustStore([{ alias: "slicetest-ca", der: authority.der }, ...roots]));
 
     const server = http.createServer();
-    const interceptor = new Interceptor(server, routes, files);
+    const interceptor = new Interceptor(server, routes, files, network.upstream, [...tls.rootCertificates, ...extra]);
     server.on("request", (req, res) => interceptor.#plain(req, res));
     server.on("connect", (req, socket, head) => interceptor.#tunnel(req, socket as net.Socket, head));
     server.on("connection", (s) => {
@@ -120,7 +148,7 @@ export class Interceptor {
       // the preload extends that to agents libraries make themselves.
       NODE_USE_ENV_PROXY: "1",
       NODE_OPTIONS: [base.NODE_OPTIONS, `--require ${quote(PRELOAD)}`].filter(Boolean).join(" "),
-      NODE_EXTRA_CA_CERTS: this.files.ca,
+      NODE_EXTRA_CA_CERTS: this.files.extra,
       // OpenSSL-based runtimes (Python, Ruby, PHP), Go, requests and curl replace their
       // default roots with these files, so the bundle also holds the public roots.
       SSL_CERT_FILE: this.files.bundle,
@@ -164,12 +192,28 @@ export class Interceptor {
       return;
     }
     this.passedThrough.add(host);
-    const upstream = net.connect(Number(port) || 443, host, () => {
+    const target = Number(port) || 443;
+    const proxy = this.upstream?.for(host, target, target === 80 ? "http" : "https");
+    const fail = (message: string) => {
+      this.failures.set(host, message);
+      socket.end(`HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nslicetest: ${message}\n`);
+    };
+    const relay = (upstream: net.Socket) => {
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length) upstream.write(head);
+      upstream.on("error", () => socket.destroy());
+      socket.on("close", () => upstream.destroy());
       upstream.pipe(socket).pipe(upstream);
+    };
+    if (proxy) {
+      connectVia(proxy, host, target, this.roots).then(relay, (e: Error) => fail(e.message));
+      return;
+    }
+    const upstream = net.connect(target, host, () => {
+      upstream.removeAllListeners("error");
+      relay(upstream);
     });
-    upstream.on("error", () => socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n"));
+    upstream.on("error", (e) => fail(`can't connect to ${host}:${target}: ${e.message}`));
   }
 
   /** A plain-HTTP proxy request (`GET http://host/path`). */
@@ -189,19 +233,21 @@ export class Interceptor {
       return;
     }
     if (!route) this.passedThrough.add(host);
-    const forward = http.request(
-      {
-        method: req.method,
-        path: target.pathname + target.search,
-        headers: req.headers,
-        ...(route ? { host: "127.0.0.1", port: route.port } : { host, port: Number(target.port || 80) }),
-      },
-      (upstream) => {
-        res.writeHead(upstream.statusCode ?? 502, upstream.headers);
-        upstream.pipe(res);
-      },
-    );
-    forward.on("error", () => res.headersSent || res.writeHead(502).end());
+    const port = Number(target.port || 80);
+    const { "proxy-authorization": _, "proxy-connection": __, ...headers } = req.headers;
+    const proxy = route ? undefined : this.upstream?.for(host, port, "http");
+    const onResponse = (upstream: http.IncomingMessage) => {
+      res.writeHead(upstream.statusCode ?? 502, upstream.headers);
+      upstream.pipe(res);
+    };
+    const forward = proxy
+      ? requestVia(proxy, target, { method: req.method, headers }, this.roots).on("response", onResponse)
+      : http.request({ method: req.method, path: target.pathname + target.search, headers, ...(route ? { host: "127.0.0.1", port: route.port } : { host, port }) }, onResponse);
+    forward.on("error", (e) => {
+      const message = proxy ? `can't reach the upstream proxy ${proxy.display} (${proxy.source}): ${e.message}` : `can't connect to ${host}:${port}: ${e.message}`;
+      if (!route) this.failures.set(host, message);
+      if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" }).end(`slicetest: ${message}\n`);
+    });
     req.pipe(forward);
   }
 

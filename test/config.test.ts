@@ -42,7 +42,7 @@ test.each([
   [{ ...valid, stub: ["slack"] }, 'unknown key stub; did you mean "stubs"?'],
   [{ ...valid, strictstubs: true }, 'unknown key strictstubs; did you mean "strictStubs"?'],
   [{ ...valid, servers: {} }, 'unknown key servers; did you mean "services"?'],
-  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, services, containers, mail, offline, strictStubs, workers, auth, include)"],
+  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, services, containers, mail, offline, network, strictStubs, workers, auth, include)"],
   [{ app: { command: "x", readytimeout: 5 } }, 'unknown key app.readytimeout; did you mean "readyTimeout"?'],
   [{ ...valid, db: { migrations: { sql: "a.sql" } } }, 'unknown key db.migrations; did you mean "migrate"?'],
   [{ ...valid, stubs: [{ name: "gh", host: ["api.github.com"] }] }, 'unknown key stubs.gh.host; did you mean "hosts"?'],
@@ -54,6 +54,14 @@ test.each([
   [{ ...valid, http: { headers: { accept: 1 } } }, "http.headers maps header names to strings"],
   [{ ...valid, http: { follow: "yes" } }, 'http.follow must be true or false, got "yes"'],
   [{ ...valid, http: { timout: 5 } }, 'unknown key http.timout; did you mean "timeout"?'],
+  [{ ...valid, network: "http://proxy:8080" }, 'network must be { proxy, noProxy, ca }, got "http://proxy:8080"'],
+  [{ ...valid, network: { proxies: "http://proxy:8080" } }, 'unknown key network.proxies; did you mean "proxy"?'],
+  [{ ...valid, network: { proxy: "socks5://proxy:1080" } }, 'network.proxy must be an http(s) URL such as http://proxy.example.com:8080 (credentials as http://user:password@host:port), or false to connect directly; got "socks5://proxy:1080"'],
+  [{ ...valid, network: { proxy: "proxy.corp:8080" } }, 'network.proxy must be an http(s) URL'],
+  [{ ...valid, network: { proxy: "ftp://jane:secret@proxy" } }, 'got "ftp://jane:***@proxy"'],
+  [{ ...valid, network: { proxy: true } }, "network.proxy must be an http(s) URL"],
+  [{ ...valid, network: { noProxy: "internal.corp" } }, 'network.noProxy must be a list of hosts, domains or CIDR ranges, e.g. [internal.example.com, .corp.example.com, 10.0.0.0/8], got "internal.corp"'],
+  [{ ...valid, network: { ca: "certs/corp.pem" } }, 'network.ca must be a list of CA certificate files (PEM or DER), e.g. [certs/corp-root.pem], got "certs/corp.pem"'],
 ])("rejects %j", (opts, message) => {
   expect(() => resolveOptions(opts as SlicetestOptions, "/")).toThrow(message);
 });
@@ -171,4 +179,11 @@ test("env values written as YAML numbers or booleans become the strings a proces
   expect(() => resolveOptions({ app: { command: "x", env: { A: { b: 1 } } as never } }, "/")).toThrow('app.env.A must be a string, a number or true/false, got {"b":1}');
   expect(() => resolveOptions({ app: { command: "x", env: ["PORT=1"] as never } }, "/")).toThrow("app.env maps variable names to values");
   expect(() => resolveOptions({ ...valid, containers: { cache: { image: "redis", port: 6379, env: { A: [] } as never } } }, "/")).toThrow("containers.cache.env.A must be");
+});
+
+test("network is passed on as written, and defaults to nothing (the environment decides)", () => {
+  expect(resolveOptions(valid, "/").network).toEqual({});
+  const network = { proxy: "http://jane:pw@proxy.corp:8080", noProxy: [".corp.example", "10.0.0.0/8"], ca: ["certs/corp.pem"] };
+  expect(resolveOptions({ ...valid, network }, "/").network).toEqual(network);
+  expect(resolveOptions({ ...valid, network: { proxy: false } }, "/").network).toEqual({ proxy: false });
 });

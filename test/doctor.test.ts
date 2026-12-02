@@ -10,6 +10,9 @@ const healthy: Probes = {
   command: async () => "atlas version v0.38.0",
   resolvePackage: () => true,
   localPostgres: async () => ({ looked: ["PATH"] }),
+  proxy: async () => {},
+  systemCertificates: () => [],
+  image: async (name) => ({ name, pulled: false }),
 };
 const noRuntime = async () => {
   throw new Error("Could not find a working container runtime strategy");
@@ -44,6 +47,8 @@ test("a complete project passes, listing what it checked", async () => {
     expect.stringMatching(/^ok Node\.js /),
     expect.stringMatching(/^ok config .*slicetest\.config\.yaml$/),
     "ok container runtime: Docker 27 at localhost",
+    "ok image postgres:17-alpine",
+    "ok image redis:7",
     expect.stringMatching(/^ok migrations .*migrations$/),
     "ok atlas CLI (atlas version v0.38.0)",
     expect.stringMatching(/^ok seed .*seed\.sql$/),
@@ -68,6 +73,9 @@ test("problems come with what to do about them", async () => {
     },
     resolvePackage: (name) => name !== "mysql2",
     localPostgres: healthy.localPostgres,
+    proxy: healthy.proxy,
+    systemCertificates: healthy.systemCertificates,
+    image: healthy.image,
   }, { PATH: "" });
   const byLabel = Object.fromEntries(checks.map((c) => [c.label, c]));
   expect(byLabel["no container runtime"]).toMatchObject({ status: "fail", detail: expect.stringContaining("SLICETEST_DATABASE_URL") });
@@ -176,4 +184,76 @@ test("an image with extensions warns that the installed PostgreSQL may lack them
 test("a failure to look for PostgreSQL (root with no unprivileged user) says why", async () => {
   const checks = await doctor(await project("app: { command: node server.js }\ndb: { server: local }\n"), { ...healthy, localPostgres: async () => { throw new Error('slicetest: PostgreSQL refuses to run as root, and there is neither a "postgres" nor a "nobody" user to run it as'); } }, { PATH: path.dirname(process.execPath) });
   expect(checks[2]).toMatchObject({ status: "fail", label: "can't start PostgreSQL", detail: expect.stringContaining("refuses to run as root") });
+});
+
+test("each image is there or pulled; one that can't be pulled points at the runtime's proxy and registry mirrors", async () => {
+  const config = await project("app: { command: node server.js }\ndb: { image: postgres:16 }\ncontainers: { cache: { image: redis:7, port: 6379 } }\n");
+  const checks = await doctor(config, {
+    ...healthy,
+    image: async (name) => {
+      if (name === "redis:7") throw new Error("Get \"https://registry-1.docker.io/v2/\": dial tcp: i/o timeout\nmore");
+      return { name: `registry.example.com/hub/${name}`, pulled: true };
+    },
+  }, { PATH: path.dirname(process.execPath) });
+  const byLabel = Object.fromEntries(checks.map((c) => [c.label, c]));
+  expect(byLabel["image registry.example.com/hub/postgres:16 (postgres:16, through TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX)"]).toMatchObject({ status: "ok", detail: "pulled" });
+  expect(byLabel["can't pull image redis:7"]).toMatchObject({
+    status: "fail",
+    detail: expect.stringMatching(/^Get "https:\/\/registry-1\.docker\.io\/v2\/": dial tcp: i\/o timeout\. The container runtime pulls with its own proxy settings.*TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX/),
+  });
+});
+
+test("a project without hosts, offline, recordings or network doesn't get network checks", async () => {
+  const config = await project("app: { command: node server.js }\ndb: false\n");
+  const checks = await doctor(config, healthy, { PATH: path.dirname(process.execPath), HTTPS_PROXY: "http://proxy.corp:8080" });
+  expect(checks.some((c) => /proxy|CA certificate/.test(c.label))).toBe(false);
+});
+
+test("with intercepted hosts: the upstream proxy from the environment is reached, a recording's upstream is tunnelled to, and the CAs are counted", async () => {
+  const dir = path.dirname(await project("app: { command: x }"));
+  const { Authority } = await import("../src/x509.js");
+  const corp = new Authority("Example Corp Root CA");
+  await writeFile(path.join(dir, "corp.pem"), corp.pem);
+  const config = await project(
+    `app: { command: node server.js }\ndb: false\nstubs: [{ name: gh, hosts: [api.github.com] }, { name: stripe, upstream: https://api.stripe.com/v1 }]\nnetwork: { ca: [${JSON.stringify(path.join(dir, "corp.pem"))}] }\n`,
+  );
+  const tried: unknown[] = [];
+  const checks = await doctor(config, {
+    ...healthy,
+    proxy: async (server, target, roots) => {
+      tried.push({ proxy: server.display, target, trustsCorp: roots.includes(corp.pem) });
+    },
+  }, { PATH: path.dirname(process.execPath), HTTPS_PROXY: "http://jane:secret@proxy.corp:8080", NO_PROXY: "internal.corp,10.0.0.0/8" });
+  expect(tried).toEqual([{ proxy: "http://jane:***@proxy.corp:8080", target: { host: "api.stripe.com", port: 443, scheme: "https" }, trustsCorp: true }]);
+  const byLabel = Object.fromEntries(checks.map((c) => [c.label, c]));
+  expect(byLabel["upstream proxy http://jane:***@proxy.corp:8080 (HTTPS_PROXY)"]).toEqual({
+    status: "ok",
+    label: "upstream proxy http://jane:***@proxy.corp:8080 (HTTPS_PROXY)",
+    detail: "CONNECT api.stripe.com:443 went through; reached directly: internal.corp, 10.0.0.0/8",
+  });
+  expect(byLabel["1 CA certificate(s) trusted besides the public roots"]).toMatchObject({ status: "ok", detail: expect.stringMatching(/^from network\.ca .*corp\.pem \(1\); the app gets them in its trust settings$/) });
+  expect(JSON.stringify(checks)).not.toContain("secret");
+});
+
+test("network problems are reported: a proxy that refuses, an unreadable network.ca, a CA file in the environment that's gone, a SOCKS proxy", async () => {
+  const config = await project("app: { command: node server.js }\ndb: false\noffline: true\nnetwork: { ca: [missing.pem] }\n");
+  const checks = await doctor(config, {
+    ...healthy,
+    proxy: async () => {
+      throw new Error("the upstream proxy http://proxy.corp:8080 (HTTPS_PROXY) asks for credentials (407). Put them in the proxy URL");
+    },
+  }, { PATH: path.dirname(process.execPath), HTTPS_PROXY: "http://proxy.corp:8080", NODE_EXTRA_CA_CERTS: "/nonexistent/corp.pem" });
+  const byLabel = Object.fromEntries(checks.map((c) => [c.label, c]));
+  expect(byLabel["network.ca"]).toMatchObject({ status: "fail", detail: expect.stringMatching(/^can't read .*missing\.pem: ENOENT$/) });
+  expect(byLabel["upstream proxy http://proxy.corp:8080 (HTTPS_PROXY)"]).toMatchObject({ status: "fail", detail: expect.stringContaining("asks for credentials (407)") });
+
+  const env = await project("app: { command: node server.js }\ndb: false\noffline: true\n");
+  const warned = await doctor(env, healthy, { PATH: path.dirname(process.execPath), NODE_EXTRA_CA_CERTS: "/nonexistent/corp.pem", HTTPS_PROXY: "socks5://proxy.corp:1080" });
+  const w = Object.fromEntries(warned.map((c) => [c.label, c]));
+  expect(w["a CA file in the environment was left out"]).toMatchObject({ status: "warn", detail: "NODE_EXTRA_CA_CERTS=/nonexistent/corp.pem can't be read (ENOENT); left out" });
+  expect(w["upstream proxy"]).toMatchObject({ status: "fail", detail: expect.stringContaining("HTTPS_PROXY is socks5://…; slicetest relays through HTTP(S) proxies only") });
+
+  const direct = await project("app: { command: node server.js }\ndb: false\noffline: true\nnetwork: { proxy: false }\n");
+  const none = await doctor(direct, healthy, { PATH: path.dirname(process.execPath), HTTPS_PROXY: "http://proxy.corp:8080" });
+  expect(none.find((c) => c.label === "no upstream proxy")).toMatchObject({ status: "ok", detail: "network.proxy is false: hosts no stub answers are reached directly" });
 });

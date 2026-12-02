@@ -53,7 +53,7 @@ test("the loopback proxy writes a certificate and trust stores, then removes its
     expect(new URL(proxy.url).hostname).toBe("127.0.0.1");
     expect(path.resolve(path.dirname(dir))).toBe(path.resolve(os.tmpdir()));
     expect(path.basename(dir)).toMatch(/^slicetest-intercept-/);
-    expect((await readdir(dir)).sort()).toEqual(["ca-bundle.pem", "ca.pem", "truststore.p12"]);
+    expect((await readdir(dir)).sort()).toEqual(["ca-bundle.pem", "ca.pem", "extra-ca.pem", "truststore.p12"]);
     const certificate = await readFile(ca, "utf8");
     expect(certificate).toBe(await readFile(interceptor.files.ca, "utf8"));
     expect(certificate.trim()).toMatch(/^-----BEGIN CERTIFICATE-----[\sA-Za-z0-9+/=]+-----END CERTIFICATE-----$/);
@@ -179,4 +179,15 @@ test("Node agents that libraries make themselves go through the proxy too (the p
 https.get("https://api.weather.test/agent", { agent }, (r) => { let b = ""; r.on("data", (d) => (b += d)); r.on("end", () => { console.log(b); agent.destroy(); }); });`;
   expect(await client(process.execPath, ["-e", code])).toEqual({ host: "api.weather.test", path: "/agent" });
   expect(interceptor.env({ NODE_OPTIONS: "--max-old-space-size=512" }).NODE_OPTIONS).toMatch(/^--max-old-space-size=512 --require .*preload[\\/]node-proxy\.cjs$/);
+});
+
+test("the JVM trust store leaves out certificates the JVM can't load, which would make it unreadable", async () => {
+  const { createPublicKey } = await import("node:crypto");
+  const { javaReadable } = await import("../src/intercept.js");
+  const ca = new Authority();
+  // Like a bundled root of some Node builds, whose RSA key Java rejects ("RSA keys must be at least 512 bits long").
+  const tiny = createPublicKey({ key: { kty: "RSA", n: Buffer.alloc(32, 0xff).toString("base64url"), e: "AQAB" }, format: "jwk" });
+  expect(javaReadable(ca.certify("tiny.test", tiny))).toBeUndefined();
+  expect(javaReadable(ca.pem)).toEqual(ca.der);
+  expect(javaReadable("not a certificate")).toBeUndefined();
 });

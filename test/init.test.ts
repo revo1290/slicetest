@@ -76,11 +76,22 @@ test("init writes a config with the detections as comments, and refuses to overw
 
   expect(files).toEqual(["slicetest.config.yaml", path.join("scenarios", "smoke.scenario.yaml")]);
   const text = await readFile(path.join(root, "slicetest.config.yaml"), "utf8");
-  expect(text.split("\n")[0]).toBe("# yaml-language-server: $schema=https://unpkg.com/slicetest/schema/config.schema.json");
+  // slicetest isn't installed in this project: the schema of this version, by URL.
+  const { version } = JSON.parse(await readFile(path.join(import.meta.dirname, "..", "package.json"), "utf8"));
+  expect(text.split("\n")[0]).toBe(`# yaml-language-server: $schema=https://unpkg.com/slicetest@${version}/schema/config.schema.json`);
   expect(text).toContain("# - db: schema.sql");
   expect(parse(text)).toMatchObject({ app: { command: "npm start", env: { PORT: "{{app.port}}" } }, db: { migrate: { sql: "schema.sql" } } });
   await expect(init(root)).rejects.toThrow("already exists. Use --force to overwrite.");
   await expect(init(root, { force: true })).resolves.toBeDefined();
+});
+
+test("with slicetest installed, the config and the scenario reference its schema by a relative path, which works offline", async () => {
+  const root = await project({ "package.json": JSON.stringify({ scripts: { start: "node ." } }), "node_modules/slicetest/schema/config.schema.json": "{}", "node_modules/slicetest/schema/scenario.schema.json": "{}" });
+
+  await init(root);
+
+  expect((await readFile(path.join(root, "slicetest.config.yaml"), "utf8")).split("\n")[0]).toBe("# yaml-language-server: $schema=./node_modules/slicetest/schema/config.schema.json");
+  expect((await readFile(path.join(root, "scenarios", "smoke.scenario.yaml"), "utf8")).split("\n")[0]).toBe("# yaml-language-server: $schema=../node_modules/slicetest/schema/scenario.schema.json");
 });
 
 test("reads docker compose: the database image, and other services as containers with a reset", async () => {
