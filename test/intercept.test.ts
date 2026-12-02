@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -46,6 +46,25 @@ test("the CA and host certificates pass strict verification", () => {
   expect(ca.leaf("api.github.com")).toBe(ca.leaf("api.github.com"));
 });
 
+test("the loopback proxy writes a certificate and trust stores, then removes its temporary directory", async () => {
+  const proxy = await Interceptor.start(new Map());
+  const { dir, ca, bundle } = proxy.files;
+  try {
+    expect(new URL(proxy.url).hostname).toBe("127.0.0.1");
+    expect(path.resolve(path.dirname(dir))).toBe(path.resolve(os.tmpdir()));
+    expect(path.basename(dir)).toMatch(/^slicetest-intercept-/);
+    expect((await readdir(dir)).sort()).toEqual(["ca-bundle.pem", "ca.pem", "truststore.p12"]);
+    const certificate = await readFile(ca, "utf8");
+    expect(certificate).toBe(await readFile(interceptor.files.ca, "utf8"));
+    expect(certificate.trim()).toMatch(/^-----BEGIN CERTIFICATE-----[\sA-Za-z0-9+/=]+-----END CERTIFICATE-----$/);
+    expect(new X509Certificate(certificate).ca).toBe(true);
+    expect(await readFile(bundle, "utf8")).not.toMatch(/BEGIN .*PRIVATE KEY/);
+  } finally {
+    await proxy.close();
+  }
+  await expect(readdir(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 test("Node's fetch reaches the stub for an intercepted host, over HTTPS and plain HTTP", async () => {
   const fetchIt = (url: string) => client(process.execPath, ["-e", `fetch(${JSON.stringify(url)}).then(r => r.text()).then(console.log)`]);
 
@@ -58,14 +77,22 @@ test.runIf(await available("python3", ["--version"]))("Python's urllib trusts th
   expect(await client("python3", ["-c", py])).toEqual({ host: "api.weather.test", path: "/v1/now" });
 }, 30_000);
 
-test.runIf(await available("java", ["-version"]))("the JVM goes through the proxy and trusts the PKCS#12 store, with HttpURLConnection and HttpClient", async () => {
+test.runIf(await available("java", ["-version"]))("the JVM trusts the certificate-only PKCS#12 store and uses the proxy", async () => {
   const dir = path.join(os.tmpdir(), `slicetest-java-${process.pid}`);
   const source = path.join(dir, "Probe.java");
   await (await import("node:fs/promises")).mkdir(dir, { recursive: true });
   await (await import("node:fs/promises")).writeFile(
     source,
-    `import java.net.*; import java.net.http.*;
+    `import java.net.*; import java.net.http.*; import java.io.*; import java.security.*;
 public class Probe { public static void main(String[] a) throws Exception {
+  var store = KeyStore.getInstance("PKCS12");
+  try (var input = new FileInputStream(System.getProperty("javax.net.ssl.trustStore"))) {
+    store.load(input, null);
+  }
+  if (!store.isCertificateEntry("slicetest-ca")) throw new IllegalStateException("Missing test CA");
+  for (var aliases = store.aliases(); aliases.hasMoreElements();) {
+    if (!store.isCertificateEntry(aliases.nextElement())) throw new IllegalStateException("Unexpected non-certificate entry");
+  }
   var u = URI.create("https://api.weather.test/v1/now");
   var c = (HttpURLConnection) u.toURL().openConnection();
   String one = new String(c.getInputStream().readAllBytes());

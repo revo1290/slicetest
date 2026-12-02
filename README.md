@@ -1231,6 +1231,8 @@ Found a bug, have an idea, or need help? [Open an issue](https://github.com/revo
 
 不具合報告・機能提案・質問を[Issues](https://github.com/revo1290/slicetest/issues/new/choose)で受け付けています。日本語でお気軽に投稿してください。投稿方法は[貢献ガイド](CONTRIBUTING.md)をご覧ください。
 
+Report vulnerabilities privately using the [security policy](SECURITY.md). See the [security model](docs/security-model.md) for what slicetest runs, writes and connects to, and the [code of conduct](CODE_OF_CONDUCT.md) for community expectations.
+
 ## Compatibility and releases
 
 Version 0.x, early. What is run, and where:

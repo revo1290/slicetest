@@ -178,3 +178,5 @@ JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "
 ## フィードバック
 
 不具合報告・機能提案・質問は [Issues](https://github.com/revo1290/slicetest/issues/new/choose) で受け付けています。日本語でお気軽にどうぞ。投稿方法は [貢献ガイド](CONTRIBUTING.md) をご覧ください。
+
+脆弱性は [セキュリティポリシー](SECURITY.md) に沿って非公開で報告してください。実行するコマンド、ファイル、通信については [セキュリティモデル](docs/security-model.md) を、参加時のルールは [行動規範](CODE_OF_CONDUCT.md) をご覧ください。
