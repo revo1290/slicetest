@@ -11,6 +11,11 @@ export function setRuntime(runtime: Runtime | undefined) {
   slot[KEY] = runtime;
 }
 
+/** @internal The runtime of the scenario running now, for `slicetest session`. */
+export function currentRuntime() {
+  return slot[KEY];
+}
+
 type Body = (ctx: ScenarioContext) => Promise<void> | void;
 
 export interface ScenarioOptions {

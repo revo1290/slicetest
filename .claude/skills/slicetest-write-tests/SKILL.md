@@ -13,6 +13,22 @@ slicetest runs the app as a real process against a real Postgres and stub server
 2. Match the project: if it has `*.scenario.yaml` files, write YAML; if it has `*.test.ts` scenarios, write TypeScript. If it has neither, run `npx slicetest init`.
 3. Read the endpoint's handler and the migration for the tables it touches, so assertions use real column names.
 
+## Try the endpoint first: `slicetest session`
+
+While implementing or fixing an endpoint, look at what it actually does before writing assertions. A session keeps the app, database and stubs running and reports, for each request alone, the response, the rows written, the stub calls, the SQL and the app's output.
+
+```sh
+npx slicetest session start                                   # returns once the app is ready
+npx slicetest session stub slack POST /hook --status 200 --body ok
+npx slicetest session make polls '{"title":"Tea?"}'          # arrange rows that fit the schema
+npx slicetest session request POST /polls --json '{"title":"Dogs or cats?","a":"Dogs","b":"Cats"}'
+```
+
+1. Read the whole report, not just the status: an extra row in another table, a stub called twice, a `→ 501 (no route matched)` call, `×N` on one SQL shape (N+1), an exception in `app output`, or `note:` lines.
+2. Fix the code and send the request again. A source change restarts the app (after `app.build`) before the next request; a migration or config change needs `session stop` then `session start`. `session reset` starts again from a clean database.
+3. When the behaviour is right, `npx slicetest session reset`, replay the steps that matter, and `npx slicetest session save <name>`. Then open the file: its expectations are what the app answered. Replace them with what the requirement says (exact values, the stub call's `when:` body), split it by behaviour, and run `npx slicetest <name>`.
+4. `npx slicetest session stop` when done. `--format json` gives any command's result as JSON.
+
 ## TypeScript
 
 ```ts

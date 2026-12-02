@@ -5,6 +5,7 @@ import type { Plugin } from "vite";
 import { configDefaults } from "vitest/config";
 import { CONFIG_NAMES, resolveOptions, type ResolvedOptions, type SlicetestOptions } from "./config.js";
 import { SESSION_ENV } from "./record.js";
+import { SESSION_ENV as LIVE_SESSION_ENV } from "./session.js";
 import { parse } from "yaml";
 import { parseScenarioFile } from "./yaml.js";
 import { setupFailed } from "./setup-state.js";
@@ -54,8 +55,8 @@ export function slicetestPlugin(options?: SlicetestOptions | string, cli: { incl
       const root = path.resolve(config.root ?? process.cwd());
       // Mutated rather than returned: a returned list would replace Vitest's default include instead of extending it.
       const test = ((config as { test?: { include?: string[] } }).test ??= {});
-      // `slicetest record` runs only its session file. Extending the CLI's include would run every scenario file.
-      if (!process.env[SESSION_ENV]) test.include = cli.include ?? [...(test.include ?? configDefaults.include), YAML_SCENARIOS];
+      // `slicetest record` and `session` run only their own file. Extending the CLI's include would run every scenario file.
+      if (!process.env[SESSION_ENV] && !process.env[LIVE_SESSION_ENV]) test.include = cli.include ?? [...(test.include ?? configDefaults.include), YAML_SCENARIOS];
       const resolved = resolveOptions(typeof options === "object" ? options : loadConfigFile(root, options), root);
       const configFile = cli.configFile ?? (typeof options === "object" ? undefined : configFilePath(root, options));
       watch = new AppWatch(resolved, configFile ? [configFile] : []);

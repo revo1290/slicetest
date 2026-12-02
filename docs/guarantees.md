@@ -83,10 +83,20 @@ A run filtered by file, `-t`, `--tag` or a shard prints its coverage marked as p
 | A call to a stub that no registered route (or recording, or `autoReply`) answers: the scenario fails with the closest route and why it differed. | A call the app should have made and didn't, unless a route is registered and `strictStubs` is on (or `toHaveReceived` is asserted). |
 | With `strictStubs`, a registered route the app never called. | Calls to hosts no stub covers, unless `offline: true` refuses them. A client that ignores proxy settings goes around `hosts` and `offline`. |
 
+## `slicetest session` reports
+
+A request's report is a record of what happened while that request ran, not a verdict: nothing in it passes or fails.
+
+**Shows:** the response; rows inserted, updated and deleted in the tables slicetest resets (the same set and `db.ignoreChanges` as `db.changes()`); every call the app made to a stub during the request, with the closest route for one no route answered; OpenAPI mismatches of the response and of stub traffic; the SQL the app sent through the `db.queries` proxy; mail; hosts reached without a stub; what the app and services printed; a process that exited.
+
+**Doesn't show:** effects the app finishes after it answered, unless `app.idle` says when it is done (the report waits for it, up to 30 s, and says when it gave up); writes to tables slicetest doesn't reset (`db.keep`, other schemas) or outside the database (files, caches, Redis); calls that bypass the proxy settings, when `hosts` intercepts; whether the response or the rows are *right*. Requests are handled one at a time, so a report doesn't include another request's effects, but anything the app does on its own in that interval (a timer, a queue consumer) is included.
+
+**`session save`:** the scenario's expectations are the answers the app gave. A mistake the report showed and nobody fixed is saved as the expected behaviour. Review the file as you would generated code: compare each `expect`, `received` and `changes` with the requirement and tighten them (exact rows, the stub call's body), then run it.
+
 ## Tests written by an AI agent
 
 An agent that misreads a requirement tends to misread it in the code and in the test, and the test passes. Contract checks and snapshots don't catch that: they compare the app with the spec and with itself. Before merging generated scenarios:
 
 - Review the expected values against the acceptance criteria, not against the app's output.
-- Treat snapshot updates (`-u`) and `gen` / `record` output as code changes to be reviewed.
+- Treat snapshot updates (`-u`) and `gen` / `record` / `session save` output as code changes to be reviewed.
 - Prefer assertions on what the requirement states (`db.changes()` with the exact rows, `toHaveReceived` with the exact payload) over `toMatchSnapshot` alone.

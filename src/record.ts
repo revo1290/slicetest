@@ -39,7 +39,21 @@ export interface Exchange {
   status: number;
   responseType?: string;
   response: string;
+  /** Sent with the request and kept in the step (`session request --header`). */
+  headers?: Record<string, string>;
+  /** `auth:` of the step: a token from the `auth` issuer, with these claims. */
+  auth?: true | Record<string, unknown>;
 }
+
+/** A step that arranged something (`session stub`, `session make`), kept in its place among the requests. */
+export interface Arranged {
+  step: Record<string, unknown>;
+  /** What the step produced, by capture path (`row.id`): offered as captures when a later request uses the value. */
+  values?: Record<string, unknown>;
+}
+
+export type Entry = Exchange | Arranged;
+const arranged = (e: Entry): e is Arranged => "step" in e;
 
 /** Requests a browser makes on its own, not part of what the scenario is about. */
 const ASSET = /\.(ico|png|jpe?g|gif|webp|avif|svg|css|js|mjs|map|woff2?|ttf|eot)(\?|$)/i;
@@ -114,12 +128,14 @@ export interface Summary {
 }
 
 /** The recorded session as a YAML scenario, with a comment header of what to review. */
-export function buildScenario(exchanges: Exchange[], calls: Record<string, RecordedCall[]>, changes: Changes, { name = "recorded session", now = new Date() } = {}) {
-  const kept = exchanges.filter((x) => !ASSET.test(x.path));
+export function buildScenario(entries: Entry[], calls: Record<string, RecordedCall[]>, changes: Changes, { name = "recorded session", now = new Date(), tool = "record" as "record" | "session" } = {}) {
+  const exchanges = entries.filter((e): e is Exchange => !arranged(e));
+  const kept = entries.filter((e) => arranged(e) || !ASSET.test(e.path));
   const steps: Record<string, unknown>[] = [];
   const notes: string[] = [];
 
-  // Stubs first: the answers the services gave, so the replay doesn't need them.
+  // Stubs first: the answers the services gave, so the replay doesn't need them. A call a route of the
+  // session answered is already a `stub` step of its own.
   const unanswered: string[] = [];
   let stubRoutes = 0;
   for (const [stub, list] of Object.entries(calls)) {
@@ -129,6 +145,7 @@ export function buildScenario(exchanges: Exchange[], calls: Record<string, Recor
         unanswered.push(`${stub}: ${c.method} ${c.path}`);
         continue;
       }
+      if (c.matched && !c.fallback) continue;
       const key = `${c.method} ${c.path}`;
       groups.set(key, [...(groups.get(key) ?? []), c]);
     }
@@ -139,19 +156,38 @@ export function buildScenario(exchanges: Exchange[], calls: Record<string, Recor
       stubRoutes++;
     }
   }
-  if (unanswered.length) notes.push(`These calls got no answer while recording (register a route, or give the stub an upstream / autoReply): ${unanswered.join(", ")}`);
+  if (unanswered.length) notes.push(`These calls got no answer while ${tool === "record" ? "recording" : "the session ran"} (register a route, or give the stub an upstream / autoReply): ${unanswered.join(", ")}`);
 
-  // Values from earlier responses that later requests use (ids in paths, tokens in bodies) become captures.
+  // Values from earlier responses (and made rows) that later requests use (ids in paths, tokens in bodies) become captures.
   const captured = new Map<string, string>();
-  kept.forEach((x, i) => {
-    let reqPath = x.path;
-    let reqBody = x.body;
-    for (const [value, variable] of captured) {
-      reqPath = reqPath.split(value).join(`{{${variable}}}`);
-      reqBody = reqBody.split(value).join(`{{${variable}}}`);
+  const offerCaptures = (i: number, values: [path: string, key: string, value: unknown][]) => {
+    const later = kept.slice(i + 1).map((y) => (arranged(y) ? JSON.stringify(y.step) : `${y.path}\n${y.body}`)).join("\n");
+    const capture: Record<string, string> = {};
+    for (const [from, key, value] of values) {
+      if ((typeof value !== "string" && typeof value !== "number") || String(value).length < 3 || !later.includes(String(value))) continue;
+      let variable = key.replace(/\W/g, "_");
+      while ([...captured.values()].includes(variable)) variable += "_";
+      capture[variable] = from;
+      captured.set(String(value), variable);
     }
-    const [method, pathOnly] = [x.method, reqPath];
-    const step: Record<string, unknown> = { request: `${method} ${pathOnly}` };
+    return Object.keys(capture).length ? capture : undefined;
+  };
+  const substitute = (text: string) => {
+    for (const [value, variable] of captured) text = text.split(value).join(`{{${variable}}}`);
+    return text;
+  };
+  kept.forEach((x, i) => {
+    if (arranged(x)) {
+      const step = JSON.parse(substitute(JSON.stringify(x.step))) as Record<string, unknown>;
+      const capture = offerCaptures(i, Object.entries(x.values ?? {}).map(([from, value]) => [from, from.split(".").pop()!, value]));
+      steps.push(capture ? { ...step, capture } : step);
+      return;
+    }
+    const reqPath = substitute(x.path);
+    const reqBody = substitute(x.body);
+    const step: Record<string, unknown> = { request: `${x.method} ${reqPath}` };
+    if (x.headers && Object.keys(x.headers).length) step.headers = x.headers;
+    if (x.auth) step.auth = x.auth;
     if (x.body) {
       if (/json/i.test(x.contentType ?? "")) step.json = parse(reqBody, "application/json");
       // Nested and repeated fields survive: `form:` is encoded back the same way on replay.
@@ -166,16 +202,8 @@ export function buildScenario(exchanges: Exchange[], calls: Record<string, Recor
 
     // Capture top-level values that show up again later.
     if (json && typeof json === "object" && !Array.isArray(json)) {
-      const later = kept.slice(i + 1).map((y) => `${y.path}\n${y.body}`).join("\n");
-      const capture: Record<string, string> = {};
-      for (const [key, value] of Object.entries(json as Record<string, unknown>)) {
-        if ((typeof value !== "string" && typeof value !== "number") || String(value).length < 3 || !later.includes(String(value))) continue;
-        let variable = key.replace(/\W/g, "_");
-        while ([...captured.values()].includes(variable)) variable += "_";
-        capture[variable] = `json.${key}`;
-        captured.set(String(value), variable);
-      }
-      if (Object.keys(capture).length) step.capture = capture;
+      const capture = offerCaptures(i, Object.entries(json as Record<string, unknown>).map(([key, value]) => [`json.${key}`, key, value]));
+      if (capture) step.capture = capture;
     }
     steps.push(step);
   });
@@ -195,12 +223,16 @@ export function buildScenario(exchanges: Exchange[], calls: Record<string, Recor
   );
   steps.push({ changes: counts });
 
-  const skipped = exchanges.length - kept.length;
+  const requests = kept.filter((e) => !arranged(e)).length;
+  const skipped = exchanges.length - requests;
   if (skipped) notes.push(`${skipped} request(s) for static files (scripts, styles, images) were left out.`);
-  if (kept.length === 0) notes.push("No requests to the app were recorded; send them to the proxy URL printed when recording started.");
+  if (requests === 0) notes.push(tool === "record" ? "No requests to the app were recorded; send them to the proxy URL printed when recording started." : "No requests were sent since the session started or was last reset.");
   const header = [
-    `# Recorded with \`npx slicetest record\` on ${now.toISOString().slice(0, 10)}. Review it before committing:`,
+    tool === "record"
+      ? `# Recorded with \`npx slicetest record\` on ${now.toISOString().slice(0, 10)}. Review it before committing:`
+      : `# Saved with \`npx slicetest session save\` on ${now.toISOString().slice(0, 10)}. Review it before committing:`,
     "# - give the scenario a name that says what it checks, and split it if it checks several things;",
+    "# - the expectations are what the app answered, not what it should answer: check each one;",
     "# - dates and UUIDs in responses are matched by type only, and `changes` only counts rows;",
     "#   tighten what matters (see https://github.com/revo1290/slicetest#yaml-scenarios).",
     ...notes.map((n) => `# - ${n}`),
@@ -208,7 +240,7 @@ export function buildScenario(exchanges: Exchange[], calls: Record<string, Recor
     "",
   ].join("\n");
   const yaml = header + stringify({ scenarios: [{ name, steps }] }, { lineWidth: 0 });
-  const summary: Summary = { requests: kept.length, skippedAssets: skipped, stubs: stubRoutes, tables, unanswered };
+  const summary: Summary = { requests, skippedAssets: skipped, stubs: stubRoutes, tables, unanswered };
   return { yaml, summary };
 }
 

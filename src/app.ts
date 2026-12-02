@@ -283,6 +283,12 @@ onProcessExit(() => {
 });
 
 /** Windows: terminate the shell and everything it started. Synchronous so it also works on process exit. */
+/** End a detached process and everything it started: its process group on POSIX, its tree on Windows. */
+export function killProcessTree(pid: number) {
+  if (WINDOWS) killTree(pid);
+  else killGroup(pid, "SIGKILL");
+}
+
 function killTree(pid: number) {
   spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }

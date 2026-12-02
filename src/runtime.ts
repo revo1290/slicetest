@@ -18,6 +18,7 @@ import { NEON_DOMAIN, NeonEndpoint, neonUrl } from "./neon.js";
 import { appSpecFile, OpenApiSpec } from "./openapi.js";
 import { QueryLog } from "./query-log.js";
 import { Recorder } from "./recording.js";
+import type { RequestReport } from "./session-report.js";
 import { Stub, type RecordedCall } from "./stub.js";
 import { buildTrace, mask, type MaskOptions, type Trace } from "./trace.js";
 
@@ -41,6 +42,18 @@ export interface ScenarioContext {
   mail: Mailbox;
   /** The OpenID Connect issuer the app trusts: `auth.token(claims)`. Needs `auth` in the config. */
   auth: Issuer;
+}
+
+/** Where the scenario's records stood at one moment, for `since()`. */
+export interface RuntimeMark {
+  calls: Map<string, number>;
+  errors: Map<string, number>;
+  contract: number;
+  logs: Map<App, number>;
+  queries?: number;
+  mail: number;
+  passed: Set<string>;
+  blocked: Set<string>;
 }
 
 /** Everything one test file needs: its own database, stub servers and app process. */
@@ -498,6 +511,108 @@ export class Runtime {
       sections.push(out ? `service ${name} output during this scenario:\n${out}` : `service ${name} output during this scenario: (none)`);
     }
     return sections.join("\n\n");
+  }
+
+  /** For `slicetest session`: a point to report from with `since()`. */
+  mark(): RuntimeMark {
+    return {
+      calls: new Map([...this.stubs].map(([n, s]) => [n, s.calls().length])),
+      errors: new Map([...this.stubs].map(([n, s]) => [n, s.handlerErrors().length])),
+      contract: this.#contract.length,
+      logs: new Map(this.#processes().map((p) => [p, p.mark()])),
+      queries: this.queryLog?.mark(),
+      mail: this.mailbox?.messages().length ?? 0,
+      passed: new Set(this.interceptor?.passedThrough),
+      blocked: new Set(this.interceptor?.blocked),
+    };
+  }
+
+  /** What happened since `mark`: the parts of `diagnostics()`, for one session request. */
+  since(mark: RuntimeMark): Omit<RequestReport, "request" | "response" | "error" | "notes" | "changes" | "busy"> {
+    const stubCalls: RequestReport["stubCalls"] = [];
+    const stubErrors: string[] = [];
+    const contract = this.#contract.slice(mark.contract).map((c) => `app: ${c}`);
+    for (const [name, stub] of this.stubs) {
+      const spec = this.specs.stubs.get(name);
+      for (const c of stub.calls().slice(mark.calls.get(name) ?? 0)) {
+        const body = c.body ? (c.body.length > 300 ? `${c.body.slice(0, 300)}…` : c.body) : undefined;
+        stubCalls.push({
+          stub: name,
+          method: c.method,
+          path: c.path,
+          ...(c.query.size ? { query: String(c.query) } : {}),
+          // An unmatched call is answered 501 without being recorded as a response.
+          ...(c.response ? { status: c.response.status } : !c.matched ? { status: 501 } : {}),
+          matched: c.matched,
+          ...(c.fallback ? { fallback: true } : {}),
+          ...(c.fault ? { fault: c.fault } : {}),
+          ...(!c.matched && stub.explain(c) ? { explain: stub.explain(c) } : {}),
+          ...(body ? { body } : {}),
+        });
+        if (spec) {
+          try {
+            contract.push(...this.#checkStubCall(name, spec, c));
+          } catch (e) {
+            contract.push(`app → ${name}: ${c.method} ${c.path}: couldn't check against ${spec.file}: ${(e as Error).message}`);
+          }
+        }
+      }
+      for (const { call, error } of stub.handlerErrors().slice(mark.errors.get(name) ?? 0)) {
+        stubErrors.push(`  ${name}: ${call.method} ${call.path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const queries = this.queryLog?.queries(mark.queries);
+    const logsOf = (p: App) => (mark.logs.has(p) ? p.logs(mark.logs.get(p)) : p.logs());
+    return {
+      stubCalls,
+      stubErrors,
+      contract: [...new Set(contract)],
+      ...(queries ? { sql: { count: queries.length, shapes: queries.shapes().slice(0, 10) } } : {}),
+      mail: (this.mailbox?.messages() ?? []).slice(mark.mail).map((m) => ({ from: m.from, to: m.to, subject: m.subject })),
+      unstubbedHosts: [...(this.interceptor?.passedThrough ?? [])].filter((h) => !mark.passed.has(h)),
+      blockedHosts: [...(this.interceptor?.blocked ?? [])].filter((h) => !mark.blocked.has(h)),
+      exits: this.#processes().flatMap((p) => (p.exited ? [`${p.label} exited (code ${p.exited.code}, signal ${p.exited.signal}); it is restarted before the next request`] : [])),
+      output: { app: logsOf(this.app), services: Object.fromEntries([...this.services].map(([n, s]) => [n, logsOf(s)])) },
+    };
+  }
+
+  /**
+   * For `slicetest session`: wait until the processes have finished what the last request started.
+   * Returns why they may not have (`idle` didn't answer in time), or undefined.
+   */
+  async settle(ms: number) {
+    await Promise.all(this.#processes().map((p) => p.settle()));
+    try {
+      await this.#waitIdle(Date.now() + ms);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return undefined;
+  }
+
+  /**
+   * For `slicetest session`: start the app and services again (`exited`: only those that exited), on the
+   * ports they had, so the http client and URLs handed to other processes stay valid. Returns their labels.
+   */
+  restart(which: "all" | "exited") {
+    return this.#serial(async () => {
+      const services = [...this.services].filter(([, s]) => which === "all" || s.exited);
+      const app = which === "all" || !!this.app.exited;
+      if (app) await this.app.stop();
+      for (const [, service] of [...services].reverse()) await service.stop();
+      const restarted: App[] = [];
+      for (const [name, old] of services) {
+        const started = await App.start(this.opts.services[name]!, this.opts.root, this.vars, `service.${name}`, old.port);
+        this.services.set(name, started);
+        restarted.push(started);
+      }
+      if (app) {
+        this.app = await App.start(this.opts.app, this.opts.root, this.vars, "app", this.app.port);
+        restarted.push(this.app);
+      }
+      for (const p of restarted) p.beginScenario();
+      return restarted.map((p) => p.label);
+    });
   }
 
   /** Hand the coverage and recordings gathered so far to the run (merged when it ends). */

@@ -1,0 +1,13 @@
+# `slicetest session` (test/session.test.ts): an app with the mistakes a session should show.
+app:
+  command: node app.mjs
+  build: node --version
+  env:
+    PORT: "{{app.port}}"
+    DATABASE_URL: "{{db.url}}"
+    SLACK_URL: "{{stub.slack}}"
+  ready: { path: /health }
+db:
+  migrate: { sql: schema.sql }
+  queries: true
+stubs: [slack]

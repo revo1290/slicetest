@@ -76,6 +76,7 @@ npx slicetest --failed     # or: run only what failed last time
 - **Whole-scenario snapshots.** `expect(await trace()).toMatchSnapshot()` pins the responses, the outbound calls and the database changes in one reviewable file, with dates and UUIDs masked.
 - **Record the real service once, replay offline.** Point a stub at the real API with `SLICETEST_RECORD=1`, or import a HAR file saved from the browser, commit the YAML it writes, and later runs are offline and deterministic. A replay is the service as it was when recorded: re-record now and then to notice changes.
 - **OpenAPI coverage** of your own API: which documented responses (operation and status) some scenario produced, across all scenarios. It isn't code or business-rule coverage. `slicetest gen --uncovered` scaffolds scenarios for what's missing.
+- **See what a change did before writing the test.** `npx slicetest session` keeps the app, database and stubs running; each `session request` reports the response, the rows written, the stub calls, the SQL and the app's output for that request alone, and `session save` turns the requests into a scenario.
 - **Record instead of write.** `npx slicetest record` puts a proxy in front of the app: click through a flow, press Enter, and get a replayable YAML scenario with the stubs' answers, the responses, captured ids and the database changes.
 - **Readable in CI.** On GitHub Actions, failing YAML steps are annotated in the pull request on the line that failed, and the job summary shows the OpenAPI coverage table and a sequence diagram of each failed scenario.
 - **Diagrams regenerated from each run.** `--diagrams docs/flows` writes a Mermaid sequence diagram of every scenario (app, stubs, mail, database), regenerated from what really happened on each run.
@@ -1037,6 +1038,52 @@ Point a browser, curl, Postman or a mobile build at the proxy URL and go through
 
 Requests for scripts, styles and images are left out. The file starts with a comment of what to review: it is a starting point, and the assertions that matter to you are yours to tighten. `--out` names the file, `--port` fixes the proxy's port.
 
+### Try a change against the running app: `npx slicetest session`
+
+While you (or a coding agent) are still writing an endpoint, `session` shows what a request actually did, without writing a scenario first. It starts the database, the stubs, `services` and the app the way a run does (with Docker, or PostgreSQL installed on the machine), keeps them running, and returns once the app is ready. Each request then reports what happened while it ran. Say the handler just written for `POST /polls` also writes a vote and posts to Slack twice:
+
+```
+$ npx slicetest session start
+Session running. The app is at http://127.0.0.1:41377.
+$ npx slicetest session stub slack POST /hook --status 200 --body ok
+$ npx slicetest session request POST /polls --json '{"title":"Dogs or cats?","a":"Dogs","b":"Cats"}'
+POST /polls → 201 (14ms)  {"id":2}
+  content-type: application/json
+
+database changes:
+  polls: 1 inserted
+    + {"id":2,"title":"Dogs or cats?","option_a":"Dogs","option_b":"Cats"}
+  votes: 1 inserted
+    + {"id":1,"poll_id":2,"choice":"a"}
+
+stub calls:
+  slack: POST /hook → 200
+  slack: POST /hook → 200
+
+SQL (4 statements, most frequent first):
+  …
+
+app output: (none)
+```
+
+Here the stray `votes` row and the second Slack call are visible before any test exists. The report has the response, and for that request only: database changes, stub calls (one no route answered comes with the closest route and the first difference), OpenAPI mismatches, the SQL with `db.queries`, mail, calls to hosts no stub intercepts, the app's and services' output, and a process that exited. With `app.idle` it waits for the app's background work first. `--format json` gives the same as JSON.
+
+```sh
+npx slicetest session request GET /polls/2 -H 'Accept-Language: ja'   # also --form, --body, --auth [--claims '{"sub":"u1"}']
+npx slicetest session make polls '{"title":"Tea?"}'                  # a row that fits the schema (--count n)
+npx slicetest session db votes --where '{"poll_id":2}'               # or --sql 'select …'
+npx slicetest session reset                                          # database back to the seed, stubs and cookies cleared
+npx slicetest session save polls-create                              # the steps since start / reset → scenarios/polls-create.scenario.yaml
+npx slicetest session stop
+npx slicetest polls-create                                           # from then on, an ordinary scenario
+```
+
+When the app's source changes (by the same rules as `--watch`), the next request runs `app.build`, restarts the app and services and says so; an app that exited is started again too. A change to the migrations or the config needs `session stop` and `start`, and the report says that instead. Cookies the app sets are kept from request to request.
+
+`save` writes the `stub` and `make` steps and the requests in the order they ran, the status and body each request got as its expectation (dates and UUIDs loosened, as `record` does), a `capture` for any value a later request reuses, the calls the app made to stubs, and the rows written per table. Those expectations are what the app answered, not what it should answer: review them before committing. `--out` names the file, `--force` overwrites it.
+
+One session runs per project; its address is in `node_modules/.cache/slicetest/session.json` and its output in `session.log` next to it. The control URL listens on `127.0.0.1` only and takes a random token from that file.
+
 ### On GitHub Actions
 
 Nothing to configure. When `GITHUB_ACTIONS` is set, a failing YAML step is annotated on its own line of the `.scenario.yaml` file in the pull request (Vitest already does this for TypeScript tests), and the job summary gets a table of the failed steps and the OpenAPI coverage table, with ✅ / ❌ per documented response. A coverage below `minCoverage` is annotated on the spec file.
@@ -1145,14 +1192,38 @@ app:
 
 ```sh
 npm test            # unit tests + both example apps
-npm run test:dist   # the built package, and the CLI with examples/slicetest.config.yaml
+npm run test:dist   # the built package, and the CLI (record, session, mcp) with examples/slicetest.config.yaml
 npm run test:spring # the same scenarios against the Spring Boot app (needs JDK 21 and Maven)
+node dist/cli.js --config examples/slicetest.python.config.yaml   # the YAML scenarios against the Python app (needs its .venv)
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains; name the ones you have: `npm run test:stacks -- django-stock go`)
 ```
 
 ## Using a coding agent
 
-[`.claude/skills/slicetest-write-tests`](.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) how to write slicetest scenarios. Copy it into your project's `.claude/skills/`. Contributors: see [`AGENTS.md`](AGENTS.md).
+An agent that changes a backend can check the change the way it would check a web page in a browser: run it and look at what happened. The loop is [`npx slicetest session`](#try-a-change-against-the-running-app-npx-slicetest-session):
+
+1. `session start` once; the app, database and stubs keep running (no Docker needed where PostgreSQL is installed).
+2. `session request POST /polls --json '…'` and read the whole report: the response, the rows written, the stub calls, the SQL, the app's output. A stray row in another table, a service called twice or `×20` on one query shape shows there before any test is written.
+3. Fix the code and send the request again: the session restarts the app on its own when the source changes.
+4. `session save <name>`, review the expectations against the requirement, and run `npx slicetest <name>`.
+
+The checks come from outside the app, so an agent can't pass them by mocking the app's internals. They don't say whether the expected values are right, though: [what a report shows and doesn't](docs/guarantees.md#slicetest-session-reports).
+
+[`examples/agent-loop`](examples/agent-loop/README.md) runs that loop on a mistaken change (a stray vote and a second Slack call) and measures one check by a session request against one by a run, for the Node, Python and Spring apps, with Docker and without.
+
+**Skill.** [`.claude/skills/slicetest-write-tests`](.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) the session loop and how to write scenarios. Copy it into your project's `.claude/skills/`. A CLI and a skill cost an agent fewer tokens than an MCP server's tool definitions, so this is the main way in.
+
+**MCP.** `npx slicetest mcp` serves the same commands as MCP tools over stdio: `session_start`, `session_request`, `session_stub`, `session_make`, `session_db`, `session_reset`, `session_save`, `session_status` and `session_stop`. They run the same code as the CLI and return the same text (`format: "json"` for structured data). It needs the MCP SDK, an optional peer dependency:
+
+```sh
+npm i -D @modelcontextprotocol/sdk
+claude mcp add slicetest -- npx slicetest mcp                  # Claude Code, from the project's directory
+claude mcp add slicetest -- npx slicetest mcp --config api/slicetest.config.yaml
+```
+
+Clients configured with JSON take `{ "mcpServers": { "slicetest": { "command": "npx", "args": ["slicetest", "mcp"] } } }`. The server finds `slicetest.config.yaml` in the directory the client starts it in, or `--config`. MCP clients may start a server with only a few of their environment variables (the SDK's own client passes `PATH`, `HOME` and a handful more), so give `SLICETEST_DB_SERVER`, `SLICETEST_DATABASE_URL` and the like in the client's `env` setting (`claude mcp add -e SLICETEST_DB_SERVER=local slicetest -- npx slicetest mcp`), or put them in the config (`db.server`, `db.url`).
+
+Contributors: see [`AGENTS.md`](AGENTS.md).
 
 ## Feedback and contributing
 
