@@ -51,3 +51,17 @@ scenario("db.queries records the app's statements through the MySQL protocol", a
   expect(queries.some((q) => /^INSERT INTO posts/i.test(q.sql.trim()))).toBe(true);
   expect((await db.queries()).length).toBeGreaterThanOrEqual(queries.length);
 });
+
+scenario("db.readOnly runs one reading query and nothing else", async ({ db }) => {
+  await db.make("categories", {}).catch(() => {});
+  const before = await db.count("categories");
+  for (const sql of ["DELETE FROM categories", "SELECT 1; COMMIT; DELETE FROM categories", "WITH a AS (SELECT 1) DELETE FROM categories", "SELECT 1 INTO OUTFILE '/tmp/x'",
+    // MySQL runs what an executable comment holds: DDL would end the read-only transaction.
+    "/*!CREATE TABLE ro_bypass AS */ SELECT 1",
+    "SELECT 1 INTO/**/OUTFILE '/var/lib/mysql-files/ro_bypass'",
+  ]) {
+    await expect(db.readOnly(sql), sql).rejects.toThrow();
+  }
+  expect(await db.readOnly("SELECT count(*) AS n FROM categories")).toEqual([{ n: before }]);
+  expect(await db.query("SHOW TABLES LIKE 'ro_bypass'")).toEqual([]);
+});

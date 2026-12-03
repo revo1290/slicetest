@@ -103,6 +103,16 @@ export class SqliteDriver implements Driver {
     return stmt.columns().length === 0 ? (stmt.run(...values), []) : (stmt.all(...values).map((r) => ({ ...r })) as T[]);
   }
 
+  async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
+    // `prepare` compiles the first statement only, so a following one never runs.
+    this.db.exec("PRAGMA query_only = ON");
+    try {
+      return await this.query<T>(sql);
+    } finally {
+      this.db.exec("PRAGMA query_only = OFF");
+    }
+  }
+
   async queryAll(sqls: string[]): Promise<Row[][]> {
     return Promise.all(sqls.map((s) => this.query(s)));
   }

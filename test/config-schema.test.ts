@@ -5,6 +5,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, NETWORK_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../src/config.js";
+import { REDACT_KEYS } from "../src/redact.js";
 
 const root = path.join(import.meta.dirname, "..");
 const schema = JSON.parse(readFileSync(path.join(root, "schema/config.schema.json"), "utf8"));
@@ -23,6 +24,7 @@ test("the schema lists the keys config.ts accepts", () => {
   expect(Object.keys(p.stubs.items.oneOf[1].properties.grpc.properties).sort()).toEqual([...PROTO_KEYS].sort());
   expect(Object.keys(p.grpc.properties).sort()).toEqual([...GRPC_KEYS].sort());
   expect(Object.keys(p.network.properties).sort()).toEqual([...NETWORK_KEYS].sort());
+  expect(Object.keys(p.redact.oneOf[1].properties).sort()).toEqual([...REDACT_KEYS].sort());
 });
 
 test.each(["examples/slicetest.config.yaml", "examples/slicetest.spring.config.yaml"])("%s matches the schema", (file) => {
@@ -57,6 +59,7 @@ http: { headers: { accept: application/json }, timeout: 5000, follow: true }
 grpc: { proto: protos/orders.proto, include: [protos], separatePort: true, minCoverage: 50 }
 mail: true
 offline: true
+redact: { keys: [pin], headers: [x-internal], columns: [users.email, "*.ssn"], patterns: ['sk_[a-z]+'], defaults: true }
 network: { proxy: "http://user:pw@proxy.corp:8080", noProxy: [.corp.example, 10.0.0.0/8], ca: [certs/corp-root.pem] }
 strictStubs: true
 workers: 2

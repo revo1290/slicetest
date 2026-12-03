@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { ResolvedOptions } from "./config.js";
-import { buildScenario, loosen, type Entry, type Exchange } from "./record.js";
+import { buildScenario, lookupJson, loosen, type Entry, type Exchange } from "./record.js";
 import type { GrpcStatus } from "./grpc.js";
 import type { Runtime } from "./runtime.js";
-import type { RequestReport } from "./session-report.js";
+import { redactReport, type RequestReport } from "./session-report.js";
 import { classifyChange, gitIgnored, restartInputs, sourceTimes } from "./watch.js";
 
 /**
@@ -37,6 +37,7 @@ class SessionError extends Error {}
 
 export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup: SessionSetup) {
   const ctx = runtime.context();
+  const redactor = runtime.redactor;
   let entries: Entry[] = [];
   const source = new SourceChanges(opts, setup.configFile ? [setup.configFile] : []);
   await source.start();
@@ -71,7 +72,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       }
     }
     Object.assign(report, runtime.since(mark));
-    return report;
+    return redactReport(report, redactor);
   };
 
   /** `request gRPC package.Service/Method`: `json` is the message, `headers` the metadata. */
@@ -85,7 +86,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       const streams = ctx.grpc.proto.method(method)?.serverStreaming;
       const expect = {
         ...(res.status !== "OK" ? { status: res.status } : {}),
-        ...(streams ? { messages: loosen(res.messages) } : res.message !== undefined ? { message: loosen(res.message) } : {}),
+        ...(streams ? { messages: redactor.expectation(loosen(res.messages)) } : res.message !== undefined ? { message: redactor.expectation(loosen(res.message)) } : {}),
       };
       const values = Object.fromEntries(Object.entries((res.message ?? {}) as Record<string, unknown>).map(([k, v]) => [`message.${k}`, v]));
       entries.push({ step: { grpc: method, ...(p.json !== undefined ? { message: p.json } : {}), ...(p.headers && Object.keys(p.headers).length ? { metadata: p.headers } : {}), ...(Object.keys(expect).length ? { expect } : {}) }, values });
@@ -111,7 +112,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
     }
     const saved = failing ? { fail: metadata ? { status, metadata } : status } : { reply: answer };
     entries.push({ step: { stub: name, grpc: m.key, ...saved, ...(times !== undefined ? { times } : {}) } });
-    return { stub: name, routes: stub.describeRoutes() };
+    return { stub: name, routes: stub.describeRoutes().map((r) => redactor.text(r)) };
   };
 
   const actions: Record<string, (p: Record<string, any>) => Promise<unknown>> = {
@@ -119,16 +120,20 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       return { url, app: runtime.app.url, stubs: Object.fromEntries([...runtime.stubs].map(([n, s]) => [n, s.url])), steps: entries.length };
     },
 
-    async request(p) {
+    async request(raw) {
+      const method0 = String(raw.method ?? "GET").toUpperCase();
+      // Shown as asked, before references are filled in: the report never holds what they stand for.
+      const asked = String(raw.path ?? "/");
+      const p = references(raw, entries);
       const method = String(p.method ?? "GET").toUpperCase();
       const target = String(p.path ?? "/");
-      const report: RequestReport = { request: { method: method === "GRPC" ? "gRPC" : method, path: target }, notes: [], changes: {}, stubCalls: [], stubErrors: [], contract: [], mail: [], unstubbedHosts: [], blockedHosts: [], exits: [], output: { app: "", services: {} } };
+      const report: RequestReport = { request: { method: method0 === "GRPC" ? "gRPC" : method0, path: asked }, notes: [], changes: {}, stubCalls: [], stubErrors: [], contract: [], mail: [], unstubbedHosts: [], blockedHosts: [], exits: [], output: { app: "", services: {} } };
       const { notes, error } = await refresh();
       report.notes = notes;
-      if (error) return { ...report, error };
+      if (error) return redactReport({ ...report, error }, redactor);
       if (method === "GRPC") return grpcRequest(p, target, report);
 
-      const headers: Record<string, string> = { ...(p.headers ?? {}) };
+      const headers: Record<string, string> = Object.fromEntries(Object.entries(p.headers ?? {}).map(([k, v]) => [k, String(v)]));
       if (p.auth) Object.assign(headers, ctx.auth.header(p.auth === true ? {} : p.auth));
       let body: unknown;
       let contentType: string | undefined;
@@ -179,7 +184,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       builder.reply(status, body, headers);
       const reply = { status, ...(headers ? { headers } : {}), ...(body !== undefined ? { body } : {}) };
       entries.push({ step: { stub: name, on: `${method.toUpperCase()} ${route}`, reply, ...(times !== undefined ? { times } : {}) } });
-      return { stub: name, routes: ctx.stub(name).describeRoutes() };
+      return { stub: name, routes: ctx.stub(name).describeRoutes().map((r) => redactor.text(r)) };
     },
 
     async make(p) {
@@ -189,13 +194,17 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       const made = Array.isArray(rows) ? await Promise.all(rows.map((r) => ctx.db.make(table, r))) : await ctx.db.makeMany(table, count ?? 1, rows ?? {});
       const values = Object.fromEntries(Object.entries(made[0] ?? {}).map(([k, v]) => [`row.${k}`, v]));
       entries.push({ step: { make: table, ...(rows && (Array.isArray(rows) || Object.keys(rows).length) ? { rows } : {}), ...(count !== undefined ? { count } : {}) }, values });
-      return { rows: made };
+      return { rows: made.map((r) => redactor.row(table, r)) };
     },
 
     async db(p) {
-      if (p.sql) return { rows: await ctx.db.query(String(p.sql), p.params ?? []) };
+      if (p.sql) {
+        const found = p.readOnly ? await ctx.db.readOnly(String(p.sql)).catch((e: Error) => Promise.reject(new SessionError(e.message))) : await ctx.db.query(String(p.sql), p.params ?? []);
+        return { rows: found.map((r) => redactor.row(undefined, r)) };
+      }
       if (!p.table) throw new SessionError("db needs a table or --sql: session db polls, session db --sql 'select count(*) from polls'");
-      return { rows: await ctx.db.rows(String(p.table), p.where ?? {}, { ...(p.limit !== undefined ? { limit: Number(p.limit) } : {}) }) };
+      const rows = await ctx.db.rows(String(p.table), p.where ?? {}, { ...(p.limit !== undefined ? { limit: Number(p.limit) } : {}) });
+      return { rows: rows.map((r) => redactor.row(String(p.table), r)) };
     },
 
     async reset() {
@@ -208,6 +217,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
       const name = String(p.name ?? "");
       if (!name) throw new SessionError("save needs a name: session save polls-create");
       const file = path.resolve(opts.root, p.out ?? path.join("scenarios", `${name}.scenario.yaml`));
+      if (p.confine) await confined(opts.root, file);
       if (existsSync(file) && !p.force) throw new SessionError(`${path.relative(process.cwd(), file)} already exists. Pass --force to overwrite it, or another name.`);
       const calls = Object.fromEntries([...runtime.stubs].map(([n, s]) => [n, s.calls()]));
       const changes = opts.db.none ? {} : await ctx.db.changesSinceStart();
@@ -245,7 +255,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
     try {
       reply(200, await result);
     } catch (e) {
-      reply(e instanceof SessionError ? 400 : 500, { error: (e as Error).message });
+      reply(e instanceof SessionError ? 400 : 500, { error: redactor.text((e as Error).message) });
     }
   });
   await new Promise<void>((resolve, reject) => {
@@ -258,6 +268,59 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
   await queue;
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+
+/** Refuses a file that isn't a `*.scenario.yaml` inside the project, links followed: for callers that aren't the user. */
+async function confined(root: string, file: string) {
+  const refuse = (why: string) => {
+    throw new SessionError(`save writes only a *.scenario.yaml inside ${root}; ${file} ${why}. The CLI (npx slicetest session save --out <file>) writes anywhere.`);
+  };
+  if (!/\.scenario\.ya?ml$/.test(file)) refuse("isn't one");
+  let existing = file;
+  const rest: string[] = [];
+  // The second test ends the walk at a drive that doesn't exist (Windows).
+  while (!(await lstat(existing).catch(() => undefined)) && existing !== path.dirname(existing)) {
+    rest.unshift(path.basename(existing));
+    existing = path.dirname(existing);
+  }
+  // A link that leads nowhere would be written through.
+  const real = await realpath(existing).catch(() => refuse("is a broken link"));
+  const inside = path.relative(await realpath(root), path.join(real, ...rest));
+  if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) refuse("is outside it");
+}
+
+const REFERENCE = /\{\{\s*last\.(json(?:\.[\w-]+)*)\s*\}\}/g;
+
+/**
+ * `{{last.json.<path>}}` in a request: that value of the latest response that has it. A token the app
+ * issued is used without being shown, and `save` writes it as a capture instead of its value.
+ */
+function references<T>(value: T, entries: Entry[]): T {
+  const find = (where: string) => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]!;
+      if ("step" in entry) continue;
+      const found = lookupJson(entry.response, where);
+      if (found === undefined) continue;
+      if (!entry.refs?.includes(where)) (entry.refs ??= []).push(where);
+      return found;
+    }
+    throw new SessionError(`no earlier response has ${where}, so {{last.${where}}} can't be filled in`);
+  };
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") {
+      const whole = v.match(new RegExp(`^${REFERENCE.source}$`));
+      if (whole) return find(whole[1]!);
+      return v.replace(REFERENCE, (_, where: string) => {
+        const found = find(where);
+        return typeof found === "object" ? JSON.stringify(found) : String(found);
+      });
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(value) as T;
 }
 
 function named(files: string[]) {

@@ -1,3 +1,4 @@
+import { activeRedactor } from "./redact.js";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -33,6 +34,8 @@ export interface RecordSession {
 export const SESSION_ENV = "SLICETEST_RECORD_SESSION";
 
 export interface Exchange {
+  /** Response paths (`json.data.token`) a later session request referred to. */
+  refs?: string[];
   method: string;
   path: string;
   contentType?: string;
@@ -126,11 +129,21 @@ export interface Summary {
   stubs: number;
   tables: string[];
   unanswered: string[];
+  /** Typed values written into the scenario that look secret, e.g. `step 1 (POST /login): json.password`. */
+  secrets?: string[];
+}
+
+/** `json.data.token` in a response body, or undefined. */
+export function lookupJson(response: string, where: string) {
+  let v: unknown = parse(response, "application/json");
+  if (typeof v === "string") return undefined;
+  for (const part of where.split(".").slice(1)) v = v && typeof v === "object" && Object.hasOwn(v, part) ? (v as Record<string, unknown>)[part] : undefined;
+  return v;
 }
 
 /** The recorded session as a YAML scenario, with a comment header of what to review. */
 /** `file`: where the scenario is written, which the `$schema` line is relative to. */
-export function buildScenario(entries: Entry[], calls: Record<string, RecordedCall[]>, changes: Changes, { name = "recorded session", now = new Date(), tool = "record" as "record" | "session", file = path.resolve("recorded.scenario.yaml") } = {}) {
+export function buildScenario(entries: Entry[], calls: Record<string, RecordedCall[]>, changes: Changes, { name = "recorded session", now = new Date(), tool = "record" as "record" | "session", file = path.resolve("recorded.scenario.yaml"), redactor = activeRedactor() } = {}) {
   const exchanges = entries.filter((e): e is Exchange => !arranged(e));
   const kept = entries.filter((e) => arranged(e) || !ASSET.test(e.path));
   const steps: Record<string, unknown>[] = [];
@@ -153,14 +166,15 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     }
     for (const [on, group] of groups) {
       if (group[0]!.grpc) {
-        const answers = group.map((c) => grpcAnswer(c.grpc!));
+        const answers = group.map((c) => redactor.recorded(grpcAnswer(c.grpc!)));
         const same = answers.every((a) => JSON.stringify(a) === JSON.stringify(answers[0]));
         const only = answers[0]!;
         steps.push({ stub, grpc: group[0]!.grpc.method, ...(!same ? { sequence: answers } : "fail" in only && !("stream" in only) ? { fail: only.fail } : { reply: only }) });
         stubRoutes++;
         continue;
       }
-      const replies = group.map((c) => ({ status: c.response!.status, ...(c.response!.body ? { body: parse(c.response!.body, c.response!.headers["content-type"]) } : {}) }));
+      const reply = (body: unknown) => (typeof body === "string" ? redactor.body(body) : redactor.recorded(body));
+      const replies = group.map((c) => ({ status: c.response!.status, ...(c.response!.body ? { body: reply(parse(c.response!.body, c.response!.headers["content-type"])) } : {}) }));
       const same = replies.every((r) => JSON.stringify(r) === JSON.stringify(replies[0]));
       steps.push({ stub, on, ...(same ? { reply: replies[0] } : { sequence: replies }) });
       stubRoutes++;
@@ -171,10 +185,11 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
   // Values from earlier responses (and made rows) that later requests use (ids in paths, tokens in bodies) become captures.
   const captured = new Map<string, string>();
   const offerCaptures = (i: number, values: [path: string, key: string, value: unknown][]) => {
-    const later = kept.slice(i + 1).map((y) => (arranged(y) ? JSON.stringify(y.step) : `${y.path}\n${y.body}`)).join("\n");
+    const later = kept.slice(i + 1).map((y) => (arranged(y) ? JSON.stringify(y.step) : `${y.path}\n${y.body}\n${Object.values(y.headers ?? {}).join("\n")}`)).join("\n");
     const capture: Record<string, string> = {};
     for (const [from, key, value] of values) {
       if ((typeof value !== "string" && typeof value !== "number") || String(value).length < 3 || !later.includes(String(value))) continue;
+      if (captured.has(String(value))) continue;
       let variable = key.replace(/\W/g, "_");
       while ([...captured.values()].includes(variable)) variable += "_";
       capture[variable] = from;
@@ -186,17 +201,21 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     for (const [value, variable] of captured) text = text.split(value).join(`{{${variable}}}`);
     return text;
   };
+  const secrets: string[] = [];
   kept.forEach((x, i) => {
+    const typed = (what: string, found: string[]) => secrets.push(...found.map((f) => `step ${steps.length + 1} (${what}): ${f}`));
     if (arranged(x)) {
       const step = JSON.parse(substitute(JSON.stringify(x.step))) as Record<string, unknown>;
       const capture = offerCaptures(i, Object.entries(x.values ?? {}).map(([from, value]) => [from, from.split(".").pop()!, value]));
+      if (typeof step.make === "string") typed(`make ${step.make}`, [step.rows].flat().flatMap((r) => (r && typeof r === "object" ? Object.keys(redactor.row(step.make as string, r as Record<string, unknown>)).filter((k) => redactor.column(step.make as string, k) || redactor.findings({ [k]: (r as Record<string, unknown>)[k] }, "rows").length).map((k) => `rows.${k}`) : [])));
+      else typed(`stub ${String(step.stub)}`, redactor.findings(step.reply, "reply"));
       steps.push(capture ? { ...step, capture } : step);
       return;
     }
     const reqPath = substitute(x.path);
     const reqBody = substitute(x.body);
     const step: Record<string, unknown> = { request: `${x.method} ${reqPath}` };
-    if (x.headers && Object.keys(x.headers).length) step.headers = x.headers;
+    if (x.headers && Object.keys(x.headers).length) step.headers = Object.fromEntries(Object.entries(x.headers).map(([k, v]) => [k, substitute(String(v))]));
     if (x.auth) step.auth = x.auth;
     if (x.body) {
       if (/json/i.test(x.contentType ?? "")) step.json = parse(reqBody, "application/json");
@@ -204,15 +223,19 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
       else if (/x-www-form-urlencoded/i.test(x.contentType ?? "")) step.form = parseForm(reqBody);
       else step.body = reqBody;
     }
+    typed(`${x.method} ${redactor.url(reqPath)}`, [...(redactor.url(reqPath) !== reqPath ? ["query"] : []), ...redactor.findings(step.headers, "headers"), ...redactor.findings(step.json, "json"), ...redactor.findings(step.form, "form"), ...redactor.findings(step.body, "body")]);
     const expectation: Record<string, unknown> = { status: x.status };
     const json = /json/i.test(x.responseType ?? "") ? parse(x.response, "application/json") : undefined;
-    if (json !== undefined && typeof json === "object") expectation.json = loosen(json);
-    else if (!/html/i.test(x.responseType ?? "") && x.response && x.response.length <= 200) expectation.text = x.response;
+    if (json !== undefined && typeof json === "object") expectation.json = redactor.expectation(loosen(json));
+    else if (!/html/i.test(x.responseType ?? "") && x.response && x.response.length <= 200 && redactor.body(x.response) === x.response) expectation.text = x.response;
     step.expect = expectation;
 
     // Capture top-level values that show up again later.
-    if (json && typeof json === "object" && !Array.isArray(json)) {
-      const capture = offerCaptures(i, Object.entries(json as Record<string, unknown>).map(([key, value]) => [`json.${key}`, key, value]));
+    if (json && typeof json === "object") {
+      const top: [string, string, unknown][] = Array.isArray(json) ? [] : Object.entries(json as Record<string, unknown>).map(([key, value]) => [`json.${key}`, key, value]);
+      // What a later request referred to ({{last.json.…}}), however deep it is.
+      const referred: [string, string, unknown][] = (x.refs ?? []).map((from) => [from, from.split(".").filter((p) => !/^\d+$/.test(p)).pop()!, lookupJson(x.response, from)]);
+      const capture = offerCaptures(i, [...top, ...referred]);
       if (capture) step.capture = capture;
     }
     steps.push(step);
@@ -237,6 +260,7 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
   const skipped = exchanges.length - requests;
   if (skipped) notes.push(`${skipped} request(s) for static files (scripts, styles, images) were left out.`);
   if (requests === 0) notes.push(tool === "record" ? "No requests to the app were recorded; send them to the proxy URL printed when recording started." : "No requests were sent since the session started or was last reset.");
+  if (secrets.length) notes.push(`these look secret and were written as typed, because the replay sends them (use test values): ${secrets.join("; ")}`);
   const header = [
     tool === "record"
       ? `# Recorded with \`npx slicetest record\` on ${now.toISOString().slice(0, 10)}. Review it before committing:`
@@ -250,7 +274,7 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     "",
   ].join("\n");
   const yaml = header + stringify({ scenarios: [{ name, steps }] }, { lineWidth: 0 });
-  const summary: Summary = { requests, skippedAssets: skipped, stubs: stubRoutes, tables, unanswered };
+  const summary: Summary = { requests, skippedAssets: skipped, stubs: stubRoutes, tables, unanswered, ...(secrets.length ? { secrets } : {}) };
   return { yaml, summary };
 }
 

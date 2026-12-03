@@ -42,7 +42,7 @@ test.each([
   [{ ...valid, stub: ["slack"] }, 'unknown key stub; did you mean "stubs"?'],
   [{ ...valid, strictstubs: true }, 'unknown key strictstubs; did you mean "strictStubs"?'],
   [{ ...valid, servers: {} }, 'unknown key servers; did you mean "services"?'],
-  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, grpc, services, containers, mail, offline, network, strictStubs, workers, auth, include)"],
+  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, grpc, services, containers, mail, offline, redact, network, strictStubs, workers, auth, include)"],
   [{ app: { command: "x", readytimeout: 5 } }, 'unknown key app.readytimeout; did you mean "readyTimeout"?'],
   [{ ...valid, db: { migrations: { sql: "a.sql" } } }, 'unknown key db.migrations; did you mean "migrate"?'],
   [{ ...valid, stubs: [{ name: "gh", host: ["api.github.com"] }] }, 'unknown key stubs.gh.host; did you mean "hosts"?'],

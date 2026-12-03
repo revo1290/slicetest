@@ -1,6 +1,7 @@
 import type { AuthOptions } from "./auth.js";
 import type { RequestOptions } from "./http.js";
 import type { NetworkOptions } from "./network.js";
+import { REDACT_KEYS, type RedactOptions } from "./redact.js";
 
 export interface SlicetestOptions {
   app: AppOptions;
@@ -56,6 +57,12 @@ export interface SlicetestOptions {
    * scenario, naming the host, so a forgotten stub can't reach a real service.
    */
   offline?: boolean;
+  /**
+   * Values to hide in everything slicetest writes: failure output, CI annotations, session and MCP
+   * reports, traces, recordings and saved scenarios. Credential headers and names (`password`, `token`, …)
+   * are hidden by default; `false` hides nothing. Scenarios still compare the real values.
+   */
+  redact?: false | RedactOptions;
   /**
    * How slicetest reaches hosts no stub answers (passing the app's calls on, recording stubs)
    * on a network with a mandatory proxy or a TLS-inspecting one. Without it, slicetest uses
@@ -292,6 +299,7 @@ export interface ResolvedOptions {
   containers: Record<string, ContainerOptions>;
   mail: boolean;
   offline: boolean;
+  redact: false | RedactOptions;
   network: NetworkOptions;
   strictStubs: boolean;
   workers?: number;
@@ -328,6 +336,7 @@ export function resolveOptions(opts: SlicetestOptions, root: string): ResolvedOp
     containers: opts.containers ?? {},
     mail: opts.mail ?? false,
     offline: opts.offline ?? false,
+    redact: opts.redact ?? {},
     network: opts.network ?? {},
     strictStubs: opts.strictStubs ?? false,
     workers: opts.workers,
@@ -413,7 +422,7 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
 
 const SERVERS = ["auto", "container", "local"] as const;
 
-export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "network", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
+export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "redact", "network", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
 export const NETWORK_KEYS = ["proxy", "noProxy", "ca"] as const satisfies readonly (keyof NetworkOptions)[];
 export const APP_KEYS = ["command", "build", "cwd", "env", "ready", "readyTimeout", "scope", "restart", "reset", "idle", "baseEnv"] as const;
 export const STUB_KEYS = ["name", "openapi", "grpc", "autoReply", "upstream", "recordings", "hosts"] as const satisfies readonly (keyof StubOptions)[];
@@ -460,6 +469,26 @@ function validate(opts: SlicetestOptions) {
   for (const stub of opts?.stubs ?? []) if (typeof stub === "object" && stub) checkKeys(stub, STUB_KEYS, `stubs.${stub.name ?? "?"}.`);
   for (const stub of opts?.stubs ?? []) if (typeof stub === "object" && stub?.grpc) checkKeys(stub.grpc, PROTO_KEYS, `stubs.${stub.name ?? "?"}.grpc.`);
   checkKeys(opts?.grpc, GRPC_KEYS, "grpc.");
+  const redact = opts?.redact as unknown;
+  if (redact !== undefined && redact !== false) {
+    if (!redact || typeof redact !== "object" || Array.isArray(redact)) fail(`redact must be false or { ${REDACT_KEYS.join(", ")} }, got ${JSON.stringify(redact)}`);
+    checkKeys(redact, REDACT_KEYS, "redact.");
+    const r = redact as Record<string, unknown>;
+    for (const key of ["keys", "headers", "columns", "patterns"]) {
+      if (r[key] !== undefined && !(Array.isArray(r[key]) && (r[key] as unknown[]).every((v) => typeof v === "string" && v))) fail(`redact.${key} must be a list of strings, got ${JSON.stringify(r[key])}`);
+    }
+    for (const column of (r.columns ?? []) as string[]) {
+      if (!/^[^.].*\.[^.]+$/.test(column)) fail(`redact.columns takes table.column (users.email, or *.ssn for every table), got ${JSON.stringify(column)}`);
+    }
+    ((r.patterns ?? []) as string[]).forEach((p, i) => {
+      try {
+        new RegExp(p);
+      } catch (e) {
+        fail(`redact.patterns[${i}] isn't a regular expression: ${(e as Error).message}`);
+      }
+    });
+    if (r.defaults !== undefined && typeof r.defaults !== "boolean") fail(`redact.defaults must be true or false, got ${JSON.stringify(r.defaults)}`);
+  }
   for (const [name, service] of Object.entries(opts?.services ?? {})) checkKeys(service, APP_KEYS, `services.${name}.`);
   for (const [name, container] of Object.entries(opts?.containers ?? {})) checkKeys(container, CONTAINER_KEYS, `containers.${name}.`);
   if (!opts?.app || typeof opts.app.command !== "string" || !opts.app.command.trim()) {

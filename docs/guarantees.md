@@ -50,11 +50,23 @@ A recorded stub replays what the real service answered **at the time of recordin
 |---|---|
 | The app's request changed: no recording matches, the call gets a 501 (unless `autoReply` answers from the spec instead) and the scenario fails with a hint to record again. | The real service changing after the recording: a renamed field, a new error, a removed endpoint. Replays are offline, so nothing notices. |
 | Replies that contradict the provider's spec, when the stub also has one. | Recordings that were never right: recorded with a wrong account, a sandbox that behaves unlike production. |
-| | Secrets stored in places the redaction doesn't look at. Request headers are never stored and well-known credential names in the query or body become `[redacted]`; everything else is stored as sent. Review the file before committing it. |
+| | Secrets stored in places the redaction doesn't look at. Request headers are never stored; credential names in queries and bodies, token shapes and what [`redact`](#redaction) lists become `[redacted]`; everything else is stored as sent. Review the file before committing it. |
 
 A gRPC stub with an `upstream` records the same way: a call is identified by its method and request message (with the same redaction), and the status, its message, the reply messages and response metadata other than transport headers are kept. A reply the real service sends that its `.proto` doesn't allow stops the recording with the problems listed.
 
 To keep recordings honest, re-record on a schedule (delete the entries, run once with `SLICETEST_RECORD`) and review the diff, or check the real service with a separate contract test. slicetest doesn't do either on its own.
+
+## Redaction
+
+[`redact`](../README.md#secrets-in-output-redact) replaces credentials in what slicetest writes. Scenarios compare the real values.
+
+| Hides | Can't hide |
+|---|---|
+| Values under credential names, and the names, headers and columns the config lists, in JSON, forms, query strings, headers and rows. | A secret under a name that doesn't say so and isn't listed (`data`, `value`), or in a path segment (`/reset/abc123`). |
+| `name=value`, `name: value` and quoted forms in logs, messages and SQL; JWTs, `Bearer` / `Basic` credentials and URL passwords anywhere; whatever `redact.patterns` match. | Other free text: `your code is 123456`, positional SQL values (`VALUES ('a', 'hunter2')`). Use `redact.patterns`. |
+| `redact.columns` in changes, rows and `db` results. In a query's result or an assertion, which don't say their table, a listed column name is hidden under any. | A listed column selected under another name (`SELECT ssn AS n`). |
+| The same values re-encoded as a JSON string inside JSON. | Transformed values (base64, hashes, reversed, split across lines). |
+| Assertion messages, stacks and diffs of a scenario. | The source lines a test runner quotes (a literal written in the test file), and what your own test code or the app writes elsewhere (`console.log` in a test, files). |
 
 ## `trace()` and snapshots
 
@@ -107,6 +119,8 @@ A request's report is a record of what happened while that request ran, not a ve
 **Shows:** the response (for a `request gRPC`, the status, its message and the reply messages); rows inserted, updated and deleted in the tables slicetest resets (the same set and `db.ignoreChanges` as `db.changes()`); every call the app made to a stub during the request, with the closest route for one no route answered; OpenAPI and `.proto` mismatches of the response and of stub traffic; the SQL the app sent through the `db.queries` proxy; mail; hosts reached without a stub; what the app and services printed; a process that exited.
 
 **Doesn't show:** effects the app finishes after it answered, unless `app.idle` says when it is done (the report waits for it, up to 30 s, and says when it gave up); writes to tables slicetest doesn't reset (`db.keep`, other schemas) or outside the database (files, caches, Redis); calls that bypass the proxy settings, when `hosts` intercepts; whether the response or the rows are *right*. Requests are handled one at a time, so a report doesn't include another request's effects, but anything the app does on its own in that interval (a timer, a queue consumer) is included.
+
+**Raw SQL over MCP:** the default `--sql read` keeps `session_db` from writing (one statement, a read-only transaction, and only queries that start by reading). It isn't a sandbox for hostile SQL: the test database's user may be a superuser, whose `SELECT` can still call functions that read server files or reach the network. Use `--sql off` where the caller isn't trusted with that.
 
 **`session save`:** the scenario's expectations are the answers the app gave. A mistake the report showed and nobody fixed is saved as the expected behaviour. Review the file as you would generated code: compare each `expect`, `received` and `changes` with the requirement and tighten them (exact rows, the stub call's body), then run it.
 

@@ -1,0 +1,11 @@
+scenarios:
+  - name: yaml wrong token
+    steps:
+      - stub: slack
+        on: POST /hook
+        reply: { status: 200 }
+      - request: POST /login
+        json: { email: ann@example.test, password: pw-S3CRET-yaml }
+        expect:
+          status: 200
+          json: { id: 1, access_token: tok-S3CRET-yaml-wanted }

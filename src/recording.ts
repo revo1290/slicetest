@@ -4,6 +4,7 @@ import tls from "node:tls";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 import { send, Upstream } from "./network.js";
+import { bodySecret as namedSecret, REDACTED, Redactor, SECRET } from "./redact.js";
 import type { GrpcAnswer, RecordedCall, StubResponse } from "./stub.js";
 import { GrpcClient } from "./grpc-client.js";
 import type { GrpcMethod, ProtoSchema } from "./grpc.js";
@@ -59,20 +60,21 @@ export class Recorder {
     readonly recording: boolean,
     entries: Recording[],
     readonly network: RecorderNetwork,
+    readonly redactor: Redactor,
   ) {
     this.#entries = entries;
   }
 
   /** `network`: the upstream proxy and the roots recording trusts. Default: direct, Node's bundled roots. */
-  static async load(name: string, file: string, upstream: string, recording: boolean, network: RecorderNetwork = { upstream: Upstream.from({}), roots: tls.rootCertificates }) {
-    return new Recorder(name, file, upstream, recording, await readRecordings(file), network);
+  static async load(name: string, file: string, upstream: string, recording: boolean, network: RecorderNetwork = { upstream: Upstream.from({}), roots: tls.rootCertificates }, redactor = Redactor.from(undefined)) {
+    return new Recorder(name, file, upstream, recording, await readRecordings(file), network, redactor);
   }
 
   /** What recording a call gets, or undefined to leave it unanswered. */
   async answer(call: RecordedCall): Promise<StubResponse | undefined> {
-    const request = requestOf(call);
-    const key = keyOf(request);
-    const matches = this.#entries.filter((e) => keyOf(e.request) === key);
+    const request = requestOf(call, this.redactor);
+    const key = keyOf(request, this.redactor);
+    const matches = this.#entries.filter((e) => keyOf(e.request, this.redactor) === key);
     const n = this.#seen.get(key) ?? 0;
     this.#seen.set(key, n + 1);
     if (matches.length > 0 && (!this.recording || n < matches.length)) return toResponse(matches[Math.min(n, matches.length - 1)]!);
@@ -86,9 +88,9 @@ export class Recorder {
 
   /** For a gRPC stub: the recorded answer to a call, or undefined to leave it unanswered. */
   async answerGrpc(call: RecordedCall, method: GrpcMethod, proto: ProtoSchema): Promise<GrpcAnswer | undefined> {
-    const request = requestOf(call);
-    const key = keyOf(request);
-    const matches = this.#entries.filter((e) => e.response.grpc && keyOf(e.request) === key);
+    const request = requestOf(call, this.redactor);
+    const key = keyOf(request, this.redactor);
+    const matches = this.#entries.filter((e) => e.response.grpc && keyOf(e.request, this.redactor) === key);
     const n = this.#seen.get(key) ?? 0;
     this.#seen.set(key, n + 1);
     if (matches.length > 0 && (!this.recording || n < matches.length)) return toGrpcAnswer(matches[Math.min(n, matches.length - 1)]!, method);
@@ -131,9 +133,9 @@ export class Recorder {
     this.#seen.clear();
   }
 
-  /** Recordings made by this worker, to be merged into the file when the run ends. */
+  /** Recordings made by this worker, to be merged into the file when the run ends, with secrets already hidden. */
   added() {
-    return this.#added;
+    return this.#added.map((e) => redactRecording(e, this.redactor));
   }
 
   async #forward(call: RecordedCall): Promise<Recording["response"]> {
@@ -172,50 +174,77 @@ export function queryOf(params: URLSearchParams): Record<string, string | string
   );
 }
 
-function requestOf(call: RecordedCall): Recording["request"] {
+function requestOf(call: RecordedCall, redactor: Redactor): Recording["request"] {
   const query = queryOf(call.query);
-  return redactRequest({
-    method: call.method,
-    path: call.path,
-    ...(Object.keys(query).length ? { query } : {}),
-    ...(call.json !== undefined ? { json: call.json } : call.body ? { body: call.body } : {}),
-  });
+  return redactRequest(
+    {
+      method: call.method,
+      path: call.path,
+      ...(Object.keys(query).length ? { query } : {}),
+      ...(call.json !== undefined ? { json: call.json } : call.body ? { body: call.body } : {}),
+    },
+    redactor,
+  );
 }
 
-/** Credentials sent in a query, a form or JSON body: `api_key`, `key`, `access_token`, `client_secret`, `password`, `appid`, signatures. */
-const SECRET = /^(api[-_]?key|apikey|key|(access|refresh|id|auth)[-_]?token|token|client[-_]?secret|app[-_]?secret|secret|password|passwd|appid|signature|sig|x-amz-(signature|credential|security-token))$/i;
-/** In bodies, a bare `key` is usually data (a KV store's key, a record's key) that tells requests apart, not a credential. */
-const bodySecret = (k: string) => SECRET.test(k) && k.toLowerCase() !== "key";
-export const REDACTED = "[redacted]";
 const FORM_BODY = /^[^\s=&]+=[^\s&]*(&[^\s=&]+=[^\s&]*)*$/;
 
 /**
  * A request with credential values replaced by `[redacted]`, so recordings can be committed and
  * replay whatever key the test environment uses. Applied to recordings and to calls alike before
- * they are compared.
+ * they are compared. The built-in names apply even with `redact: false`: files already hold them redacted.
  */
-export function redactRequest(r: Recording["request"]): Recording["request"] {
-  const out = { ...r };
-  if (r.query) out.query = Object.fromEntries(Object.entries(r.query).map(([k, v]) => [k, !SECRET.test(k) ? v : Array.isArray(v) ? v.map(() => REDACTED) : REDACTED]));
-  if (r.json !== undefined) out.json = redactJson(r.json);
+export function redactRequest(r: Recording["request"], redactor = Redactor.from(undefined)): Recording["request"] {
+  const param = (k: string) => SECRET.test(k) || redactor.param(k);
+  const field = (k: string) => namedSecret(k) || redactor.key(k);
+  const json = (v: unknown): unknown => {
+    if (typeof v === "string") return redactor.string(v);
+    if (Array.isArray(v)) return v.map(json);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === "string" && field(k) ? REDACTED : json(x)]));
+    return v;
+  };
+  const out = { ...r, path: redactor.string(r.path) };
+  if (r.query) out.query = Object.fromEntries(Object.entries(r.query).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => (param(k) ? REDACTED : redactor.string(x))) : param(k) ? REDACTED : redactor.string(v)]));
+  if (r.json !== undefined) out.json = json(r.json);
   if (r.body && FORM_BODY.test(r.body)) {
     const form = new URLSearchParams(r.body);
-    if ([...form.keys()].some(bodySecret)) {
-      out.body = [...form].map(([k, v]) => `${encodeURIComponent(k)}=${bodySecret(k) ? REDACTED : encodeURIComponent(v)}`).join("&");
+    if ([...form].some(([k, v]) => field(k) || redactor.string(v) !== v)) {
+      out.body = [...form].map(([k, v]) => `${encodeURIComponent(k)}=${field(k) ? REDACTED : encodeURIComponent(redactor.string(v)).replace(/%5Bredacted%5D/g, REDACTED)}`).join("&");
     }
-  }
+  } else if (r.body) out.body = redactor.string(r.body);
   return out;
 }
 
-function redactJson(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(redactJson);
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === "string" && bodySecret(k) ? REDACTED : redactJson(x)]));
-  return v;
+/**
+ * A recording as it may be committed. In the reply only strings are replaced, so the app that reads
+ * the replay still gets the types it expects.
+ */
+export function redactRecording(e: Recording, redactor: Redactor): Recording {
+  const { headers, json, body, grpc, status } = e.response;
+  return {
+    request: redactRequest(e.request, redactor),
+    response: {
+      status,
+      ...(headers ? { headers: redactor.headers(headers) } : {}),
+      ...(json !== undefined ? { json: redactor.recorded(json) } : {}),
+      ...(body !== undefined ? { body: redactor.body(body) } : {}),
+      ...(grpc
+        ? {
+            grpc: {
+              ...grpc,
+              messages: redactor.recorded(grpc.messages),
+              ...(grpc.message ? { message: redactor.text(grpc.message) } : {}),
+              ...(grpc.metadata ? { metadata: redactor.headers(grpc.metadata) } : {}),
+            },
+          }
+        : {}),
+    },
+  };
 }
 
-function keyOf(request: Recording["request"]) {
+function keyOf(request: Recording["request"], redactor: Redactor) {
   // Recordings made before redaction still match: both sides are compared redacted.
-  const r = redactRequest(request);
+  const r = redactRequest(request, redactor);
   return JSON.stringify([r.method.toUpperCase(), r.path, sortKeys(r.query ?? {}), sortKeys(r.json ?? null), r.body ?? ""]);
 }
 
@@ -268,6 +297,6 @@ export async function mergeRecordings(file: string, upstream: string, added: Rec
   const entries = await readRecordings(file);
   for (const e of added) if (!entries.some((x) => isDeepStrictEqual(x, e))) entries.push(e);
   await mkdir(path.dirname(file), { recursive: true });
-  const header = `# ${source}. Review before committing: credentials in queries and bodies (api_key, access_token, client_secret, password, …) are replaced by ${REDACTED}, but other values are stored as sent.\n`;
+  const header = `# ${source}. Review before committing: credentials in queries, bodies and replies (api_key, access_token, client_secret, password, …, and what the config's redact lists) are replaced by ${REDACTED}, but other values are stored as sent.\n`;
   await writeFile(file, header + YAML.stringify(entries, { lineWidth: 0 }));
 }

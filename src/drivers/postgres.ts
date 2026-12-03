@@ -32,6 +32,16 @@ export class PostgresDriver implements Driver {
     return (await this.client.query<T>(sql, params)).rows;
   }
 
+  async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
+    await this.client.query("BEGIN TRANSACTION READ ONLY");
+    try {
+      // The extended protocol takes one statement; the simple one would run "SELECT 1; COMMIT; DELETE …".
+      return (await this.client.query<T>({ text: sql, queryMode: "extended" } as pg.QueryConfig)).rows;
+    } finally {
+      await this.client.query("ROLLBACK");
+    }
+  }
+
   async queryAll(sqls: string[]): Promise<Row[][]> {
     if (sqls.length === 0) return [];
     // The simple query protocol runs several statements in one round trip.

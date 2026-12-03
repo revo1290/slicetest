@@ -18,12 +18,13 @@ import { Mailbox } from "./mail.js";
 import { NEON_DOMAIN, NeonEndpoint, neonUrl } from "./neon.js";
 import { appSpecFile, OpenApiSpec } from "./openapi.js";
 import { QueryLog } from "./query-log.js";
+import { Redactor, setActiveRedactor } from "./redact.js";
 import { Recorder } from "./recording.js";
 import type { RequestReport } from "./session-report.js";
 import { Stub, type RecordedCall } from "./stub.js";
 import { ProtoSchema } from "./grpc.js";
 import { GrpcClient } from "./grpc-client.js";
-import { buildTrace, mask, type MaskOptions, type Trace } from "./trace.js";
+import { buildTrace, mask, redactTrace, type MaskOptions, type Trace } from "./trace.js";
 
 export interface ScenarioContext {
   http: HttpClient;
@@ -74,6 +75,7 @@ export class Runtime {
   /** `method status` of the app's gRPC methods the scenarios called, for the run's coverage report. */
   #grpcCovered = new Set<string>();
   #grpc?: GrpcClient;
+  readonly redactor: Redactor;
 
   private constructor(
     public app: App,
@@ -93,6 +95,8 @@ export class Runtime {
     readonly interceptor?: Interceptor,
     readonly neon?: NeonEndpoint,
   ) {
+    this.redactor = Redactor.from(opts.redact);
+    setActiveRedactor(this.redactor);
     this.#http = this.#client();
     if (specs.grpcApp) {
       this.#grpc = new GrpcClient(this.#grpcAddress(), specs.grpcApp);
@@ -157,7 +161,7 @@ export class Runtime {
       for (const [name, p] of Object.entries(opts.grpc.stubs)) protos.set(name, await ProtoSchema.load(p.proto, p.include, opts.root, `stubs.${name}.grpc.proto`));
       for (const name of opts.stubs) stubs.set(name, await Stub.start(name, { proto: protos.get(name) }));
       const network = needsNetwork(opts) ? await machineNetwork(opts.root, opts.network) : undefined;
-      for (const [name, r] of Object.entries(opts.recordings)) recorders.set(name, await Recorder.load(name, path.resolve(opts.root, r.file), r.upstream, r.record, network));
+      for (const [name, r] of Object.entries(opts.recordings)) recorders.set(name, await Recorder.load(name, path.resolve(opts.root, r.file), r.upstream, r.record, network, Redactor.from(opts.redact)));
       // A registered route wins, then a recording of the real service, then an answer made up from its spec.
       for (const [name, stub] of stubs) {
         const recorder = recorders.get(name);
@@ -284,7 +288,7 @@ export class Runtime {
         if (!c) throw new Error(`slicetest: unknown container "${name}". Declared containers: ${[...this.containers.keys()].join(", ") || "(none)"}`);
         return c;
       },
-      trace: async (opts) => mask(buildTrace(this.http.requests, this.stubs.values(), await this.db.changesSinceStart(), this.mailbox, grpc?.calls), opts),
+      trace: async (opts) => mask(redactTrace(buildTrace(this.http.requests, this.stubs.values(), await this.db.changesSinceStart(), this.mailbox, grpc?.calls), this.redactor), opts),
       diagram: () => this.diagram(),
       get mail(): Mailbox {
         if (!mailbox) throw new Error("slicetest: mail is off. Add `mail: true` to the config and point the app's SMTP settings at {{mail.host}} / {{mail.port}}.");
@@ -526,7 +530,7 @@ export class Runtime {
   /** The current scenario as a Mermaid sequence diagram. */
   async diagram() {
     const changes = this.opts.db.none ? undefined : await this.db.changesSinceStart().catch(() => undefined);
-    return sequenceDiagram(this.http.requests, this.stubs.values(), changes, this.mailbox, this.#grpc?.calls);
+    return sequenceDiagram(this.http.requests, this.stubs.values(), changes, this.mailbox, this.#grpc?.calls, (s) => this.redactor.text(s));
   }
 
   /**
@@ -569,12 +573,13 @@ export class Runtime {
     if (chaos.length > 0) sections.push(chaos.join("\n"));
     const contract = this.#contractViolations();
     if (contract.length > 0) sections.push(`${this.#contractLabel()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
-    if (this.http.history.length > 0) sections.push(`requests to the app:\n${formatHistory(this.http.history)}`);
-    if (this.#grpc?.calls.length) sections.push(`gRPC calls to the app:\n${this.#grpc.calls.map(formatGrpcCall).join("\n")}`);
-    const stubCalls = [...this.stubs.values()].flatMap((s) => s.calls().map((c) => `  ${s.name}: ${formatStubCall(c)}`));
+    const history = this.http.history.map((r) => ({ ...r, url: this.redactor.url(r.url), text: this.redactor.body(r.text) }));
+    if (history.length > 0) sections.push(`requests to the app:\n${formatHistory(history)}`);
+    if (this.#grpc?.calls.length) sections.push(`gRPC calls to the app:\n${this.#grpc.calls.map((c) => formatGrpcCall(this.redactor.value({ ...c }))).join("\n")}`);
+    const stubCalls = [...this.stubs.values()].flatMap((s) => s.calls().map((c) => `  ${s.name}: ${formatStubCall({ ...c, body: this.redactor.body(c.body) })}`));
     if (stubCalls.length > 0) sections.push(`stub calls during this scenario:\n${stubCalls.join("\n")}`);
     if (!this.opts.db.none) try {
-      const changes = formatChanges(await this.db.changesSinceStart());
+      const changes = formatChanges(this.redactor.changes(await this.db.changesSinceStart()));
       sections.push(changes ? `database changes during this scenario:\n${changes}` : "database changes during this scenario: (none)");
     } catch (e) {
       sections.push(`database changes during this scenario: unavailable (${(e as Error).message})`);
@@ -594,7 +599,8 @@ export class Runtime {
       const out = service.scenarioLogs();
       sections.push(out ? `service ${name} output during this scenario:\n${out}` : `service ${name} output during this scenario: (none)`);
     }
-    return sections.join("\n\n");
+    // Last, over everything: what the app printed, SQL, mail and the mismatches name values as text.
+    return this.redactor.text(sections.join("\n\n"));
   }
 
   /** A host the app reached for real, and why it couldn't be reached if it couldn't. */
@@ -626,7 +632,8 @@ export class Runtime {
     for (const [name, stub] of this.stubs) {
       const spec = this.specs.stubs.get(name);
       for (const c of stub.calls().slice(mark.calls.get(name) ?? 0)) {
-        const body = c.body ? (c.body.length > 300 ? `${c.body.slice(0, 300)}…` : c.body) : undefined;
+        const sent = this.redactor.body(c.body);
+        const body = sent ? (sent.length > 300 ? `${sent.slice(0, 300)}…` : sent) : undefined;
         if (c.grpc) {
           stubCalls.push({
             stub: name,

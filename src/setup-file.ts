@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, inject } from "vitest";
 import { setRuntime } from "./scenario.js";
 import { Runtime } from "./runtime.js";
+import { Redactor } from "./redact.js";
 import { flushYamlFailures } from "./ci.js";
 import "./provided.js";
 import "./matchers.js";
@@ -14,14 +15,20 @@ beforeAll(async () => {
   const options = inject("slicetestOptions");
   const buildError = inject("slicetestWatch")?.buildError;
   if (buildError) throw new Error(buildError);
-  if (options.app.scope === "worker") {
-    const starting = (shared.__slicetestRuntime ??= Runtime.start(options, inject("slicetestDb")));
-    starting.catch(() => {
-      if (shared.__slicetestRuntime === starting) shared.__slicetestRuntime = undefined;
-    });
-    runtime = await starting;
-  } else {
-    runtime = await Runtime.start(options, inject("slicetestDb"));
+  try {
+    if (options.app.scope === "worker") {
+      const starting = (shared.__slicetestRuntime ??= Runtime.start(options, inject("slicetestDb")));
+      starting.catch(() => {
+        if (shared.__slicetestRuntime === starting) shared.__slicetestRuntime = undefined;
+      });
+      runtime = await starting;
+    } else {
+      runtime = await Runtime.start(options, inject("slicetestDb"));
+    }
+  } catch (e) {
+    // An app that didn't start comes with its output.
+    Redactor.from(options.redact).error(e);
+    throw e;
   }
   setRuntime(runtime);
 });

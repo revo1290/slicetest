@@ -37,6 +37,8 @@ so each request reports what it did. Save the requests as a scenario when they'r
       --json <json>             JSON body          --form <a=1&b=2>  form body
       --body <text>             raw body           -H, --header <Name: value> (repeat)
       --auth                    bearer token from the \`auth\` issuer (--claims <json> for its claims)
+      {{last.json.<path>}}      in any of these: that value of an earlier response, e.g. a token
+                                the report hides: -H "authorization: Bearer {{last.json.access_token}}"
   request gRPC <pkg.Service/Method>  Call the app's gRPC API (\`grpc\` in the config): --json is the
                                 message, -H the metadata
   stub <name> <METHOD> <path>   Answer these calls on a stub: --status <n> --json <json> | --body <text>,
@@ -90,8 +92,10 @@ export type SessionAction =
   | { command: "request"; method: string; path: string; json?: unknown; form?: string; body?: string; headers?: Record<string, string>; auth?: true | Record<string, unknown> }
   | { command: "stub"; name: string; method: string; path: string; status?: number | string; body?: unknown; headers?: Record<string, string>; times?: number }
   | { command: "make"; table: string; rows?: Record<string, unknown> | Record<string, unknown>[]; count?: number }
-  | { command: "db"; table?: string; sql?: string; where?: Record<string, unknown>; limit?: number }
-  | { command: "save"; name: string; out?: string; force?: boolean };
+  /** `readOnly`: `sql` must be one statement that only reads. */
+  | { command: "db"; table?: string; sql?: string; where?: Record<string, unknown>; limit?: number; readOnly?: boolean }
+  /** `confine`: only a `*.scenario.yaml` inside the project may be written. */
+  | { command: "save"; name: string; out?: string; force?: boolean; confine?: boolean };
 
 /** What a command returns: `value` for `--format json` and tools, `text` as the CLI prints it, `ok` false for a request without a response. */
 export interface SessionResult {
@@ -157,12 +161,13 @@ export async function runSessionAction(configPath: string, action: SessionAction
     case "save": {
       const { command: _, ...payload } = action;
       if (!payload.name) throw new Error("slicetest session: save needs a name, e.g. npx slicetest session save polls-create");
-      const result = await call<{ file: string; run: string; summary: { requests: number; stubs: number; tables: string[]; unanswered: string[] } }>("save", payload);
+      const result = await call<{ file: string; run: string; summary: { requests: number; stubs: number; tables: string[]; unanswered: string[]; secrets?: string[] } }>("save", payload);
       const s = result.summary;
       return done(
         result,
         `Wrote ${path.relative(process.cwd(), result.file)}: ${s.requests} request(s), changes in ${s.tables.length ? s.tables.join(", ") : "no tables"}.\n` +
           (s.unanswered.length ? `Calls no stub answered (see the file's header): ${s.unanswered.join(", ")}\n` : "") +
+          (s.secrets?.length ? `Written as typed, though they look secret: ${s.secrets!.join("; ")}\n` : "") +
           "Its expectations are what the app answered: review them before committing.\n" +
           `Run it with: ${result.run}\n`,
       );
@@ -254,19 +259,17 @@ function cliAction(command: string, args: string[], values: ReturnType<typeof pa
 
 /** The worker side, run in this process: Vitest with the session's one test file. Resolves when the session ends. */
 export async function serveSession(configPath: string, options: SlicetestOptions, setup: SessionSetup) {
-  process.env[SESSION_ENV] = JSON.stringify(setup);
-  try {
-    const startVitest = compatStart(await import("vitest/node"));
-    const { slicetest } = await import("./vitest.js");
-    const vitest = await startVitest(
-      [],
-      { config: false, root: path.dirname(configPath), include: [testFile.replace(/\\/g, "/")], exclude: [], watch: false, run: true },
-      { plugins: [slicetest(options)] },
-    );
-    await vitest?.close();
-  } finally {
-    delete process.env[SESSION_ENV];
-  }
+  const startVitest = compatStart(await import("vitest/node"));
+  const { slicetestPlugin } = await import("./vitest.js");
+  const include = [testFile.replace(/\\/g, "/")];
+  const vitest = await startVitest(
+    [],
+    // The setup goes to the workers only: in this process's environment, `build` and migration commands would get the token.
+    { config: false, root: path.dirname(configPath), include, exclude: [], watch: false, run: true, env: { [SESSION_ENV]: JSON.stringify(setup) } },
+    // `include` as the plugin's own too: it would otherwise add the project's scenario files to the session's.
+    { plugins: [slicetestPlugin(options, { include })] },
+  );
+  await vitest?.close();
 }
 
 /** `session serve`: what `session start` runs in the background, with the setup in the environment. */
@@ -274,6 +277,7 @@ async function serveFromEnv(configPath: string) {
   const setup = JSON.parse(process.env[SESSION_ENV] ?? "null") as SessionSetup | null;
   if (!setup) throw new Error("slicetest session: serve is run by `npx slicetest session start`");
   const { include: _, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as SlicetestOptions & { include?: unknown };
+  delete process.env[SESSION_ENV];
   await serveSession(configPath, options, setup);
 }
 
@@ -325,7 +329,9 @@ export async function startSession(configPath: string): Promise<SessionState> {
   const setup: SessionSetup = { stateFile: path.join(dir, "session-ready.json"), token: randomBytes(24).toString("hex"), configFile: configPath };
   await rm(setup.stateFile, { force: true });
   await rm(file, { force: true });
-  const out = openSync(log, "w");
+  // The log holds the app's output: a new file, readable by its owner only.
+  await rm(log, { force: true });
+  const out = openSync(log, "w", 0o600);
   let child;
   try {
     // Detached, so it outlives this command; its own process group, so `stop` can end what it started.
@@ -349,7 +355,8 @@ export async function startSession(configPath: string): Promise<SessionState> {
     throw new Error(`${(e as Error).message}. Its output (${log}):\n${tail}`);
   }
   const state: SessionState = { ...ready, token: setup.token, pid: child.pid, config: configPath, log };
-  await writeFile(file, `${JSON.stringify(state, null, 2)}\n`);
+  // It holds the control token, which runs requests and SQL: its owner only (`rm` above, as `mode` only applies to a new file).
+  await writeFile(file, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
   return state;
 }
 

@@ -223,6 +223,24 @@ TypeError: Cannot read properties of undefined (reading 'email')
 
 For a call no route answered, slicetest names the route it came closest to and the first thing that differed: the method, a path that is off by a trailing slash, letter case or a base-URL prefix (`/api/v1/charges` against `/v1/charges`), a missing header, or the JSON field and value (`json.items.0.sku: expected "a", got "b"`), the GraphQL operation or variables, or a `once()` route that was already used. Only this scenario's app output is shown, not the whole log. The database section is a diff against the state right after the reset and seed, so you see what the app actually wrote. Requests that never got a response (for example because the app crashed) appear as `failed`.
 
+### Secrets in output: `redact`
+
+Output travels: into CI logs, pull request annotations, a coding agent's context, a committed file. Credentials in it are shown as `[redacted]` in the failure output and assertion messages, the GitHub Actions annotations and summary, `trace()`, sequence diagrams, `session` and MCP reports, and recordings. Scenarios still compare the real values; when two hidden values differ, the diff says `[redacted: actual]` and `[redacted: expected]`.
+
+Hidden by default: values under credential names (`password`, `token`, `access_token`, `client_secret`, `api_key`, `private_key`, signatures, …) in JSON, forms, queries, rows and log lines; the `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key` and `x-auth-token` headers; and, wherever they appear, JWTs, `Bearer` / `Basic` credentials and the password in a URL. Add what only your app knows about:
+
+```yaml
+redact:
+  keys: [ssn, card_number]         # JSON, form, query and column names
+  headers: [x-internal-key]
+  columns: [users.email, "*.ssn"]  # database columns; *. for every table
+  patterns: ['sk_live_\w+']       # regular expressions, hidden anywhere
+  # defaults: false                # only what is listed above
+# redact: false                    # show everything
+```
+
+It works by name and shape, so it is a safety net, not a guarantee: [what it misses](docs/guarantees.md#redaction).
+
 ## API
 
 Every scenario receives `{ http, db, stub, app, service }`.
@@ -274,6 +292,7 @@ await db.rows("votes", { poll_id: [1, 2], deleted_at: null }, { orderBy: "-id", 
 await db.count("votes", { choice: "a" });
 await db.sql`SELECT * FROM users WHERE id = ${user.id}`;          // values become bind parameters
 await db.query("UPDATE users SET name = $1", ["b"]);
+await db.readOnly("SELECT count(*) FROM votes");                   // one statement, in a transaction that can't write
 ```
 
 In `where`, `null` means `IS NULL` and an array means `IN (...)`.
@@ -576,7 +595,7 @@ Record once, with real credentials in the app's environment:
 SLICETEST_RECORD=github npx vitest     # or SLICETEST_RECORD=1 for every stub with an upstream
 ```
 
-Calls no route matches are forwarded to `upstream` (under its path prefix, headers included; through `HTTPS_PROXY` or `network.proxy` behind a [company proxy](docs/corporate-network.md)) and the answers are written to `recordings/github.yaml` (`recordings:` changes the path). Later runs replay them without touching the network. A request is identified by method, path, query and body (JSON key order doesn't matter); identical requests replay their recordings in the order they were made. Only `content-type`, `location`, `retry-after`, `link` and `etag` response headers are kept, and request headers are never stored, so tokens stay out of the file. Credentials sent in the query or the body (`api_key`, `key` in the query, `appid`, `access_token`, `client_secret`, `password`, signatures, …) are stored as `[redacted]` and match any value on replay, so the test environment's dummy key replays what the real key recorded. Other values are stored as sent, so review the file before committing it.
+Calls no route matches are forwarded to `upstream` (under its path prefix, headers included; through `HTTPS_PROXY` or `network.proxy` behind a [company proxy](docs/corporate-network.md)) and the answers are written to `recordings/github.yaml` (`recordings:` changes the path). Later runs replay them without touching the network. A request is identified by method, path, query and body (JSON key order doesn't matter); identical requests replay their recordings in the order they were made. Only `content-type`, `location`, `retry-after`, `link` and `etag` response headers are kept, and request headers are never stored, so tokens stay out of the file. Credentials sent in the query or the body (`api_key`, `key` in the query, `appid`, `access_token`, `client_secret`, `password`, signatures, …, and what [`redact`](#secrets-in-output-redact) lists) are stored as `[redacted]` and match any value on replay, so the test environment's dummy key replays what the real key recorded. Credentials in the replies are stored as `[redacted]` too (strings only, so a reply keeps its types): during the recording run the app gets the real ones, on replay it gets the placeholder. Other values are stored as sent, so review the file before committing it.
 
 #### From a HAR file: `npx slicetest import`
 
@@ -589,7 +608,7 @@ npx slicetest import session.har --stub stripe --upstream https://api.stripe.com
 
 Requests under a stub's `upstream` become entries of its recordings file, in the same format and with the same filtering as recording: only the five response headers above, no request headers, the path relative to the upstream's. Preflights, aborted requests and binary responses are skipped, and the hosts it didn't import are listed. Entries already in the file aren't added twice.
 
-A replay is the real service as it was when recorded. If the provider changes, the recording keeps passing: delete the file (or entries) and record again from time to time, and review the diff, or check the provider with a separate contract test. Values other than the well-known credential names are stored as sent.
+A replay is the real service as it was when recorded. If the provider changes, the recording keeps passing: delete the file (or entries) and record again from time to time, and review the diff, or check the provider with a separate contract test. Credentials are replaced as when recording; other values are stored as sent.
 
 Precedence is: registered route, then recording, then `autoReply`, then a 501 that says how to record the call. Replayed calls have `call.fallback === true`, and are checked against the provider's spec when the stub has one. To refresh recordings, delete the file (or the entries) and record again.
 
@@ -870,6 +889,7 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 | `mail` | `false` | Start an SMTP server at `{{mail.host}}` / `{{mail.port}}` and collect the app's mail. See [Mail](#mail-catch-what-the-app-sends). |
 | `auth` | `false` | `true` or `{ audience, claims }`: an OpenID Connect issuer at `{{auth.issuer}}` (JWKS at `{{auth.jwks}}`) whose tokens scenarios mint with `auth.token()`. See [Auth](#auth-a-real-openid-issuer-tokens-with-any-claims). |
 | `services` | `{}` | Other processes: `{ name: { command, env?, cwd?, ready?, readyTimeout? } }`. Without `ready` a service is not waited for. |
+| `redact` | built-in credential names | `{ keys?, headers?, columns?, patterns?, defaults? }`: what is hidden from output, reports, recordings and saved scenarios besides the built-in names, headers and token shapes; `false` shows everything. See [Secrets in output](#secrets-in-output-redact). |
 | `offline` | `false` | Refuse the app's HTTP(S) calls to hosts no stub intercepts, and fail the scenario naming them. |
 | `network` | from the environment | `{ proxy?, noProxy?, ca? }` for a company network: the upstream proxy for hosts no stub answers and for recording (`http://user:password@host:port`, sent as Basic; `false` to connect directly; default `HTTPS_PROXY` / `HTTP_PROXY`), the hosts reached without it (default `NO_PROXY`), and CA files (PEM or DER) trusted on top of those found on the machine. PAC files, NTLM / Kerberos and SOCKS aren't supported. See [Corporate networks](docs/corporate-network.md). |
 | `strictStubs` | `false` | Fail a scenario that registered a stub route the app never called, so a test can't pass without reaching the code it set up for. Exempt a route with `.optional()` (YAML `optional: true`). Unused routes are listed in the failure output either way. |
@@ -1158,9 +1178,16 @@ npx slicetest polls-create                                           # from then
 
 When the app's source changes (by the same rules as `--watch`), the next request runs `app.build`, restarts the app and services and says so; an app that exited is started again too. A change to the migrations or the config needs `session stop` and `start`, and the report says that instead. Cookies the app sets are kept from request to request.
 
-`save` writes the `stub` and `make` steps and the requests in the order they ran (gRPC ones as `grpc:` steps and gRPC stub steps), the status and body each request got as its expectation (dates and UUIDs loosened, as `record` does), a `capture` for any value a later request reuses, the calls the app made to stubs, and the rows written per table. Those expectations are what the app answered, not what it should answer: review them before committing. `--out` names the file, `--force` overwrites it.
+Credentials in a report show as [`[redacted]`](#secrets-in-output-redact). To send one the app issued, refer to the earlier response instead of copying it: `{{last.json.<path>}}` is the value in the latest response that has it, and `save` writes it as a `capture`.
 
-One session runs per project; its address is in `node_modules/.cache/slicetest/session.json` and its output in `session.log` next to it. The control URL listens on `127.0.0.1` only and takes a random token from that file.
+```sh
+npx slicetest session request POST /login --json '{"email":"a@example.com","password":"test-password"}'   # → {"access_token":"[redacted]"}
+npx slicetest session request GET /me -H 'Authorization: Bearer {{last.json.access_token}}'
+```
+
+`save` writes the `stub` and `make` steps and the requests in the order they ran (gRPC ones as `grpc:` steps and gRPC stub steps), the status and body each request got as its expectation (dates and UUIDs loosened, as `record` does), a `capture` for any value a later request reuses, the calls the app made to stubs, and the rows written per table. Those expectations are what the app answered, not what it should answer: review them before committing. A credential in a response is expected by its type (`{ $type: string }`) and one in a stub's reply is written as `[redacted]`. Secrets you typed into a request stay, because the replay sends them: the file's header and the command's output list where they are, so use test values. `--out` names the file, `--force` overwrites it.
+
+One session runs per project; its address is in `node_modules/.cache/slicetest/session.json` and its output in `session.log` next to it. The control URL listens on `127.0.0.1` only and takes a random token from that file; the file and the log are readable by their owner only (on Windows, by the directory's permissions).
 
 ### On GitHub Actions
 
@@ -1300,6 +1327,16 @@ claude mcp add slicetest -- npx slicetest mcp --config api/slicetest.config.yaml
 ```
 
 Clients configured with JSON take `{ "mcpServers": { "slicetest": { "command": "npx", "args": ["slicetest", "mcp"] } } }`. The server finds `slicetest.config.yaml` in the directory the client starts it in, or `--config`. MCP clients may start a server with only a few of their environment variables (the SDK's own client passes `PATH`, `HOME` and a handful more), so give `SLICETEST_DB_SERVER`, `SLICETEST_DATABASE_URL` and the like in the client's `env` setting (`claude mcp add -e SLICETEST_DB_SERVER=local slicetest -- npx slicetest mcp`), or put them in the config (`db.server`, `db.url`).
+
+The server treats its caller as less trusted than the person at the terminal:
+
+- `session_db`'s `sql` runs **one read-only query** (`SELECT`, `WITH`, `EXPLAIN`, `SHOW`, …) in a transaction the database keeps read-only. `slicetest mcp --sql off` takes raw SQL away; `--sql write` lets it write.
+- `session_save` writes only a `*.scenario.yaml` inside the project (links followed). The CLI's `--out` writes anywhere.
+- Arguments are checked against each tool's schema, and a call with an unknown or mistyped one is refused.
+- Reports are [redacted](#secrets-in-output-redact), a table is returned 100 rows at a time unless `limit` says otherwise, and an answer over 40,000 characters is cut in the middle.
+- Tools carry MCP's `readOnlyHint` / `destructiveHint` annotations, so a client can ask before the ones that change something.
+
+These limit the server's own tools, not the project: the app, its `build` and migration commands run as you, and what the app, stubs and rows say reaches the agent as text it should treat as data. See the [security model](docs/security-model.md#the-mcp-server).
 
 Contributors: see [`AGENTS.md`](AGENTS.md).
 

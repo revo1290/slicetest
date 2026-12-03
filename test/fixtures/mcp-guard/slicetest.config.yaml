@@ -1,0 +1,14 @@
+# What the MCP server refuses (test/mcp-guard.test.ts): the redact fixture's app, on SQLite.
+app:
+  command: node app.mjs
+  cwd: ../redact
+  build: node -e "require('fs').writeFileSync('../mcp-guard/build-env.txt', String('SLICETEST_SESSION' in process.env))"
+  env:
+    PORT: "{{app.port}}"
+    DATABASE_PATH: "{{db.path}}"
+    SLACK_URL: "{{stub.slack}}"
+  ready: { path: /health }
+db:
+  engine: sqlite
+  migrate: { sql: ../redact/schema.sql }
+stubs: [slack]
