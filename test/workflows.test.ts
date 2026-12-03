@@ -61,7 +61,7 @@ describe("compatibility", () => {
     expect(lock.engines).toEqual(pkg.engines);
     expect(lock.peerDependencies.vitest).toBe(pkg.peerDependencies.vitest);
     expect(linux.steps.find((step) => step.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"]).toBe("${{ matrix.node }}");
-    const commands = ["npm install --global npm@11.19.1", "npm ci", "npm run typecheck", "npm run build",
+    const commands = ["npm install --global npm@11.21.3", "npm ci", "npm run typecheck", "npm run build",
       'npm install --no-save "vitest@$VITEST_VERSION"', "npm test", "npm run test:dist:built"];
     const actual = linux.steps.map((step) => step.run).filter((command) => command && commands.includes(command));
     expect(actual).toEqual(commands);
@@ -145,6 +145,13 @@ describe("release.yml", () => {
     const order = ["npm ci", "npm run typecheck", "npm test", "npm run test:dist", "git status --porcelain", "npm pack", "npm sbom --sbom-format cyclonedx"].map((c) => script.indexOf(c));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  test("no setup-node step restores a package-manager cache, which a cache another workflow wrote could poison", () => {
+    // setup-node 5+ turns caching on by itself once package.json names a packageManager.
+    const setups = jobs().flatMap(([, job]) => job.steps.filter((s) => s.uses?.startsWith("actions/setup-node@")));
+    expect(setups.length).toBeGreaterThan(0);
+    expect(setups.filter((s) => s.with?.["package-manager-cache"] !== false)).toEqual([]);
   });
 
   test("only the job that publishes can mint an id-token, and it runs no tests or install scripts", () => {

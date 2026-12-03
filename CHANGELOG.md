@@ -9,6 +9,8 @@ Security and dependency updates. `npm audit` reports 0 vulnerabilities (it repor
 - **Raises peer minimums:** Vitest `^4.1.12 || ^5.0.3` (earlier versions have `@vitest/mocker` advisories), `mysql2` 3.23.1 or later, and `protobufjs` 7.6.5 or later (8.6.6 or later in 8.x). CI runs the new Vitest minimums.
 - `mysql2` 3.26 stopped fetching the MySQL server's RSA key over plain TCP, which broke slicetest's own connection to its MySQL container (`PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`). slicetest now allows it only for a `db.url` on this machine; for a server elsewhere use TLS or `?allowPublicKeyRetrieval=true`.
 - The Spring Boot example is on Spring Boot 4.2.0 (Tomcat 11.0.29, PostgreSQL JDBC 42.7.15, Testcontainers Java 2.x, Jackson 3); the 9 JUnit cases pass.
+- Transitive npm dependencies in the lockfile are on their newest releases within the declared ranges (`npm update`); `npm audit` still reports 0.
+- The GitHub Actions in the workflows are on their newest releases, still pinned by commit SHA: `actions/checkout` 7.0.1, `setup-node` 7.2.0, `setup-python` 7.1.0, `setup-java` 6.3.0, `setup-go` 7.1.0, `setup-dotnet` 6.1.0, `upload-artifact` 7.0.2, `download-artifact` 8.0.2, `ariga/setup-atlas` 0.6 and `ruby/setup-ruby` 1.347.0. Every input the workflows pass still exists in them. `release.yml` sets `package-manager-cache: false` on `setup-node`, which since version 5 caches by itself once `package.json` names a `packageManager`; `test/workflows.test.ts` checks it. The CI npm is 11.21.3.
 
 ## 0.12.0
 
