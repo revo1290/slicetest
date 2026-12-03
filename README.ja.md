@@ -201,7 +201,7 @@ JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "
 | 対象 | push・プルリクエストでの検証 |
 |---|---|
 | Node.js | Linux で 22.22.0、24.7.0、26.0.0。利用時は対象メジャーの最新パッチを推奨。 |
-| Vitest | Linux で 4.1.11、5.0.2、最新の 5.x。Vitest 4 で TypeScript のマッチャーを使う場合は `skipLibCheck: true` が必要。 |
+| Vitest | Linux で 4.1.12、5.0.3、最新の 5.x。Vitest 4 で TypeScript のマッチャーを使う場合は `skipLibCheck: true` が必要。 |
 | macOS・Windows | Node 24.x とロックファイルの Vitest でユニットテストとビルド済みパッケージ・CLI を検証。PostgreSQL はローカル起動。macOS は Homebrew の PostgreSQL 17、Windows はランナーに付属する版を使用。 |
 | Linux の DB | Docker の PostgreSQL 17 と MySQL 8.4（ロックファイルの `mysql2` を使用）、Node 組み込みの SQLite。 |
 

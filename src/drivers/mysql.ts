@@ -22,8 +22,24 @@ const options = {
   },
 };
 
+/**
+ * mysql2 3.26 refuses `caching_sha2_password` over plain TCP unless the key is pinned or retrieval is allowed.
+ * Not allowed for every URL: a remote server's key could be swapped on the way, so only this machine's.
+ */
+export function keyRetrievalFor(url: string): { allowPublicKeyRetrieval?: true } {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return {};
+  }
+  const own = ["ssl", "allowPublicKeyRetrieval", "serverPublicKey"].some((k) => u.searchParams.has(k));
+  const local = /^(localhost|\[::1\]|127(\.\d{1,3}){3})$/i.test(u.hostname);
+  return local && !own ? { allowPublicKeyRetrieval: true } : {};
+}
+
 async function connect(url: string) {
-  const conn = await mysql.createConnection({ uri: url, ...options });
+  const conn = await mysql.createConnection({ uri: url, ...keyRetrievalFor(url), ...options });
   // Without a listener, a dropped connection would crash the worker; the next query reports it instead.
   conn.on("error", () => {});
   return conn;

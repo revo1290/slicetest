@@ -56,8 +56,8 @@ describe("compatibility", () => {
     const nodeMinimums = [...new Set(matrix.map((entry) => entry.node))];
     expect(nodeMinimums).toEqual(["22.22.0", "24.7.0", "26.0.0"]);
     expect(pkg.engines.node).toBe(nodeMinimums.map((node) => `^${node}`).join(" || "));
-    expect(pkg.peerDependencies.vitest).toBe("^4.1.11 || ^5.0.2");
-    expect(matrix.map((entry) => entry.vitest)).toEqual(expect.arrayContaining(["4.1.11", "5.0.2", "5"]));
+    expect(pkg.peerDependencies.vitest).toBe("^4.1.12 || ^5.0.3");
+    expect(matrix.map((entry) => entry.vitest)).toEqual(expect.arrayContaining(["4.1.12", "5.0.3", "5"]));
     expect(lock.engines).toEqual(pkg.engines);
     expect(lock.peerDependencies.vitest).toBe(pkg.peerDependencies.vitest);
     expect(linux.steps.find((step) => step.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"]).toBe("${{ matrix.node }}");
