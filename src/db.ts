@@ -3,6 +3,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Driver, Row, Table } from "./drivers/driver.js";
 import { Factory } from "./factory.js";
+import { activeRedactor } from "./redact.js";
 import type { QueryList, QueryLog } from "./query-log.js";
 
 /** Tables that record applied migrations. Truncating them would make tools re-run migrations. */
@@ -25,6 +26,10 @@ const MIGRATION_TABLES = [
   "ar_internal_metadata",
   "__EFMigrationsHistory",
 ];
+
+/** SQL that starts, after comments and parentheses, with a word that reads. */
+// Not `/\*[\s\S]*?\*/`: able to run past a comment's end, it backtracked exponentially over many comments.
+const READING = /^(?:\s|\(|--[^\n]*(?:\n|$)|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|#[^\n]*(?:\n|$))*(?:select|with|explain|show|values|table|describe|desc)\b/i;
 
 /** Rows Django's `migrate` writes through post_migrate, which nothing writes again and no seed can reproduce. */
 const DJANGO_TABLES = ["django_content_type", "auth_permission", "django_site"];
@@ -104,6 +109,18 @@ export class Db {
     return this.#driver.query<T>(sql, params);
   }
 
+  /**
+   * One statement that only reads, in a transaction the engine keeps read-only: for SQL from a caller
+   * that may not write (`slicetest mcp`). On a superuser connection a query can still read server files.
+   */
+  async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
+    // Not enough alone (WITH … DELETE passes), and needed beside the transaction (Postgres's COPY … TO PROGRAM reads).
+    if (!READING.test(sql)) {
+      throw new Error("slicetest: only a query that reads runs here (SELECT, WITH, EXPLAIN, SHOW, VALUES, TABLE or DESCRIBE)");
+    }
+    return this.#driver.readOnly<T>(sql);
+  }
+
   /** Rows of a table, optionally filtered, ordered by the first column unless `orderBy` is given. */
   async rows<T extends Row = Row>(table: string, where: Where = {}, opts: RowsOptions = {}): Promise<T[]> {
     const { clause, params } = this.#where(where);
@@ -120,7 +137,7 @@ export class Db {
   async one<T extends Row = Row>(table: string, where: Where = {}): Promise<T> {
     const rows = await this.rows<T>(table, where, { limit: 3 });
     if (rows.length === 1) return rows[0]!;
-    const found = rows.length === 0 ? "none" : `${rows.length === 3 ? "3 or more" : rows.length}, e.g.\n${rows.map((r) => `  ${JSON.stringify(r)}`).join("\n")}`;
+    const found = rows.length === 0 ? "none" : `${rows.length === 3 ? "3 or more" : rows.length}, e.g.\n${rows.map((r) => `  ${JSON.stringify(activeRedactor().row(table, r))}`).join("\n")}`;
     throw new Error(`slicetest: expected exactly one row in ${table} where ${JSON.stringify(where)}, found ${found}`);
   }
 

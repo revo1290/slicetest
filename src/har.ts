@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { mergeRecordings, queryOf, redactRequest, type Recording } from "./recording.js";
+import { mergeRecordings, queryOf, redactRecording, type Recording } from "./recording.js";
+import { Redactor } from "./redact.js";
 
 /**
  * `slicetest import session.har`: turn a HAR file (saved from the browser's
@@ -32,7 +33,7 @@ export function harEntries(har: unknown, file = "the HAR file"): HarEntry[] {
 }
 
 /** The entry as a recording, if it is under `upstream` and replayable; otherwise why not. */
-export function toRecording(entry: HarEntry, upstream: string): Recording | "elsewhere" | "skipped" {
+export function toRecording(entry: HarEntry, upstream: string, redactor = Redactor.from(undefined)): Recording | "elsewhere" | "skipped" {
   const base = new URL(upstream);
   let url: URL;
   try {
@@ -49,12 +50,12 @@ export function toRecording(entry: HarEntry, upstream: string): Recording | "els
   const query = queryOf(url.searchParams);
   const sent = entry.request.postData?.text;
   const json = parse(sent);
-  const request: Recording["request"] = redactRequest({
+  const request: Recording["request"] = {
     method,
     path: url.pathname.slice(prefix.length) || "/",
     ...(Object.keys(query).length ? { query } : {}),
     ...(json !== undefined ? { json } : sent ? { body: sent } : {}),
-  });
+  };
 
   const content = entry.response.content ?? {};
   let text = content.text ?? "";
@@ -66,17 +67,20 @@ export function toRecording(entry: HarEntry, upstream: string): Recording | "els
     (entry.response.headers ?? []).flatMap((h) => (KEPT_HEADERS.includes(h.name.toLowerCase()) ? [[h.name.toLowerCase(), h.value]] : [])),
   );
   const body = parse(text);
-  return {
-    request,
-    response: {
-      status: entry.response.status,
-      ...(Object.keys(headers).length ? { headers } : {}),
-      ...(body !== undefined ? { json: body } : text ? { body: text } : {}),
+  return redactRecording(
+    {
+      request,
+      response: {
+        status: entry.response.status,
+        ...(Object.keys(headers).length ? { headers } : {}),
+        ...(body !== undefined ? { json: body } : text ? { body: text } : {}),
+      },
     },
-  };
+    redactor,
+  );
 }
 
-export async function importHar(harFile: string, targets: HarTarget[]) {
+export async function importHar(harFile: string, targets: HarTarget[], redactor = Redactor.from(undefined)) {
   const text = await readFile(harFile, "utf8");
   let har: unknown;
   try {
@@ -91,7 +95,7 @@ export async function importHar(harFile: string, targets: HarTarget[]) {
   for (const t of targets) {
     const recordings: Recording[] = [];
     for (const e of entries) {
-      const r = toRecording(e, t.upstream);
+      const r = toRecording(e, t.upstream, redactor);
       if (r === "elsewhere") continue;
       claimed.add(e);
       if (r === "skipped") skipped++;

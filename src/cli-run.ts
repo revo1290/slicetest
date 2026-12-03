@@ -48,6 +48,7 @@ const OPTIONS = {
   diagrams: { type: "string" },
   stub: { type: "string" },
   upstream: { type: "string" },
+  sql: { type: "string" },
   json: { type: "boolean" },
   update: { type: "boolean", short: "u" },
   reporter: { type: "string", multiple: true },

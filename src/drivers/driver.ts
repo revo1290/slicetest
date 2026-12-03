@@ -46,6 +46,8 @@ export interface TableShape {
 
 export interface Driver {
   query<T extends Row = Row>(sql: string, params?: unknown[]): Promise<T[]>;
+  /** Run one statement, never more, in a transaction that can't write. */
+  readOnly<T extends Row = Row>(sql: string): Promise<T[]>;
   /** Several parameterless SELECTs in one round trip. */
   queryAll(sqls: string[]): Promise<Row[][]>;
   /** Run a script of several statements, e.g. a seed file. */

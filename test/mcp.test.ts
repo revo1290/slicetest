@@ -58,6 +58,18 @@ test("a tool runs the same command as the CLI: a request's report comes back as 
     const json = JSON.parse((await call("session_request", { method: "GET", path: "/polls/1", format: "json" })).text);
     expect(json.response.json).toEqual({ id: 1, title: "Tea?" });
     expect(await call("session_make", { table: "polls", rows: { title: "Coffee?" } })).toEqual({ isError: false, text: 'polls: {"id":2,"title":"Coffee?"}\n' });
+    // Raw SQL only reads on Postgres too, however it is dressed up.
+    for (const sql of [
+      "DELETE FROM votes",
+      "SELECT 1; COMMIT; DELETE FROM votes",
+      "WITH gone AS (DELETE FROM votes RETURNING 1) SELECT count(*) FROM gone",
+      "COPY (SELECT 1) TO PROGRAM 'true'",
+      "EXPLAIN ANALYZE DELETE FROM votes",
+      "WITH a AS (SELECT set_config('transaction_read_only', 'off', true)) DELETE FROM votes",
+    ]) {
+      expect((await call("session_db", { sql })).isError, sql).toBe(true);
+    }
+    expect((await call("session_db", { sql: "SELECT count(*) AS n FROM votes" })).text).toBe('{"n":1}\n');
     expect(await call("session_stop")).toEqual({ isError: false, text: "Session stopped.\n" });
   } finally {
     await mcp.close();

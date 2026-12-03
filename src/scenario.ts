@@ -58,15 +58,21 @@ function define(register: typeof test | typeof test.only | typeof test.skip) {
           await runtime.reportDiagram(file, task.name, true);
         });
         const started = Date.now();
-        await runtime.beforeScenario();
-        setScenarioDeadline(started, task.timeout);
         try {
-          await body(runtime.context());
-        } finally {
-          clearScenarioDeadline();
+          await runtime.beforeScenario();
+          setScenarioDeadline(started, task.timeout);
+          try {
+            await body(runtime.context());
+          } finally {
+            clearScenarioDeadline();
+          }
+          // Leaves a margin for the checks after the wait, so `idle` reports before Vitest's timeout does.
+          await runtime.afterScenario(task.timeout ? started + task.timeout - 500 : undefined);
+        } catch (e) {
+          // The one place every scenario's failure passes, before a reporter prints it.
+          runtime.redactor.error(e);
+          throw e;
         }
-        // Leaves a margin for the checks after the wait, so `idle` reports before Vitest's timeout does.
-        await runtime.afterScenario(task.timeout ? started + task.timeout - 500 : undefined);
         await runtime.reportDiagram(file, task.name, false);
       },
       timeout,

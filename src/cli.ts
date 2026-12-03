@@ -18,7 +18,7 @@ const HELP = `Usage: slicetest [filters...] [options]
        slicetest doctor [--config <file>]
        slicetest record [--out <file>] [--port <n>]
        slicetest session start | request <METHOD> <path> | save <name> | stop | …
-       slicetest mcp [--config <file>]
+       slicetest mcp [--config <file>] [--sql off|read|write]
        slicetest import <file.har> [--stub <name>] [--upstream <url>]
        slicetest list [filters...] [--tag <tag>] [-t <pattern>] [--json]
 
@@ -35,7 +35,8 @@ through it (a browser, curl), press Enter, and get the session as a YAML scenari
 (database changes, stub calls, SQL, app output); \`session save\` writes the requests
 as a scenario. See \`slicetest session --help\`.
 \`slicetest mcp\` serves the session commands as MCP tools over stdio (needs
-@modelcontextprotocol/sdk installed).
+@modelcontextprotocol/sdk installed). Its session_db runs one read-only query (--sql read);
+--sql off takes raw SQL away, --sql write lets it write.
 \`slicetest list\` shows the YAML scenarios (file, line, tags, steps) and which ones
 --tag / -t / filters select, without starting anything; --json for tools.
 \`slicetest import\` turns a HAR file (the browser's network panel: "Save all as
@@ -138,8 +139,10 @@ export async function main(argv = process.argv.slice(2)) {
     : CONFIG_NAMES.map((n) => path.resolve(n)).find((p) => existsSync(p));
   if (positionals[0] === "mcp") {
     // Nothing else may write to stdout: it carries the protocol.
-    const { serveMcp } = await import("./mcp.js");
-    await serveMcp(values.config);
+    const { serveMcp, SQL_MODES } = await import("./mcp.js");
+    const sql = values.sql as (typeof SQL_MODES)[number] | undefined;
+    if (sql !== undefined && !SQL_MODES.includes(sql)) throw new Error(`slicetest mcp: --sql takes ${SQL_MODES.join(", ")}, got "${sql}"`);
+    await serveMcp(values.config, undefined, { sql });
     return;
   }
   if (positionals[0] === "doctor") {
@@ -183,7 +186,9 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (targets.length === 0) throw new Error("slicetest import: no stub to import into. Give stubs an `upstream` in the config, or pass --stub <name> --upstream <url>.");
     const { importHar } = await import("./har.js");
-    const { written, skipped, others } = await importHar(path.resolve(har), targets);
+    const { Redactor } = await import("./redact.js");
+    if (config?.redact !== undefined) (await import("./config.js")).resolveOptions(config, root);
+    const { written, skipped, others } = await importHar(path.resolve(har), targets, Redactor.from(config?.redact));
     const lines = [
       ...written.map((w) => `  ${w.name}: ${w.count} recording(s) → ${path.relative(process.cwd(), w.file)}`),
       ...(written.length === 0 ? [`No requests in ${har} go to ${targets.map((t) => t.upstream).join(", ")}.`] : []),

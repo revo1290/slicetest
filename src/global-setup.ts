@@ -17,6 +17,7 @@ import { appSpecFile, formatCoverage, formatUsage, OpenApiSpec } from "./openapi
 import { formatGrpcCoverage, formatGrpcUsage, ProtoSchema } from "./grpc.js";
 import { machineNetwork, needsNetwork } from "./network.js";
 import { mergeRecordings, type Recording } from "./recording.js";
+import { Redactor } from "./redact.js";
 import { applySqlFiles, sqlMigrationFiles } from "./sql-migrations.js";
 import "./provided.js";
 import { markSetupFailed } from "./setup-state.js";
@@ -43,6 +44,8 @@ export default async function setup(project: TestProject) {
   // No database (`db: false`): nothing to start or migrate, only the builds to wait for.
   const database = await (opts.db.none ? builds.then(() => undefined) : startDatabase(opts, builds)).catch((e: unknown) => {
     markSetupFailed();
+    // Build and migration output, database URLs included.
+    Redactor.from(opts.redact).error(e);
     throw e;
   });
 

@@ -1,0 +1,14 @@
+# Redaction (test/redact-output.test.ts, test/redact-session.test.ts).
+app:
+  command: node app.mjs
+  env:
+    PORT: "{{app.port}}"
+    DATABASE_PATH: "{{db.path}}"
+    SLACK_URL: "{{stub.slack}}"
+  ready: { path: /health }
+db:
+  engine: sqlite
+  migrate: { sql: schema.sql }
+stubs: [slack]
+redact:
+  columns: [users.ssn]

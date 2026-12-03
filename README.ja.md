@@ -94,6 +94,8 @@ npx slicetest session save polls-create                              # start / r
 npx slicetest session stop
 ```
 
+レポート中の認証情報は `[redacted]` になります。アプリが発行した値を次のリクエストで使うときは、書き写さずに `{{last.json.<パス>}}`（例: `-H 'Authorization: Bearer {{last.json.access_token}}'`）と書きます。`save` はこれを `capture` にします。自分で入力した秘密の値は、再実行で送るためファイルに残り、その場所が一覧表示されます。テスト用の値を使ってください。
+
 アプリのソースが変わると（`--watch` と同じ判定）、次のリクエストの前に `app.build` を実行してアプリを起動し直し、レポートにそう書きます。終了したアプリも起動し直します。マイグレーションと設定ファイルの変更は `session stop` と `start` が必要で、その旨を表示します。`save` が書く期待値はアプリが返した値で、正しい値かどうかは保証しません。コミットする前に見直してください。
 
 ## シナリオが失敗したとき
@@ -117,6 +119,21 @@ app output during this scenario:
 TypeError: Cannot read properties of undefined (reading 'email')
 -----------------
 ```
+
+### 出力中の秘密情報: `redact`
+
+失敗時の出力、GitHub Actions の注釈、`trace()`、シーケンス図、`session` と MCP のレポート、記録ファイルでは、認証情報を `[redacted]` にします（比較には実際の値を使います）。既定では `password`、`token`、`api_key` などの名前の値、`authorization` や `cookie` などのヘッダー、JWT、`Bearer` / `Basic`、URL 内のパスワードが対象です。追加は設定で指定します。
+
+```yaml
+redact:
+  keys: [ssn, card_number]
+  headers: [x-internal-key]
+  columns: [users.email, "*.ssn"]
+  patterns: ['sk_live_\w+']
+# redact: false   # すべて表示する
+```
+
+名前と形で判定するため、漏れを完全には防げません（[防げないもの](docs/guarantees.md#redaction)、英語）。
 
 どのルートにも一致しなかったスタブ呼び出しには、いちばん近いルートと最初の違い（メソッド、パス、ヘッダー、JSON のフィールドと値など）を示します。アプリの出力はそのシナリオの分だけ、データベースはリセット直後からの差分だけを表示します。
 
@@ -174,6 +191,8 @@ scenario("投票を作ると保存され、Slack に通知される", async ({ h
 npm i -D @modelcontextprotocol/sdk
 claude mcp add slicetest -- npx slicetest mcp      # Claude Code。プロジェクトのディレクトリで
 ```
+
+MCP の呼び出し元は、端末の前の人より信頼度が低いものとして扱います。`session_db` の `sql` は読み取り専用のクエリ 1 文だけです（`--sql off` で SQL を無効化、`--sql write` で書き込みを許可）。`session_save` はプロジェクト内の `*.scenario.yaml` にしか書きません。引数はツールのスキーマで検証し、長い応答は途中を省きます。詳しくは [セキュリティモデル](docs/security-model.md#the-mcp-server)（英語）。
 
 JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "command": "npx", "args": ["slicetest", "mcp"] } } }` です。サーバーはクライアントが起動したディレクトリの `slicetest.config.yaml`（または `--config`）を使います。MCP クライアントは環境変数の一部だけを渡してサーバーを起動することがある（SDK のクライアントは `PATH`、`HOME` など数個だけ）ので、`SLICETEST_DB_SERVER` や `SLICETEST_DATABASE_URL` はクライアントの `env` 設定（`claude mcp add -e SLICETEST_DB_SERVER=local slicetest -- npx slicetest mcp`）か、設定ファイル（`db.server`、`db.url`）で渡してください。
 

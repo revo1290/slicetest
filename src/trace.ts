@@ -1,6 +1,7 @@
 import type { Changes } from "./db.js";
 import type { HttpResponse } from "./http.js";
 import type { Mailbox } from "./mail.js";
+import type { Redactor } from "./redact.js";
 import type { Stub } from "./stub.js";
 import type { GrpcResponse } from "./grpc-client.js";
 
@@ -54,6 +55,19 @@ export function mask<T>(value: T, opts: MaskOptions = {}): T {
     return v;
   };
   return walk(value) as T;
+}
+
+/** The trace with secrets hidden, by the config's `redact`. */
+export function redactTrace(trace: Trace, redactor: Redactor): Trace {
+  const body = (b: unknown) => (typeof b === "string" ? redactor.body(b) : redactor.value(b));
+  const request = (r: string) => redactor.url(r);
+  return {
+    http: trace.http.map((h) => ({ ...h, request: request(h.request), ...(h.body !== undefined ? { body: body(h.body) } : {}) })),
+    ...(trace.grpc ? { grpc: trace.grpc.map((g) => ({ ...g, ...(g.message !== undefined ? { message: redactor.value(g.message) } : {}) })) } : {}),
+    stubs: Object.fromEntries(Object.entries(trace.stubs).map(([n, calls]) => [n, calls.map((c) => ({ ...c, request: request(c.request), ...(c.body !== undefined ? { body: body(c.body) } : {}) }))])),
+    db: redactor.changes(trace.db),
+    ...(trace.mail ? { mail: trace.mail.map((m) => ({ ...m, subject: redactor.text(m.subject), text: redactor.text(m.text) })) } : {}),
+  };
 }
 
 export function buildTrace(history: readonly HttpResponse[], stubs: Iterable<Stub>, db: Changes, mailbox?: Mailbox, grpc?: readonly GrpcResponse[]): Trace {

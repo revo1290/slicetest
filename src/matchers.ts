@@ -2,6 +2,7 @@ import { expect } from "vitest";
 import { Db, type Where } from "./db.js";
 import { setCookies, type HttpResponse, type SetCookie } from "./http.js";
 import { describeGraphQL } from "./graphql.js";
+import { activeRedactor } from "./redact.js";
 import { schemaProblems } from "./schema.js";
 import { Stub, subset, type GrpcMatchOptions, type MatchOptions, type RecordedCall } from "./stub.js";
 import type { GrpcResponse } from "./grpc-client.js";
@@ -63,7 +64,9 @@ const MAX_SHOWN = 5;
 
 function describeCalls(calls: RecordedCall[]) {
   if (calls.length === 0) return "  (no calls)";
-  const shown = calls.slice(-MAX_SHOWN).map((c) => {
+  // Hidden before any cut: half a value wouldn't be recognised.
+  const shown = calls.slice(-MAX_SHOWN).map((call) => {
+    const c = { ...call, body: activeRedactor().body(call.body) };
     if (c.grpc) return `  ${c.grpc.method}${c.body ? `  ${c.body.length > 200 ? `${c.body.slice(0, 200)}…` : c.body}` : ""}`;
     const q = c.query.size ? `?${c.query}` : "";
     if (c.graphql) return `  ${describeGraphQL(c.graphql)} (${c.method} ${c.path})  variables ${JSON.stringify(c.graphql.variables)}`;
@@ -259,7 +262,8 @@ expect.extend({
     return {
       pass,
       message: () => {
-        const body = received.text.length > 1000 ? `${received.text.slice(0, 1000)}…` : received.text;
+        const text = activeRedactor().body(received.text);
+        const body = text.length > 1000 ? `${text.slice(0, 1000)}…` : text;
         return (
           `expected ${received.method} ${received.url} ${this.isNot ? "not " : ""}to respond ${describeStatus(status)}, got ${received.status}\n` +
           `Response body:\n  ${body || "(empty)"}`
@@ -354,7 +358,7 @@ expect.extend({
       pass,
       message: () =>
         `expected ${table} ${this.isNot ? "not " : ""}to have ${want} matching ${this.utils.stringify(where)}, found ${n}\n` +
-        (sample.length ? `First rows in ${table}:\n${sample.map((r) => `  ${JSON.stringify(r)}`).join("\n")}` : `${table} is empty`),
+        (sample.length ? `First rows in ${table}:\n${sample.map((r) => `  ${JSON.stringify(activeRedactor().row(table, r))}`).join("\n")}` : `${table} is empty`),
     };
   },
 });

@@ -1,4 +1,5 @@
 import { formatChanges, type Changes } from "./db.js";
+import type { Redactor } from "./redact.js";
 
 /**
  * What one `slicetest session request` did: the response and, for the time it took, the same parts
@@ -62,6 +63,38 @@ export interface StubCallReport {
   explain?: string;
   /** The JSON or text the app sent, shortened. */
   body?: string;
+}
+
+/** The report with secrets hidden, before it leaves the session: as text, JSON or an MCP result. */
+export function redactReport(r: RequestReport, redactor: Redactor): RequestReport {
+  const text = (s: string) => redactor.text(s);
+  return {
+    ...r,
+    request: { ...r.request, path: redactor.url(r.request.path) },
+    ...(r.response
+      ? { response: { ...r.response, headers: redactor.headers(r.response.headers), text: redactor.body(r.response.text), ...(r.response.json !== undefined ? { json: redactor.value(r.response.json) } : {}) } }
+      : {}),
+    ...(r.grpc
+      ? { grpc: { ...r.grpc, messages: redactor.value(r.grpc.messages), metadata: redactor.headers(r.grpc.metadata), ...(r.grpc.statusMessage ? { statusMessage: text(r.grpc.statusMessage) } : {}) } }
+      : {}),
+    ...(r.error ? { error: text(r.error) } : {}),
+    ...(r.busy ? { busy: text(r.busy) } : {}),
+    notes: r.notes.map(text),
+    changes: redactor.changes(r.changes),
+    // Their bodies were hidden before they were shortened (`Runtime.since`).
+    stubCalls: r.stubCalls.map((c) => ({
+      ...c,
+      path: redactor.url(c.path),
+      ...(c.query ? { query: redactor.url(`?${c.query}`).slice(1) } : {}),
+      ...(c.explain ? { explain: text(c.explain) } : {}),
+      ...(c.grpcMessage ? { grpcMessage: text(c.grpcMessage) } : {}),
+    })),
+    stubErrors: r.stubErrors.map(text),
+    contract: r.contract.map(text),
+    ...(r.sql ? { sql: { ...r.sql, shapes: r.sql.shapes.map((s) => ({ ...s, sql: text(s.sql) })) } } : {}),
+    mail: r.mail.map((m) => ({ ...m, subject: text(m.subject) })),
+    output: { app: text(r.output.app), services: Object.fromEntries(Object.entries(r.output.services).map(([n, s]) => [n, text(s)])) },
+  };
 }
 
 const MAX_BODY = 2000;

@@ -1,6 +1,7 @@
 import { waitBudget } from "./deadline.js";
 import { expect, inject } from "vitest";
 import { recordYamlFailure } from "./ci.js";
+import { activeRedactor } from "./redact.js";
 import "./provided.js";
 import { formatChanges } from "./db.js";
 import "./matchers.js";
@@ -61,11 +62,12 @@ async function runSteps(doc: YamlFile, sc: YamlScenario, steps: Step[], ctx: Sce
         "request" in step || isGrpcCall(step) ? (step.every ?? 200) : 50,
       );
     } catch (e) {
-      const label = step.name ?? describeStep(step);
+      activeRedactor().error(e);
+      const label = activeRedactor().text(step.name ?? describeStep(step));
       const where = `${doc.file}:${step.line} (${sc.name}, ${[...trail, `step ${i + 1}: ${label}`].join(" → ")})`;
       const ciDir = inject("slicetestDb")?.ciDir;
       if (ciDir && doc.path) {
-        const message = (e instanceof Error ? e.message : String(e)).replace(/\x1b\[[0-9;]*m/g, "");
+        const message = activeRedactor().text((e instanceof Error ? e.message : String(e)).replace(/\x1b\[[0-9;]*m/g, ""));
         recordYamlFailure(ciDir, { file: doc.path, line: step.line, scenario: sc.name, step: [...trail, `step ${i + 1}: ${label}`].join(" → "), message });
       }
       if (e instanceof Error) {

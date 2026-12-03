@@ -756,6 +756,56 @@
     "offline": {
       "type": "boolean"
     },
+    "redact": {
+      "description": "Values hidden in everything slicetest writes: failure output, CI annotations and summary, session and MCP reports, traces, diagrams, recordings and saved scenarios. Credential headers and names (password, token, …) and token-shaped values are hidden by default. Scenarios compare the real values. false hides nothing.",
+      "oneOf": [
+        {
+          "const": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "keys": {
+              "type": "array",
+              "description": "JSON, form, query and column names whose values are hidden, at any depth, ignoring case",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "headers": {
+              "type": "array",
+              "description": "Header names whose values are hidden",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "columns": {
+              "type": "array",
+              "description": "Database columns: users.email, or *.ssn for every table",
+              "items": {
+                "type": "string",
+                "pattern": "^[^.].*\\.[^.]+$"
+              }
+            },
+            "patterns": {
+              "type": "array",
+              "description": "Regular expressions; what they match is hidden wherever it appears, logs included",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "defaults": {
+              "type": "boolean",
+              "description": "false: hide only what is listed here"
+            }
+          }
+        }
+      ]
+    },
     "network": {
       "type": "object",
       "additionalProperties": false,

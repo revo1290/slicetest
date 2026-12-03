@@ -47,6 +47,19 @@ export class MysqlDriver implements Driver {
     return rowsOf(rows) as T[];
   }
 
+  async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
+    // The transaction stops neither: an executable comment can hide DDL, which commits it, and OUTFILE writes a file.
+    if (/\/\*M?!|\b(outfile|dumpfile)\b/i.test(sql)) throw new Error("slicetest: executable comments (/*! … */), OUTFILE and DUMPFILE aren't run read-only");
+    await this.conn.query("START TRANSACTION READ ONLY");
+    try {
+      // A prepared statement is one statement; `query` runs several (multipleStatements).
+      const [rows] = await this.conn.execute(sql);
+      return rowsOf(rows) as T[];
+    } finally {
+      await this.conn.query("ROLLBACK");
+    }
+  }
+
   async queryAll(sqls: string[]): Promise<Row[][]> {
     if (sqls.length === 0) return [];
     // With multipleStatements, several SELECTs come back as one array of result sets.

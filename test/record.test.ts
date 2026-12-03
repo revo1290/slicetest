@@ -31,7 +31,7 @@ test("a session becomes stubs, requests with loosened expectations, captures, re
     { orders: { inserted: [{ id }], updated: [{ key: { id }, before: {}, after: {}, changed: [] }], deleted: [] } },
     { name: "checkout", now: new Date("2026-10-01T00:00:00Z") },
   );
-  expect(summary).toEqual({ requests: 3, skippedAssets: 1, stubs: 1, tables: ["orders"], unanswered: [] });
+  expect(summary).toEqual({ requests: 3, skippedAssets: 1, stubs: 1, tables: ["orders"], unanswered: [], secrets: ["step 3 (POST /orders/{{id}}/pay): json.token"] });
   expect(yaml).toMatch(/^# Recorded with `npx slicetest record` on 2026-10-01/);
   expect(parse(yaml).scenarios[0]).toEqual({
     name: "checkout",
