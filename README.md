@@ -118,7 +118,7 @@ Set `db: { engine: "mysql" }` (or give a `mysql://` URL) and install the driver:
 npm i -D mysql2 @testcontainers/mysql   # the second is only needed without db.url
 ```
 
-The container tests use the lockfile's `mysql2` 3.24.5. With `mysql2` 3.26.0, authentication to slicetest's default MySQL container fails because the driver requires TLS or a trusted RSA key by default for full authentication. See the [mysql2 advisory](https://github.com/sidorares/node-mysql2/security/advisories/GHSA-cc6q-ch5m-cffx).
+`mysql2` 3.26 and later won't fetch the server's RSA key over plain TCP unless told to (see the [mysql2 advisory](https://github.com/sidorares/node-mysql2/security/advisories/GHSA-cc6q-ch5m-cffx)). slicetest allows it only for a `db.url` on this machine (`localhost`, `127.x.x.x`, `::1`), which is where the container it starts answers. For a MySQL server elsewhere, connect over TLS or add `?allowPublicKeyRetrieval=true` to `db.url` yourself; a URL that already sets `ssl`, `allowPublicKeyRetrieval` or `serverPublicKey` is left as it is.
 
 Everything works the same: `mysql:8.4` in a container, a migrated template cloned per worker (tables, foreign keys, views and triggers; stored routines are not copied), a `TRUNCATE` reset that only touches tables that were written to, and `db.*` helpers whose rows look like Postgres's (`BOOLEAN` as `true`/`false`, `BIGINT` ids as numbers, `DATETIME` in UTC). Only the SQL you write yourself differs: `?` placeholders in `db.query` and YAML `sql` steps. `db.schemas` defaults to the database in the URL. `SLICETEST_DATABASE_URL` is only used by projects on the same engine as its scheme, so a CI job can provide one Postgres server while a MySQL project starts its own container.
 
@@ -531,7 +531,7 @@ slicetest: gRPC coverage (protos/orders/v1/orders.proto): 2/4 methods (50%)
   orders.v1.Orders/CancelOrder  ✗
 ```
 
-The failure output lists the gRPC calls to the app (`orders.v1.Orders/PlaceOrder → UNAVAILABLE "billing: …" (12ms)`) and each stub call with its status and message, `trace()` has a `grpc` list and the stub calls as `gRPC <method>` with `grpcStatus`, and `--diagrams` draws both. In YAML, a stub step takes `grpc:` instead of `on`, with `reply: { message }` (or `stream`, `metadata`, `trailers`), `fail: UNAVAILABLE` or `fail: { status, message }`; a `grpc:` step calls the app; a received step takes `grpc:` instead of `call` (see [YAML scenarios](#yaml-scenarios)). `protobufjs` (7.6 or later) is an optional peer dependency, needed only when a config has `grpc`: `npm i -D protobufjs`. The fixture in `test/fixtures/grpc` is a Python `grpcio` app, with an HTTP facade on the same stubs.
+The failure output lists the gRPC calls to the app (`orders.v1.Orders/PlaceOrder → UNAVAILABLE "billing: …" (12ms)`) and each stub call with its status and message, `trace()` has a `grpc` list and the stub calls as `gRPC <method>` with `grpcStatus`, and `--diagrams` draws both. In YAML, a stub step takes `grpc:` instead of `on`, with `reply: { message }` (or `stream`, `metadata`, `trailers`), `fail: UNAVAILABLE` or `fail: { status, message }`; a `grpc:` step calls the app; a received step takes `grpc:` instead of `call` (see [YAML scenarios](#yaml-scenarios)). `protobufjs` (7.6.5 or later; 8.6.6 or later in 8.x) is an optional peer dependency, needed only when a config has `grpc`: `npm i -D protobufjs`. The fixture in `test/fixtures/grpc` is a Python `grpcio` app, with an HTTP facade on the same stubs.
 
 ### Hard-coded hosts: `hosts`
 
@@ -1354,7 +1354,7 @@ A combination is supported to the extent covered by [CI](.github/workflows/ci.ym
 
 | Component | Tested on pushes and pull requests |
 |---|---|
-| Node.js and Vitest on Ubuntu | Node **22.22.0** with Vitest **4.1.11** and **5.0.2**, Node **24.7.0** with the lockfile's Vitest, and Node **26.0.0** with the latest Vitest **5.x**. Each job type-checks and builds slicetest using the lockfile, then runs the full Node/Python suite, built-package tests and CLI with its selected Vitest version. The npm ranges are Node `^22.22.0 \|\| ^24.7.0 \|\| ^26.0.0` and Vitest `^4.1.11 \|\| ^5.0.2`. |
+| Node.js and Vitest on Ubuntu | Node **22.22.0** with Vitest **4.1.12** and **5.0.3**, Node **24.7.0** with the lockfile's Vitest, and Node **26.0.0** with the latest Vitest **5.x**. Each job type-checks and builds slicetest using the lockfile, then runs the full Node/Python suite, built-package tests and CLI with its selected Vitest version. The npm ranges are Node `^22.22.0 \|\| ^24.7.0 \|\| ^26.0.0` and Vitest `^4.1.12 \|\| ^5.0.3`. |
 | macOS and Windows | Node **24.x** and the lockfile's Vitest. Both run type checking, the unit project and the built-package and CLI tests with `SLICETEST_DB_SERVER=local`. |
 | PostgreSQL | **17** (`postgres:17-alpine`) in Docker on Ubuntu. In local mode, **17** from Homebrew on macOS and the runner's installed PostgreSQL on Windows and in Ubuntu's local-server unit tests (runner major versions can change). |
 | MySQL and SQLite | **MySQL 8.4** in Docker on Ubuntu with the lockfile's `mysql2`. **SQLite** via the Node binary's `node:sqlite` in Ubuntu's full suite and in the isolation tests on macOS and Windows. |

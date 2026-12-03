@@ -4,21 +4,21 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.5.16</version>
+    <version>4.2.0</version>
   </parent>
   <groupId>example</groupId>
   <artifactId>polls</artifactId>
   <version>0.0.1</version>
   <properties>
     <java.version>21</java.version>
-    <!-- Not the versions Spring Boot 3.5.16 manages (Tomcat 10.1.55, pgjdbc 42.7.11): OSV lists advisories for both, fixed in these. -->
-    <tomcat.version>10.1.60</tomcat.version>
-    <postgresql.version>42.7.12</postgresql.version>
+    <!-- Newer than what Spring Boot 4.2.0 manages (Tomcat 11.0.27, pgjdbc 42.7.14): advisories against Boot's defaults were fixed only in newer releases. -->
+    <tomcat.version>11.0.29</tomcat.version>
+    <postgresql.version>42.7.15</postgresql.version>
   </properties>
   <dependencies>
     <dependency>
       <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-web</artifactId>
+      <artifactId>spring-boot-starter-webmvc</artifactId>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -37,17 +37,22 @@
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-webmvc-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-testcontainers</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.testcontainers</groupId>
-      <artifactId>postgresql</artifactId>
+      <artifactId>testcontainers-postgresql</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.testcontainers</groupId>
-      <artifactId>junit-jupiter</artifactId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

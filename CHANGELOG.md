@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Security and dependency updates. `npm audit` reports 0 vulnerabilities (it reported 15, one critical).
+
+- The npm lockfile and ranges are on the newest releases: Vitest 5.1.2, Testcontainers 12.2.2, `mysql2` 3.26.1, `pg` 8.23.1, `@neondatabase/serverless` 1.2.2 and `@types/node` 26.6.11. This clears advisories in `undici`, `vite`, `@vitest/mocker`, `cross-spawn`, `fast-uri` and `source-map-js`.
+- `glob` and `minimatch` are overridden to 15 and 11 (`overrides`): Testcontainers' `archiver` still asks for versions with open advisories. The two ways `archiver` uses them were run on the new versions.
+- **Raises peer minimums:** Vitest `^4.1.12 || ^5.0.3` (earlier versions have `@vitest/mocker` advisories), `mysql2` 3.23.1 or later, and `protobufjs` 7.6.5 or later (8.6.6 or later in 8.x). CI runs the new Vitest minimums.
+- `mysql2` 3.26 stopped fetching the MySQL server's RSA key over plain TCP, which broke slicetest's own connection to its MySQL container (`PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`). slicetest now allows it only for a `db.url` on this machine; for a server elsewhere use TLS or `?allowPublicKeyRetrieval=true`.
+- The Spring Boot example is on Spring Boot 4.2.0 (Tomcat 11.0.29, PostgreSQL JDBC 42.7.15, Testcontainers Java 2.x, Jackson 3); the 9 JUnit cases pass.
+
 ## 0.12.0
 
 Secrets stay out of the output, and the MCP server trusts its caller less. Read the changes that can alter existing output or MCP use below.

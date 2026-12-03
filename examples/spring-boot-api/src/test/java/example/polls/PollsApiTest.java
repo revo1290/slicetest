@@ -103,7 +103,7 @@ class PollsApiTest extends ApiTestEnvironment {
     var res = send("GET", "/polls/1", null);
 
     assertThat(res.statusCode()).isEqualTo(200);
-    var json = new com.fasterxml.jackson.databind.ObjectMapper().readValue(res.body(), Map.class);
+    var json = new tools.jackson.databind.json.JsonMapper().readValue(res.body(), Map.class);
     assertThat(json).isEqualTo(Map.of("id", 1, "title", "朝食は？", "options", Map.of("a", "ごはん", "b", "パン"), "votes", Map.of("a", 2, "b", 1)));
   }
 
