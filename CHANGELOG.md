@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 Secrets stay out of the output, and the MCP server trusts its caller less. Read the changes that can alter existing output or MCP use below.
 
