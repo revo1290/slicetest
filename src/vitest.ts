@@ -53,7 +53,7 @@ export function slicetestPlugin(options?: SlicetestOptions | string, cli: { incl
     config(config) {
       const root = path.resolve(config.root ?? process.cwd());
       // Mutated rather than returned: a returned list would replace Vitest's default include instead of extending it.
-      const test = ((config as { test?: { include?: string[] } }).test ??= {});
+      const test = ((config as { test?: { include?: string[]; testTimeout?: number } }).test ??= {});
       // `slicetest record` runs only its own file. Extending the CLI's include would run every scenario file.
       if (!process.env[SESSION_ENV]) test.include = cli.include ?? [...(test.include ?? configDefaults.include), YAML_SCENARIOS];
       const resolved = resolveOptions(typeof options === "object" ? options : loadConfigFile(root, options), root);
@@ -70,6 +70,8 @@ export function slicetestPlugin(options?: SlicetestOptions | string, cli: { incl
           setupFiles: [path.join(here, `setup-file${ext}`)],
           provide: { slicetestOptions: resolved, slicetestWatch: {} },
           hookTimeout: 120_000,
+          // Not forced: a testTimeout the project or `--timeout` already set is the more specific choice.
+          ...(resolved.timeout && test.testTimeout === undefined ? { testTimeout: resolved.timeout } : {}),
         },
       } as Record<string, unknown>;
     },

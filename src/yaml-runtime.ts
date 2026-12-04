@@ -20,7 +20,7 @@ import { schemaProblems } from "./schema.js";
 import { sse, type ChaosOptions, type GrpcAnswer, type GrpcMatchOptions, type MatchOptions, type RecordedCall, type RouteBuilder, type ServerSentEvent, type StubResponse } from "./stub.js";
 import type { GrpcResponse } from "./grpc-client.js";
 import type { GrpcStatus } from "./grpc.js";
-import { lookup, scenarioTitle, type ChangeSpec, type Conditions, type FilePart, type Step, type YamlFile, type YamlScenario } from "./yaml.js";
+import { conditionSkips, lookup, scenarioTitle, type ChangeSpec, type Conditions, type FilePart, type Step, type YamlFile, type YamlScenario } from "./yaml.js";
 import type { SubmitOptions } from "./form.js";
 
 export { lookup };
@@ -30,7 +30,7 @@ type Vars = Record<string, unknown>;
 /** Registers the scenarios of one parsed YAML file. Called from the module the plugin generates for it. */
 export function defineYamlScenarios(doc: YamlFile) {
   for (const sc of doc.scenarios) {
-    const register = sc.only ? scenario.only : sc.skip ? scenario.skip : scenario;
+    const register = sc.skip || conditionSkips(sc) ? scenario.skip : sc.only ? scenario.only : scenario;
     const rows = sc.each ?? [undefined];
     rows.forEach((row, i) => {
       const title = row ? scenarioTitle(sc.name, row, i) : sc.name;

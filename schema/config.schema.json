@@ -848,6 +848,11 @@
       "type": "integer",
       "minimum": 1
     },
+    "timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How long a scenario may run, in milliseconds, unless it sets its own timeout (Vitest's testTimeout; 5000 by default)."
+    },
     "auth": {
       "oneOf": [
         {

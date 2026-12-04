@@ -68,6 +68,10 @@ Options:
                        ones that depend on another's leftovers
       --seed <n>       With --shuffle: repeat the order of that seed
       --retry <n>      Run a failing scenario up to n more times
+      --repeats <n>    Run every scenario n more times, each after a fresh reset; one
+                       failure fails it (finds flaky ones that --retry would hide)
+      --bail <n>       Stop the run after n failed scenarios
+      --timeout <ms>   How long a scenario may run (default 5000), unless it sets its own
       --diagrams <dir> Write a Mermaid sequence diagram of every scenario to <dir>,
                        one Markdown page per scenario file
   -v, --version        Show the version
@@ -83,6 +87,7 @@ Config (paths are relative to the config file):
   auth:     true | { audience, claims }   OpenID issuer at {{auth.issuer}} / {{auth.jwks}}
   openapi:  file | { spec, minCoverage }
   http:     { headers, query, timeout }
+  timeout:  20000   default scenario timeout in ms (--timeout overrides it)
   offline:  true    refuse calls to hosts no stub answers
   strictStubs: true fail scenarios with stub routes the app never called
   include:  [globs]  default ["**/*.scenario.{yaml,yml}"]

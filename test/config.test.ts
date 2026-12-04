@@ -42,7 +42,7 @@ test.each([
   [{ ...valid, stub: ["slack"] }, 'unknown key stub; did you mean "stubs"?'],
   [{ ...valid, strictstubs: true }, 'unknown key strictstubs; did you mean "strictStubs"?'],
   [{ ...valid, servers: {} }, 'unknown key servers; did you mean "services"?'],
-  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, grpc, services, containers, mail, offline, redact, network, strictStubs, workers, auth, include)"],
+  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, grpc, services, containers, mail, offline, redact, network, strictStubs, workers, timeout, auth, include)"],
   [{ app: { command: "x", readytimeout: 5 } }, 'unknown key app.readytimeout; did you mean "readyTimeout"?'],
   [{ ...valid, db: { migrations: { sql: "a.sql" } } }, 'unknown key db.migrations; did you mean "migrate"?'],
   [{ ...valid, stubs: [{ name: "gh", host: ["api.github.com"] }] }, 'unknown key stubs.gh.host; did you mean "hosts"?'],
@@ -149,6 +149,13 @@ test("intercepted hosts are mapped to their stub, in lower case", () => {
     "api.github.com": "github",
     "github.com": "github",
   });
+});
+
+test("timeout is a positive whole number of milliseconds and reaches the resolved options", () => {
+  expect(() => resolveOptions({ ...valid, timeout: 0 }, "/")).toThrow("timeout must be a positive whole number of milliseconds, got 0");
+  expect(() => resolveOptions({ ...valid, timeout: "30s" as never }, "/")).toThrow('timeout must be a positive whole number of milliseconds, got "30s"');
+  expect(resolveOptions({ ...valid, timeout: 20000 }, "/").timeout).toBe(20000);
+  expect(resolveOptions(valid, "/").timeout).toBeUndefined();
 });
 
 test("app.scope and workers are validated", () => {

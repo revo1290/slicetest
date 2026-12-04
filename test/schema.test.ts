@@ -54,6 +54,8 @@ scenarios:
     each: [{ n: 1 }]
     skip: false
     only: false
+    skipIf: { env: CI }
+    runIf: { env: STAGE, equals: prod }
     timeout: 5000
     steps:
       - stub: pay

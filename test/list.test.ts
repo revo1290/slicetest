@@ -68,3 +68,15 @@ test("an only: scenario the tag filter leaves out doesn't focus its file", async
   const listed = await listScenarios(root, { filters: ["focus"], tags: "!slow" });
   expect(listed.scenarios.map((s) => [s.name, s.status])).toEqual([["a", "run"], ["b", "filtered"]]);
 });
+
+test("a scenario its skipIf or runIf condition leaves out is listed as skipped, and doesn't take the focus of an only", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "slicetest-list-"));
+  await writeFile(
+    path.join(root, "a.scenario.yaml"),
+    "scenarios:\n  - name: real card\n    runIf: { env: STRIPE_KEY }\n    steps: [{ checkpoint: true }]\n  - name: not on CI\n    skipIf: { env: CI }\n    only: true\n    steps: [{ checkpoint: true }]\n  - name: plain\n    steps: [{ checkpoint: true }]\n",
+  );
+  const status = async (env: Record<string, string>) => (await listScenarios(root, { env })).scenarios.map((s) => [s.name, s.status]);
+
+  expect(await status({})).toEqual([["real card", "skip"], ["not on CI", "only"], ["plain", "filtered"]]);
+  expect(await status({ STRIPE_KEY: "sk", CI: "1" })).toEqual([["real card", "run"], ["not on CI", "skip"], ["plain", "run"]]);
+});

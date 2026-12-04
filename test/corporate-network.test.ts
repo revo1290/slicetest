@@ -46,12 +46,14 @@ beforeAll(async () => {
     upstream: Upstream.from(env),
     trust: await trustedCertificates({ env, system: () => [] }),
   });
-});
+  // On Windows CI this hook hit Vitest's 10 s default while keytool (a JVM start) still held corp.jks.
+}, 120_000);
 afterAll(async () => {
   await interceptor?.close();
   await proxy?.close();
   stub.close();
-  await rm(dir, { recursive: true, force: true });
+  // Windows keeps a file locked for a moment after the process that wrote it ends.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 });
 
 /** A client started as slicetest starts the app: the machine's environment, then slicetest's. */

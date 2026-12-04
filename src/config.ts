@@ -82,6 +82,11 @@ export interface SlicetestOptions {
    */
   workers?: number;
   /**
+   * How long a scenario may run, in ms, unless it sets its own `timeout` (Vitest's `testTimeout`, 5000 ms by default).
+   * `npx slicetest --timeout <ms>` overrides it for one run.
+   */
+  timeout?: number;
+  /**
    * An OpenID Connect issuer for apps that verify JWTs. The app gets
    * `{{auth.issuer}}`, `{{auth.jwks}}` and `{{auth.audience}}`; scenarios mint
    * tokens with `auth.token({ sub, roles })`. `true`, or `{ audience, claims }`.
@@ -303,6 +308,7 @@ export interface ResolvedOptions {
   network: NetworkOptions;
   strictStubs: boolean;
   workers?: number;
+  timeout?: number;
   auth: AuthOptions | false;
   db: Required<Pick<DbOptions, "engine" | "image" | "server" | "schemas" | "keep" | "reuse">> & Omit<DbOptions, "engine" | "image" | "server" | "schemas" | "keep" | "reuse"> & {
     /** `db: false`: the app has no database. */
@@ -340,6 +346,7 @@ export function resolveOptions(opts: SlicetestOptions, root: string): ResolvedOp
     network: opts.network ?? {},
     strictStubs: opts.strictStubs ?? false,
     workers: opts.workers,
+    timeout: opts.timeout,
     auth: opts.auth === true ? {} : (opts.auth ?? false),
     db: opts.db === false ? { ...resolveDb({}), none: true } : resolveDb(opts.db ?? {}),
     stubs: (opts.stubs ?? []).map(stubName),
@@ -422,7 +429,7 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
 
 const SERVERS = ["auto", "container", "local"] as const;
 
-export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "redact", "network", "strictStubs", "workers", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
+export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "redact", "network", "strictStubs", "workers", "timeout", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
 export const NETWORK_KEYS = ["proxy", "noProxy", "ca"] as const satisfies readonly (keyof NetworkOptions)[];
 export const APP_KEYS = ["command", "build", "cwd", "env", "ready", "readyTimeout", "scope", "restart", "reset", "idle", "baseEnv"] as const;
 export const STUB_KEYS = ["name", "openapi", "grpc", "autoReply", "upstream", "recordings", "hosts"] as const satisfies readonly (keyof StubOptions)[];
@@ -560,6 +567,7 @@ function validate(opts: SlicetestOptions) {
       if (v !== undefined && !(Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string"))) fail(`containers.${name}.${key} must be a list of strings, e.g. ["redis-cli", "FLUSHALL"]`);
     }
   }
+  if (opts.timeout !== undefined && !(Number.isInteger(opts.timeout) && opts.timeout >= 1)) fail(`timeout must be a positive whole number of milliseconds, got ${JSON.stringify(opts.timeout)}`);
   if (opts.workers !== undefined && !(Number.isInteger(opts.workers) && opts.workers >= 1)) fail(`workers must be a positive whole number, got ${JSON.stringify(opts.workers)}`);
   if (opts.offline !== undefined && typeof opts.offline !== "boolean") fail(`offline must be true or false, got ${JSON.stringify(opts.offline)}`);
   const network = opts.network;

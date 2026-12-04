@@ -53,6 +53,18 @@ test("--retry, --shuffle and --seed become Vitest's retry and sequence options",
   expect(parseCliArgs(["--shuffle", "--seed", "7", "--retry", "1"]).values).toMatchObject({ shuffle: true, seed: "7", retry: "1" });
 });
 
+test("--bail, --repeats and --timeout become Vitest's bail, repeats and testTimeout", () => {
+  expect(runOptions({ bail: "1" })).toEqual({ bail: 1 });
+  expect(runOptions({ repeats: "4" })).toEqual({ repeats: 4 });
+  expect(runOptions({ timeout: "30000" })).toEqual({ testTimeout: 30000 });
+  expect(parseCliArgs(["--bail", "2", "--repeats", "3", "--timeout", "9000"]).values).toMatchObject({ bail: "2", repeats: "3", timeout: "9000" });
+  expect(() => runOptions({ bail: "0" })).toThrow('--bail takes a positive whole number of failures, e.g. --bail 1, got "0"');
+  expect(() => runOptions({ bail: "x" })).toThrow('--bail takes a positive whole number of failures');
+  expect(() => runOptions({ repeats: "0" })).toThrow('--repeats takes a positive whole number of extra runs, e.g. --repeats 5, got "0"');
+  expect(() => runOptions({ timeout: "0" })).toThrow('--timeout takes a positive number of milliseconds, e.g. --timeout 20000, got "0"');
+  expect(() => runOptions({ timeout: "5s" })).toThrow('--timeout takes a positive number of milliseconds');
+});
+
 test("--failed runs the files and names that failed last, and refuses filters of its own", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const os = await import("node:os");

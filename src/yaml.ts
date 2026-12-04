@@ -37,12 +37,27 @@ export interface YamlFile {
   scenarios: YamlScenario[];
 }
 
+/** An environment variable that is set (not empty), or equals a value. */
+export interface EnvCondition {
+  env: string;
+  equals?: string | number | boolean;
+}
+
+/** Whether `skipIf` / `runIf` leave a scenario out, under `env`. */
+export function conditionSkips(sc: Pick<YamlScenario, "skipIf" | "runIf">, env: Record<string, string | undefined> = process.env) {
+  const holds = ({ env: name, equals }: EnvCondition) => (equals === undefined ? !!env[name] : env[name] === String(equals));
+  return (sc.skipIf !== undefined && holds(sc.skipIf)) || (sc.runIf !== undefined && !holds(sc.runIf));
+}
+
 export interface YamlScenario {
   name: string;
   line: number;
   each?: Record<string, unknown>[];
   skip?: boolean;
   only?: boolean;
+  /** Skipped when this holds (`skipIf: { env: CI }`) / unless it holds (`runIf: { env: STRIPE_KEY }`). */
+  skipIf?: EnvCondition;
+  runIf?: EnvCondition;
   timeout?: number;
   /** Labels to select scenarios by (`npx slicetest --tag smoke`). */
   tags?: string[];
@@ -328,7 +343,7 @@ const WEBHOOK_PROVIDERS: readonly string[] = PROVIDERS;
 const MAIL_KEYS = ["to", "from", "subject", "text", "html"];
 const CHANGE_KEYS = ["inserted", "updated", "deleted"];
 const RESPONSE_KEYS = ["status", "headers", "body", "file", "sse", "data", "errors"];
-const SCENARIO_KEYS = ["name", "steps", "each", "skip", "only", "timeout", "tags"];
+const SCENARIO_KEYS = ["name", "steps", "each", "skip", "only", "skipIf", "runIf", "timeout", "tags"];
 const CALL = /^([A-Za-z]+|\*)\s+(\/\S*)$/;
 /** A request may also go to a captured URL of the app, e.g. a link from a mail: `GET {{link}}`. */
 const REQUEST = /^[A-Za-z]+\s+(\/\S*|\{\{[^}]+\}\}\S*)$/;
@@ -344,6 +359,15 @@ export function parseScenarioFile(text: string, file: string): YamlFile {
   const lineOf = (node: unknown) => (node && typeof node === "object" && "range" in node && (node as Node).range ? lines.linePos((node as Node).range![0]).line : 0);
   const fail = (node: unknown, msg: string): never => {
     throw new YamlScenarioError(`${file}:${lineOf(node)}: ${msg}`);
+  };
+
+  const checkCondition = (node: unknown, value: unknown, key: string) => {
+    const shape = `\`${key}\` is a condition on an environment variable: { env: CI }, or { env: STAGE, equals: prod }`;
+    if (!value || typeof value !== "object" || Array.isArray(value)) fail(node, shape);
+    const cond = value as Record<string, unknown>;
+    if (typeof cond.env !== "string" || !cond.env) fail(node, shape);
+    for (const k of Object.keys(cond)) if (k !== "env" && k !== "equals") fail(node, `unknown key "${k}" in \`${key}\` (expected env, equals)`);
+    if (cond.equals !== undefined && !["string", "number", "boolean"].includes(typeof cond.equals)) fail(node, shape);
   };
 
   const root = doc.contents;
@@ -412,12 +436,15 @@ export function parseScenarioFile(text: string, file: string): YamlFile {
       if (raw.tags !== undefined && !(Array.isArray(raw.tags) && raw.tags.every((t) => typeof t === "string" && /^[^\s,!]+$/.test(t)))) {
         fail(node.get("tags", true), "`tags` must be a list of words without spaces, commas or `!`, e.g. [smoke, payments]");
       }
+      for (const key of ["skipIf", "runIf"] as const) if (raw[key] !== undefined) checkCondition(node.get(key, true), raw[key], key);
       return {
         name: raw.name as string,
         line: lineOf(node),
         each: raw.each as Record<string, unknown>[] | undefined,
         skip: raw.skip === true,
         only: raw.only === true,
+        skipIf: raw.skipIf as EnvCondition | undefined,
+        runIf: raw.runIf as EnvCondition | undefined,
         timeout: raw.timeout as number | undefined,
         tags: raw.tags as string[] | undefined,
         steps: stepsOf(node.get("steps", true), `scenario "${raw.name}": steps`),
