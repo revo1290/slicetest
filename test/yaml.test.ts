@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseScenarioFile } from "../src/yaml.js";
+import { conditionSkips, parseScenarioFile } from "../src/yaml.js";
 import { interpolate, lookup, toMatchers } from "../src/yaml-runtime.js";
 
 const parse = (text: string) => parseScenarioFile(text, "s.scenario.yaml");
@@ -28,6 +28,9 @@ test.each([
   ["scenarios:\n  - name: a\n    steps:\n      - stub: s\n        on: GET /\n", "exactly one of reply / sequence / networkError"],
   ["scenarios:\n  - name: a\n    steps:\n      - request: GET /\n        db: t\n", "a step can only be one of request / db"],
   ["scenarios:\n  - name: a\n    step: []\n", 'unknown scenario key "step"'],
+  ["scenarios:\n  - name: a\n    skipIf: CI\n    steps: [{ checkpoint: true }]\n", "s.scenario.yaml:3: `skipIf` is a condition on an environment variable: { env: CI }, or { env: STAGE, equals: prod }"],
+  ["scenarios:\n  - name: a\n    runIf: { env: \"\" }\n    steps: [{ checkpoint: true }]\n", "`runIf` is a condition on an environment variable"],
+  ["scenarios:\n  - name: a\n    runIf: { env: A, eq: x }\n    steps: [{ checkpoint: true }]\n", 'unknown key "eq" in `runIf` (expected env, equals)'],
   ["scenarios:\n  - name: a\n    steps:\n      - request: GET /\n    json: {\n", "s.scenario.yaml:6: Flow map"],
   ["scenarios:\n  - name: a\n    steps:\n      - changes: { polls: { added: 1 } }\n", 'unknown key "added" in changes of "polls"'],
   ["scenarios:\n  - name: a\n    steps:\n      - changes: { polls: { inserted: yes } }\n", "polls.inserted must be a count or a list of rows"],
@@ -269,4 +272,20 @@ test("$absent: true fails when the key is there, at any depth, and passes when i
   // Inside $contains and events (subset matching), too.
   expect({ lines: [{ sku: "a", secret: 1 }, { sku: "b" }] }).toEqual(toMatchers({ lines: { $contains: { sku: "b", secret: { $absent: true } } } }));
   expect({ lines: [{ sku: "b", secret: 1 }] }).not.toEqual(toMatchers({ lines: { $contains: { sku: "b", secret: { $absent: true } } } }));
+});
+
+test("skipIf and runIf are conditions on an environment variable, checked when the scenarios are registered", () => {
+  const sc = (extra: string) => parse(`scenarios:\n  - name: a\n    ${extra}\n    steps: [{ checkpoint: true }]\n`).scenarios[0]!;
+  expect(sc("skipIf: { env: CI }").skipIf).toEqual({ env: "CI" });
+  expect(conditionSkips(sc("skipIf: { env: CI }"), { CI: "true" })).toBe(true);
+  expect(conditionSkips(sc("skipIf: { env: CI }"), { CI: "" })).toBe(false);
+  expect(conditionSkips(sc("skipIf: { env: CI }"), {})).toBe(false);
+  expect(conditionSkips(sc("runIf: { env: STRIPE_KEY }"), {})).toBe(true);
+  expect(conditionSkips(sc("runIf: { env: STRIPE_KEY }"), { STRIPE_KEY: "sk_test" })).toBe(false);
+  expect(conditionSkips(sc("runIf: { env: STAGE, equals: prod }"), { STAGE: "prod" })).toBe(false);
+  expect(conditionSkips(sc("runIf: { env: STAGE, equals: prod }"), { STAGE: "dev" })).toBe(true);
+  expect(conditionSkips(sc("skipIf: { env: RETRIES, equals: 0 }"), { RETRIES: "0" })).toBe(true);
+  expect(conditionSkips(sc("skipIf: { env: A }\n    runIf: { env: B }"), { B: "1" })).toBe(false);
+  expect(conditionSkips(sc("skipIf: { env: A }\n    runIf: { env: B }"), { A: "1", B: "1" })).toBe(true);
+  expect(conditionSkips(sc("tags: [x]"), {})).toBe(false);
 });

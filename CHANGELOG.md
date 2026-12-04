@@ -7,7 +7,7 @@ Test-runner basics that were missing.
 - `npx slicetest --repeats <n>` runs every scenario `n` more times, each after a fresh reset, and fails it if any run fails: a scenario that only passes some of the time shows up, where `--retry` would hide it.
 - `npx slicetest --bail <n>` stops the run after `n` failed scenarios. A run cut short that way is reported as partial, so `openapi.minCoverage` and `grpc.minCoverage` aren't enforced on it.
 - `timeout` in the config (and `npx slicetest --timeout <ms>`) sets how long a scenario may run. Before, only a scenario's own `timeout` or a Vitest config's `testTimeout` could, so a YAML-only project was stuck with Vitest's 5000 ms for `restart: scenario`, `within` and slow apps unless every scenario said otherwise. A `testTimeout` set in the project's own Vitest config, or by `--testTimeout`, still wins. `schema/config.schema.json` has the key.
-- `scenario.skipIf(condition)` and `scenario.runIf(condition)` register a scenario that is skipped, and shown as skipped, by a condition such as a missing key or `process.env.CI`.
+- `scenario.skipIf(condition)` and `scenario.runIf(condition)` register a scenario that is skipped, and shown as skipped, by a condition such as a missing key or `process.env.CI`. In YAML the same is `skipIf: { env: CI }` and `runIf: { env: STRIPE_KEY }` on a scenario (`equals:` compares the value instead of checking that it is set); `schema/scenario.schema.json` has them, and `slicetest list` shows a scenario they leave out as skipped.
 
 Security and dependency updates. `npm audit` reports 0 vulnerabilities (it reported 15, one critical).
 

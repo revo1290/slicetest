@@ -20,3 +20,11 @@ test("scenario.skipIf and scenario.runIf register a scenario that is skipped, or
   expect(tests.get("skipIf(false) runs")!.status).toBe("passed");
   expect(tests.get("runIf(true) runs")!.status).toBe("passed");
 });
+
+test("YAML skipIf and runIf skip a scenario by an environment variable, and the others run", async () => {
+  const { tests } = await runFixture("suite-timeout", { env: { SLICETEST_FIXTURE_FLAG: "yes" } });
+  expect(tests.get("yaml runIf unset is skipped")!.status).toBe("skipped");
+  expect(tests.get("yaml skipIf set is skipped")!.status).toBe("skipped");
+  expect(tests.get("yaml runIf equals runs")!.status).toBe("passed");
+  expect(tests.get("yaml skipIf unset runs")!.status).toBe("passed");
+});

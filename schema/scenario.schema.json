@@ -78,6 +78,26 @@
           "only": {
             "type": "boolean"
           },
+          "skipIf": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["env"],
+            "properties": {
+              "env": { "type": "string", "minLength": 1 },
+              "equals": { "type": ["string", "number", "boolean"] }
+            },
+            "description": "Skip the scenario when the environment variable is set (not empty), or equals `equals`. Checked when the scenarios are registered"
+          },
+          "runIf": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["env"],
+            "properties": {
+              "env": { "type": "string", "minLength": 1 },
+              "equals": { "type": ["string", "number", "boolean"] }
+            },
+            "description": "Run the scenario only when the environment variable is set (not empty), or equals `equals`; otherwise it is skipped"
+          },
           "timeout": {
             "type": "integer"
           },

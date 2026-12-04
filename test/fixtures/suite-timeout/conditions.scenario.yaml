@@ -1,0 +1,21 @@
+scenarios:
+  - name: yaml runIf unset is skipped
+    runIf: { env: SLICETEST_FIXTURE_FLAG_UNSET }
+    steps:
+      - request: GET /nowhere
+        expect: { status: 418 }
+  - name: yaml skipIf set is skipped
+    skipIf: { env: SLICETEST_FIXTURE_FLAG }
+    steps:
+      - request: GET /nowhere
+        expect: { status: 418 }
+  - name: yaml runIf equals runs
+    runIf: { env: SLICETEST_FIXTURE_FLAG, equals: yes }
+    steps:
+      - request: GET /
+        expect: { status: 200 }
+  - name: yaml skipIf unset runs
+    skipIf: { env: SLICETEST_FIXTURE_FLAG_UNSET }
+    steps:
+      - request: GET /
+        expect: { status: 200 }

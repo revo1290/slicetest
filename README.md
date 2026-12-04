@@ -854,7 +854,7 @@ scenario.each([{ choice: "a", status: 204 }, { choice: "x", status: 400 }])(
 
 Scenarios in one file share an app and a database, so they always run one at a time; `.concurrent` is rejected. Test files do run in parallel, one database per Vitest worker and their own stubs and app process, and requests inside one scenario can overlap (`http.concurrently`): [what is shared and what isn't](docs/state-isolation.md#running-in-parallel).
 
-`scenario.skipIf(condition)` and `scenario.runIf(condition)` take the same arguments as `scenario` and register it as skipped, so the summary shows it, when the condition says so: `scenario.skipIf(!process.env.STRIPE_KEY)("charges a real card", async (ctx) => { ... })`. In YAML, `skip: true` skips a scenario.
+`scenario.skipIf(condition)` and `scenario.runIf(condition)` take the same arguments as `scenario` and register it as skipped, so the summary shows it, when the condition says so: `scenario.skipIf(!process.env.STRIPE_KEY)("charges a real card", async (ctx) => { ... })`. In YAML, `skip: true` skips a scenario, `skipIf: { env: CI }` skips it when that environment variable is set and not empty, and `runIf: { env: STRIPE_KEY }` runs it only then; both take `equals: prod` to compare the value instead (`runIf: { env: STAGE, equals: prod }`), and a scenario with `only` that a condition leaves out is skipped like any other.
 
 Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` for any of several, `--tag '!slow'` to leave some out), or `SLICETEST_TAGS=smoke,!slow npx vitest` with your own Vitest config. Scenarios a filter leaves out are reported as skipped. In YAML, `tags: [smoke, payments]` on a scenario.
 
@@ -1027,7 +1027,7 @@ Every wait (`within`, `log`, `mail`) ends shortly before the scenario's own time
   | `{ $absent: true }` | the key isn't there at all (`null` is there): `password_hash: { $absent: true }` checks a response doesn't leak it. Expected JSON is otherwise a subset, so extra keys pass unless named this way |
 
   Several `$` keys in one mapping must all hold.
-- A file-level `setup:` list runs at the start of every scenario. `skip`, `only`, `timeout` and `tags` work per scenario.
+- A file-level `setup:` list runs at the start of every scenario. `skip`, `only`, `skipIf`, `runIf`, `timeout` and `tags` work per scenario.
 - A file-level `define:` names step lists that `use:` steps run, like functions: `params` are given with `with:` and are `{{variables}}` inside, and what the steps capture is visible after the `use` (see below).
 - Mistakes are reported with the file and line before anything runs (`polls.scenario.yaml:12: unknown key "stauts" in expect`). A failing step reports its file, line and step number. The JSON Schema in `schema/` gives editors completion and inline errors.
 
