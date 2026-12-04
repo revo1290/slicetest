@@ -42,13 +42,6 @@ scenario("db.make fills required columns and creates the parent rows foreign key
   await expect(db.make("posts", { body: "x" })).rejects.toThrow(/there is no column "body"/);
 });
 
-scenario("app.build ran once before the app started", async () => {
-  const { readFile, stat } = await import("node:fs/promises");
-  const stamp = Number(await readFile(new URL(".build-stamp", import.meta.url), "utf8"));
-  expect(Date.now() - stamp).toBeLessThan(120_000);
-  expect((await stat(new URL(".build-stamp", import.meta.url))).isFile()).toBe(true);
-});
-
 scenario("http.submit picks the form by its button and says what's on the page otherwise", async ({ http }) => {
   const page = await http.get("/signup");
 

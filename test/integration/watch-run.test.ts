@@ -21,10 +21,11 @@ writeFileSync("build/version.json", JSON.stringify({ v }));
 `;
 const APP = `import http from "node:http";
 import { appendFileSync, readFileSync } from "node:fs";
+const version = readFileSync("build/version.json");
 appendFileSync(PIDS, process.pid + "\\n");
 http.createServer((req, res) => {
   appendFileSync("app.log", req.url + "\\n");
-  res.writeHead(200, { "content-type": "application/json" }).end(readFileSync("build/version.json"));
+  res.writeHead(200, { "content-type": "application/json" }).end(version);
 }).listen(Number(process.env.PORT), "127.0.0.1", () => console.log("ready"));
 `;
 const SCENARIO = `scenarios:
@@ -105,6 +106,7 @@ describe.each(["file", "worker", "projects"] as const)("--watch, %s", (layout) =
     try {
       const first = await waitForRun(runs, 1, () => output);
       expect(first.tests.map((t) => t.state)).toEqual(["failed"]);
+      expect(await startedApps(pids), JSON.stringify(first)).toHaveLength(1);
       expect(await count()).toBe(1);
 
       await writeFile(path.join(dir, "src.txt"), "2\n");
