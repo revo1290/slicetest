@@ -47,14 +47,14 @@ test("a complete project passes, listing what it checked", async () => {
     expect.stringMatching(/^ok Node\.js /),
     expect.stringMatching(/^ok config .*slicetest\.config\.yaml$/),
     "ok container runtime: Docker 27 at localhost",
-    "ok image postgres:17-alpine",
+    "ok image postgres:19-alpine",
     "ok image redis:7",
     expect.stringMatching(/^ok migrations .*migrations$/),
     "ok atlas CLI (atlas version v0.38.0)",
     expect.stringMatching(/^ok seed .*seed\.sql$/),
     "ok app: node found",
   ]);
-  expect(checks[2]!.detail).toBe("runs postgres:17-alpine, redis:7");
+  expect(checks[2]!.detail).toBe("runs postgres:19-alpine, redis:7");
   expect(formatChecks(checks)).toMatch(/Ready to run\.\n$/);
 });
 
@@ -145,9 +145,9 @@ test("a command given by a relative path is looked for next to the app, not on P
 test("without a container runtime, an installed PostgreSQL is used, with a warning when its version differs from db.image", async () => {
   const config = await project("app: { command: node server.js }\n");
   const checks = await doctor(config, { ...healthy, containerRuntime: noRuntime, localPostgres: pg16 }, { PATH: path.dirname(process.execPath) });
-  expect(summary(checks).slice(2, 4)).toEqual(["ok postgres 16.15 from /usr/lib/postgresql/16/bin (no container runtime)", "warn db.image is postgres:17-alpine, the local PostgreSQL is 16"]);
+  expect(summary(checks).slice(2, 4)).toEqual(["ok postgres 16.15 from /usr/lib/postgresql/16/bin (no container runtime)", "warn db.image is postgres:19-alpine, the local PostgreSQL is 16"]);
   expect(checks[2]!.detail).toContain("db.server: local");
-  expect(checks[3]!.detail).toContain("install PostgreSQL 17");
+  expect(checks[3]!.detail).toContain("install PostgreSQL 19");
   expect(formatChecks(checks)).toMatch(/Ready to run, with 2 warning\(s\)\.\n$/);
 });
 

@@ -8,7 +8,7 @@ The same checks on the same app, written both ways, with the numbers and the fai
 |---|---|---|
 | Tests | JUnit 5, `@SpringBootTest(RANDOM_PORT)` (real HTTP), Testcontainers PostgreSQL, WireMock 3.13.2 | slicetest 0.9.0 + Vitest 5.0.2 |
 | App | `../spring-boot-api` inside the test JVM | the same app, built as a jar and started as a process |
-| Database | `postgres:17-alpine`, the migration in `../migrations`, `TRUNCATE … RESTART IDENTITY` and `../seed.sql` before each case | the same image, migration and seed; the reset is slicetest's |
+| Database | `postgres:19-alpine`, the migration in `../migrations`, `TRUNCATE … RESTART IDENTITY` and `../seed.sql` before each case | the same image, migration and seed; the reset is slicetest's |
 | Outbound stub | WireMock (`http2PlainDisabled`) | slicetest stub |
 | Code | `../spring-boot-api/src/test/java/example/polls/` | `slicetest/polls-comparison.test.ts`, `vitest.config.ts` |
 
@@ -58,6 +58,8 @@ Needs JDK 21, Maven, Node, Podman or Docker, and the dependencies already downlo
 | Reuse | A starts a new container each run (Testcontainers' reuse is opt-in and off). B has two settings: `reuse off` (a new container and a migration each run, which is what CI does) and slicetest's local default, `reuse on` (the container and the migrated template are kept). |
 | Time | Wall clock of the whole command, including JVM / Node start. B's includes its `mvn package` (incremental after the first run); A's includes Maven's compile and surefire. |
 | Cold | `spring-boot-api/target` removed first. |
+
+Both suites now start `postgres:19-alpine`. The numbers below, and the versions in the table above, were measured on `postgres:17-alpine` before that change and haven't been re-measured.
 
 ## Results
 

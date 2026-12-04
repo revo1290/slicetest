@@ -54,7 +54,7 @@ A file in the environment that can't be read is left out with a warning at the s
 
 Images are pulled by the container runtime, not by slicetest, so slicetest's `HTTPS_PROXY` doesn't reach them. Set the proxy where the runtime reads it: for Docker Engine, the daemon's proxy configuration ("Daemon proxy configuration" in Docker's documentation); for Docker Desktop, its proxy settings; for Podman, the environment of `podman` (or of the Podman machine).
 
-For a company registry that mirrors Docker Hub, set `TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX`, which Testcontainers puts in front of every Docker Hub image without a registry of its own: with `TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX=registry.example.com/dockerhub/`, `postgres:17-alpine` is pulled as `registry.example.com/dockerhub/postgres:17-alpine`. Or name the mirror's image yourself in `db.image` and `containers.<name>.image`. Log in to the registry with `docker login` / `podman login` as usual.
+For a company registry that mirrors Docker Hub, set `TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX`, which Testcontainers puts in front of every Docker Hub image without a registry of its own: with `TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX=registry.example.com/dockerhub/`, `postgres:19-alpine` is pulled as `registry.example.com/dockerhub/postgres:19-alpine`. Or name the mirror's image yourself in `db.image` and `containers.<name>.image`. Log in to the registry with `docker login` / `podman login` as usual.
 
 `npx slicetest doctor` checks each image is there or can be pulled, and shows the name it would pull.
 
@@ -87,6 +87,6 @@ For a project that uses `hosts`, `offline`, `db.neon`, recordings or `network`, 
       from NODE_EXTRA_CA_CERTS /etc/corp/root.pem (1); the app gets them in its trust settings
   ✓ upstream proxy http://jane:***@proxy.example.com:8080 (HTTPS_PROXY)
       CONNECT api.stripe.com:443 went through; reached directly: .corp.example.com
-  ✗ can't pull image postgres:17-alpine
+  ✗ can't pull image postgres:19-alpine
       … The container runtime pulls with its own proxy settings, not slicetest's: …
 ```

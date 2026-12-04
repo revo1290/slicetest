@@ -71,7 +71,7 @@ describe("compatibility", () => {
     const macos = workflow("ci.yml").jobs.macos!;
     expect(macos["runs-on"]).toBe("macos-latest");
     expect(macos.env?.SLICETEST_DB_SERVER).toBe("local");
-    expect(runs(macos)).toContain("brew install postgresql@17");
+    expect(runs(macos)).toContain("brew install postgresql@19");
     expect(runs(macos)).toContain("vitest run --project unit");
     expect(runs(macos)).toContain("npm run test:dist");
   });

@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [
     slicetest({
       app: { command: "node app.mjs", ready: { log: "ready" }, scope: "worker" },
-      containers: { cache: { image: "redis:7-alpine", port: 6379 } },
+      containers: { cache: { image: "redis:8-alpine", port: 6379 } },
       workers: 1,
       db: false,
     }),

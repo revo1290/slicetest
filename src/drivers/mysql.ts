@@ -353,7 +353,7 @@ class MysqlAdmin implements Admin {
 
 export const mysqlEngine: Engine = {
   name: "mysql",
-  defaultImage: "mysql:8.4",
+  defaultImage: "mysql:9.7",
   async startContainer(image, reuse) {
     const { MySqlContainer } = await loadContainers(() => import("@testcontainers/mysql")).catch((e: Error) => {
       // An old Node.js already has its own explanation; a missing package gets the install hint.

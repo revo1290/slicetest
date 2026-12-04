@@ -21,7 +21,7 @@ jobs:
         with: { node-version: 24, package-manager-cache: false } # no npm cache: a cache another workflow wrote could reach the published package
       - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with: { python-version: "3.13" }
+        with: { python-version: "3.15" }
       - run: python -m venv examples/python-api/.venv && examples/python-api/.venv/bin/pip install "psycopg[binary]" grpcio grpcio-tools
       - run: npm ci
       - run: npm run typecheck

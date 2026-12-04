@@ -1,4 +1,4 @@
-composer create-project --no-interaction --quiet 'laravel/laravel:^12' .
+composer create-project --no-interaction --quiet 'laravel/laravel:^13' .
 php artisan make:model Item --migration --quiet
 sed -i.bak 's/\$table->id();/$table->id();\n            $table->string("name");/' database/migrations/*create_items_table.php
 rm -f database/migrations/*.bak

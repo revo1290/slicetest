@@ -29,7 +29,7 @@ import org.testcontainers.utility.MountableFile;
 /** Everything the cases in PollsApiTest need besides the app: database, outbound stub, reset, DB diff, concurrency. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 abstract class ApiTestEnvironment {
-  static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+  static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:19-alpine")
       .withCopyFileToContainer(MountableFile.forHostPath("../migrations/20260929000000_init.sql"), "/docker-entrypoint-initdb.d/init.sql");
 
   static {

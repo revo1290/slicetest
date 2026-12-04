@@ -230,7 +230,7 @@ class PostgresAdmin implements Admin {
 
 export const postgres: Engine = {
   name: "postgres",
-  defaultImage: "postgres:17-alpine",
+  defaultImage: "postgres:19-alpine",
   async startContainer(image, reuse) {
     const { PostgreSqlContainer } = await loadContainers(() => import("@testcontainers/postgresql"));
     const definition = new PostgreSqlContainer(image);

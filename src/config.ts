@@ -225,7 +225,7 @@ export interface DbOptions {
    * `{{db.url}}` as `sqlite:////absolute/path/to/file.db` and `{{db.path}}` as the file path.
    */
   engine?: "postgres" | "mysql" | "sqlite";
-  /** Image used when no `url` is given. Default `postgres:17-alpine`, or `mysql:8.4` for MySQL. */
+  /** Image used when no `url` is given. Default `postgres:19-alpine`, or `mysql:9.7` for MySQL. */
   image?: string;
   /**
    * How to start the server when no `url` is given: `auto` (default) uses a container, or PostgreSQL installed
@@ -409,7 +409,7 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
   if (envServer !== undefined && !SERVERS.includes(envServer as never)) throw new Error(`slicetest: SLICETEST_DB_SERVER must be ${SERVERS.map((v) => `"${v}"`).join(", ").replace(/, ([^,]*)$/, " or $1")}, got ${JSON.stringify(envServer)}`);
   const server = db.server ?? (engine === "postgres" ? (envServer as DbOptions["server"]) : undefined) ?? "auto";
   return {
-    image: engine === "mysql" ? "mysql:8.4" : engine === "sqlite" ? "" : "postgres:17-alpine",
+    image: engine === "mysql" ? "mysql:9.7" : engine === "sqlite" ? "" : "postgres:19-alpine",
     schemas: ["public"],
     keep: [],
     ...db,
@@ -553,7 +553,7 @@ function validate(opts: SlicetestOptions) {
   }
   for (const [name, c] of Object.entries(opts.containers ?? {})) {
     if (!/^[\w-]+$/.test(name)) fail(`container name "${name}" may only contain letters, digits, "_" and "-"`);
-    if (!c || typeof c.image !== "string" || !c.image) fail(`containers.${name}.image is required, e.g. "redis:7-alpine"`);
+    if (!c || typeof c.image !== "string" || !c.image) fail(`containers.${name}.image is required, e.g. "redis:8-alpine"`);
     if (!Number.isInteger(c.port) || c.port <= 0) fail(`containers.${name}.port must be the port the service listens on inside the container, e.g. 6379`);
     for (const key of ["command", "reset"] as const) {
       const v = c[key];
