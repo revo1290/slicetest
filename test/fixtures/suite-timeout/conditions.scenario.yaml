@@ -19,3 +19,9 @@ scenarios:
     steps:
       - request: GET /
         expect: { status: 200 }
+  - name: yaml skip with only is skipped
+    skip: true
+    only: true
+    steps:
+      - request: GET /nowhere
+        expect: { status: 418 }

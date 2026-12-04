@@ -28,3 +28,9 @@ test("YAML skipIf and runIf skip a scenario by an environment variable, and the 
   expect(tests.get("yaml runIf equals runs")!.status).toBe("passed");
   expect(tests.get("yaml skipIf unset runs")!.status).toBe("passed");
 });
+
+test("a YAML scenario with skip and only is skipped, as `slicetest list` shows it, and doesn't focus the file", async () => {
+  const { tests } = await runFixture("suite-timeout");
+  expect(tests.get("yaml skip with only is skipped")!.status).toBe("skipped");
+  expect(tests.get("yaml skipIf unset runs")!.status).toBe("passed");
+});

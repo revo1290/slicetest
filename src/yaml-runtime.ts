@@ -30,7 +30,7 @@ type Vars = Record<string, unknown>;
 /** Registers the scenarios of one parsed YAML file. Called from the module the plugin generates for it. */
 export function defineYamlScenarios(doc: YamlFile) {
   for (const sc of doc.scenarios) {
-    const register = conditionSkips(sc) ? scenario.skip : sc.only ? scenario.only : sc.skip ? scenario.skip : scenario;
+    const register = sc.skip || conditionSkips(sc) ? scenario.skip : sc.only ? scenario.only : scenario;
     const rows = sc.each ?? [undefined];
     rows.forEach((row, i) => {
       const title = row ? scenarioTitle(sc.name, row, i) : sc.name;
