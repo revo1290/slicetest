@@ -12,6 +12,9 @@ export interface RunFlags {
   retry?: string;
   shuffle?: boolean;
   seed?: string;
+  bail?: string;
+  repeats?: string;
+  timeout?: string;
 }
 
 /** Vitest options for the run flags of `npx slicetest`; paths are taken from where the command runs, like `--diagrams`. */
@@ -23,9 +26,15 @@ export function runOptions(flags: RunFlags, cwd = process.cwd()) {
   if (flags.retry !== undefined && !/^\d+$/.test(flags.retry)) throw new Error(`slicetest: --retry takes a whole number of retries, e.g. --retry 2, got "${flags.retry}"`);
   if (flags.seed !== undefined && !flags.shuffle) throw new Error("slicetest: --seed goes with --shuffle (--shuffle --seed 1234 repeats a shuffled order)");
   if (flags.seed !== undefined && !/^[1-9]\d*$/.test(flags.seed)) throw new Error(`slicetest: --seed takes a positive whole number, got "${flags.seed}"`);
+  if (flags.bail !== undefined && !/^[1-9]\d*$/.test(flags.bail)) throw new Error(`slicetest: --bail takes a positive whole number of failures, e.g. --bail 1, got "${flags.bail}"`);
+  if (flags.repeats !== undefined && !/^[1-9]\d*$/.test(flags.repeats)) throw new Error(`slicetest: --repeats takes a positive whole number of extra runs, e.g. --repeats 5, got "${flags.repeats}"`);
+  if (flags.timeout !== undefined && !/^[1-9]\d*$/.test(flags.timeout)) throw new Error(`slicetest: --timeout takes a positive number of milliseconds, e.g. --timeout 20000, got "${flags.timeout}"`);
   return {
     ...(flags.update ? { update: true } : {}),
     ...(flags.retry !== undefined ? { retry: Number(flags.retry) } : {}),
+    ...(flags.bail !== undefined ? { bail: Number(flags.bail) } : {}),
+    ...(flags.repeats !== undefined ? { repeats: Number(flags.repeats) } : {}),
+    ...(flags.timeout !== undefined ? { testTimeout: Number(flags.timeout) } : {}),
     ...(flags.shuffle ? { sequence: { shuffle: true, ...(flags.seed ? { seed: Number(flags.seed) } : {}) } } : {}),
     ...(flags.reporter?.length ? { reporters: flags.reporter } : {}),
     ...(flags["output-file"] ? { outputFile: path.resolve(cwd, flags["output-file"]) } : {}),
@@ -57,6 +66,9 @@ const OPTIONS = {
   retry: { type: "string" },
   shuffle: { type: "boolean" },
   seed: { type: "string" },
+  bail: { type: "string" },
+  repeats: { type: "string" },
+  timeout: { type: "string" },
   failed: { type: "boolean" },
   run: { type: "boolean" },
 } as const;

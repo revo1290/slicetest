@@ -63,6 +63,7 @@ redact: { keys: [pin], headers: [x-internal], columns: [users.email, "*.ssn"], p
 network: { proxy: "http://user:pw@proxy.corp:8080", noProxy: [.corp.example, 10.0.0.0/8], ca: [certs/corp-root.pem] }
 strictStubs: true
 workers: 2
+timeout: 20000
 auth: { audience: api }
 include: [scenarios/**/*.scenario.yaml]
 `);
@@ -76,6 +77,8 @@ include: [scenarios/**/*.scenario.yaml]
   expect(errors({ app: { command: "x" }, grpc: { include: ["p"] } })).toContain("/grpc must have required property 'proto'");
   expect(errors({ app: { command: "x" }, stubs: [{ name: "b", grpc: { proto: "a.proto", imports: [] } }] })).toContain("/stubs/0/grpc must NOT have additional properties");
   expect(errors({ app: { command: "x" }, stubs: [{ name: "b", openapi: "a.yaml", grpc: { proto: "a.proto" } }] })).not.toEqual([]);
+  expect(errors({ app: { command: "x" }, timeout: 0 })).toContain("/timeout must be >= 1");
+  expect(errors({ app: { command: "x" }, timeout: "30s" })).toContain("/timeout must be integer");
   expect(errors({ app: { command: "x" }, network: { proxy: false } })).toEqual([]);
   expect(errors({ app: { command: "x" }, network: { proxy: "socks5://p:1080" } })).toContain("/network/proxy must match pattern \"^https?://[^/]\"");
   expect(errors({ app: { command: "x" }, network: { ca: "corp.pem" } })).toContain("/network/ca must be array");

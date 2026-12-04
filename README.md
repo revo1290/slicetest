@@ -854,6 +854,8 @@ scenario.each([{ choice: "a", status: 204 }, { choice: "x", status: 400 }])(
 
 Scenarios in one file share an app and a database, so they always run one at a time; `.concurrent` is rejected. Test files do run in parallel, one database per Vitest worker and their own stubs and app process, and requests inside one scenario can overlap (`http.concurrently`): [what is shared and what isn't](docs/state-isolation.md#running-in-parallel).
 
+`scenario.skipIf(condition)` and `scenario.runIf(condition)` take the same arguments as `scenario` and register it as skipped, so the summary shows it, when the condition says so: `scenario.skipIf(!process.env.STRIPE_KEY)("charges a real card", async (ctx) => { ... })`. In YAML, `skip: true` skips a scenario.
+
 Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` for any of several, `--tag '!slow'` to leave some out), or `SLICETEST_TAGS=smoke,!slow npx vitest` with your own Vitest config. Scenarios a filter leaves out are reported as skipped. In YAML, `tags: [smoke, payments]` on a scenario.
 
 ### Configuration reference
@@ -894,6 +896,7 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 | `network` | from the environment | `{ proxy?, noProxy?, ca? }` for a company network: the upstream proxy for hosts no stub answers and for recording (`http://user:password@host:port`, sent as Basic; `false` to connect directly; default `HTTPS_PROXY` / `HTTP_PROXY`), the hosts reached without it (default `NO_PROXY`), and CA files (PEM or DER) trusted on top of those found on the machine. PAC files, NTLM / Kerberos and SOCKS aren't supported. See [Corporate networks](docs/corporate-network.md). |
 | `strictStubs` | `false` | Fail a scenario that registered a stub route the app never called, so a test can't pass without reaching the code it set up for. Exempt a route with `.optional()` (YAML `optional: true`). Unused routes are listed in the failure output either way. |
 | `workers` | Vitest's default | Most Vitest workers (`maxWorkers`). Each has its own app and database. |
+| `timeout` | `5000` | How long a scenario may run, in ms (Vitest's `testTimeout`), unless the scenario sets its own `timeout`. `npx slicetest --timeout <ms>` overrides it for one run; a `testTimeout` in your own Vitest config takes precedence. Every wait (`within`, `log`, `mail`) and `restart: scenario`'s boot count toward it. |
 | `stubs` | `[]` | Names of stubbed services, or `{ name, openapi?, grpc?, autoReply?, upstream?, recordings?, hosts? }`: check calls against the provider's spec, answer from it, [replay recordings](#recording-a-real-service) of the real service, or answer for [hard-coded hosts](#hard-coded-hosts-hosts). `grpc: { proto, include? }` makes it a [gRPC](#grpc-stubs-the-apps-own-grpc-api-and-proto-contracts) server checked against those `.proto` files (not together with `openapi`). |
 | `openapi` | none | The app's OpenAPI 3 spec, or `{ spec, minCoverage }`, or `{ fromApp: "/v3/api-docs" }` for a spec the running app serves (springdoc, FastAPI's `/openapi.json`, NestJS). Every response must match it; the run ends with a coverage report. |
 | `grpc` | none | The app's own gRPC API: `{ proto, include?, separatePort?, minCoverage? }`. Scenarios call it with `grpc.call()` (YAML `grpc:` steps), on `{{app.port}}`, or on `{{app.grpcPort}}` with `separatePort: true`; replies are checked against the files and the run ends with method coverage. See [gRPC](#grpc-stubs-the-apps-own-grpc-api-and-proto-contracts). |
@@ -1082,6 +1085,9 @@ npx slicetest --shard 2/4     # the second of four parts, for parallel CI jobs
 npx slicetest --shuffle       # scenarios in a random order (the seed is printed): a scenario that only passes after another one leans on state the reset doesn't clear
 npx slicetest --shuffle --seed 1791208846  # that order again
 npx slicetest --retry 2       # run a failing scenario up to twice more (each attempt after a fresh reset)
+npx slicetest --repeats 5     # run every scenario five more times, each after a fresh reset, and fail if any run fails: finds the flaky one that --retry would hide
+npx slicetest --bail 1        # stop after the first failed scenario,, for a fast red on CI
+npx slicetest --timeout 30000 # how long a scenario may run, 5000 ms by default; `timeout:` in the config sets it for every run, and a scenario's own `timeout` still wins
 npx slicetest --version       # the installed version; an unknown option names the nearest one
 ```
 

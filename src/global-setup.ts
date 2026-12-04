@@ -155,7 +155,8 @@ async function startDatabase(opts: ResolvedOptions, builds: Promise<void>) {
  */
 export async function partialRun(project: TestProject): Promise<string | undefined> {
   try {
-    const config = project.vitest.config as { testNamePattern?: RegExp; shard?: unknown };
+    const config = project.vitest.config as { testNamePattern?: RegExp; shard?: unknown; bail?: number };
+    if (config.bail && project.vitest.state.getCountOfFailedTests() > 0) return "stopped by --bail after a failure";
     if (config.testNamePattern) return `only scenarios matching ${config.testNamePattern}`;
     if (process.env.SLICETEST_TAGS) return `only tags ${process.env.SLICETEST_TAGS}`;
     if (config.shard) return "one shard";

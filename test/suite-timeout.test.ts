@@ -1,0 +1,22 @@
+import { expect, test } from "vitest";
+import { runFixture } from "./run-fixture.js";
+
+test("`timeout` in the config is the default timeout of a scenario, and a scenario's own timeout wins over it", async () => {
+  const { tests } = await runFixture("suite-timeout");
+  expect(tests.get("runs past the suite's timeout")).toMatchObject({ status: "failed" });
+  expect(tests.get("runs past the suite's timeout")!.message).toContain("Test timed out in 300ms");
+  expect(tests.get("sets its own timeout above it")).toMatchObject({ status: "passed" });
+});
+
+test("a timeout given to Vitest itself wins over the config's", async () => {
+  const { tests } = await runFixture("suite-timeout", { args: ["--testTimeout", "3000"] });
+  expect(tests.get("runs past the suite's timeout")).toMatchObject({ status: "passed" });
+});
+
+test("scenario.skipIf and scenario.runIf register a scenario that is skipped, or runs, by a condition", async () => {
+  const { tests } = await runFixture("suite-timeout");
+  expect(tests.get("skipIf(true) is skipped")!.status).toBe("skipped");
+  expect(tests.get("runIf(false) is skipped")!.status).toBe("skipped");
+  expect(tests.get("skipIf(false) runs")!.status).toBe("passed");
+  expect(tests.get("runIf(true) runs")!.status).toBe("passed");
+});

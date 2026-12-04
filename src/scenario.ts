@@ -88,6 +88,10 @@ export const scenario = Object.assign(define(test), {
   only: define(test.only),
   skip: define(test.skip),
   todo: (name: string) => test.todo(name),
+  /** `scenario.skipIf(!process.env.STRIPE_KEY)("charges", ...)`: skipped, and shown as skipped, when the condition holds. */
+  skipIf: (condition: unknown) => define(condition ? test.skip : test),
+  /** The opposite of `skipIf`: `scenario.runIf(process.env.CI)("slow path", ...)`. */
+  runIf: (condition: unknown) => define(condition ? test : test.skip),
   /** Same scenario for each row: `scenario.each(rows)("name %s", async (row, ctx) => ...)`. */
   each<T>(rows: readonly T[]) {
     return (name: string, body: (row: T, ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => {
