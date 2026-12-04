@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
+import { machineProbes } from "../src/db-server.js";
 import { alive, describeLeft } from "./processes.js";
 import { runFailingFixture, runFixture } from "./run-fixture.js";
 
@@ -28,7 +29,9 @@ test("an app.scope: worker app doesn't outlive a worker that is killed without r
 }, 60_000);
 
 // The local-server CI jobs have no Linux container runtime. Ryuk could clean up a leak independently of slicetest.
-const withoutContainers = process.platform === "win32" || process.env.SLICETEST_DB_SERVER === "local";
+// A machine with a docker CLI and no daemon fails here too, but CI must not skip it: a broken runtime there is a failure.
+const runtimeAnswers = await machineProbes.containerRuntime().then(() => true, () => false);
+const withoutContainers = process.platform === "win32" || process.env.SLICETEST_DB_SERVER === "local" || (!runtimeAnswers && !process.env.CI);
 test.skipIf(withoutContainers)("a container of an app.scope: worker run doesn't outlive a worker that is killed without running its handlers", async () => {
   const output = await runFailingFixture("worker-containers", { TESTCONTAINERS_RYUK_DISABLED: "true" });
   expect(output).toContain("Worker exited unexpectedly");
