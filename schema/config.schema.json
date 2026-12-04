@@ -204,7 +204,7 @@
             },
             "image": {
               "type": "string",
-              "description": "Default postgres:17-alpine, or mysql:8.4"
+              "description": "Default postgres:19-alpine, or mysql:9.7"
             },
             "server": {
               "enum": [

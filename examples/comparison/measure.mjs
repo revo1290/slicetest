@@ -32,7 +32,7 @@ function environment() {
     loadAverageAtStart: os.loadavg(),
     podman: `${out("podman", ["--version"])}; machine: ${out("podman", ["info", "--format", "{{.Version.Version}}"])}`,
     podmanMachine: out("podman", ["machine", "inspect", "--format", "{{.Resources.CPUs}} CPUs, {{.Resources.Memory}} MiB"]),
-    postgresImage: out("podman", ["image", "inspect", "postgres:17-alpine", "--format", "{{.Id}}"]),
+    postgresImage: out("podman", ["image", "inspect", "postgres:19-alpine", "--format", "{{.Id}}"]),
     java: sh("java", ["-version"], { env }).stderr.split("\n")[0],
     maven: out("mvn", ["-v"]).split("\n")[0],
     springBoot: mvnVersion("project.parent.version"),

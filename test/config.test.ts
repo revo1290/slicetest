@@ -7,7 +7,7 @@ test("fills in defaults", () => {
   expect(resolveOptions(valid, "/root")).toMatchObject({
     root: "/root",
     app: { command: "node app.js", ready: { path: "/" } },
-    db: { image: "postgres:17-alpine", schemas: ["public"], keep: [] },
+    db: { image: "postgres:19-alpine", schemas: ["public"], keep: [] },
     stubs: [],
   });
 });
@@ -99,8 +99,8 @@ test("picks the engine from db.engine or the URL, and only uses SLICETEST_DATABA
   const saved = process.env.SLICETEST_DATABASE_URL;
   try {
     delete process.env.SLICETEST_DATABASE_URL;
-    expect(resolveOptions(valid, "/").db).toMatchObject({ engine: "postgres", image: "postgres:17-alpine" });
-    expect(resolveOptions({ ...valid, db: { engine: "mysql" } }, "/").db).toMatchObject({ engine: "mysql", image: "mysql:8.4" });
+    expect(resolveOptions(valid, "/").db).toMatchObject({ engine: "postgres", image: "postgres:19-alpine" });
+    expect(resolveOptions({ ...valid, db: { engine: "mysql" } }, "/").db).toMatchObject({ engine: "mysql", image: "mysql:9.7" });
     expect(resolveOptions({ ...valid, db: { url: "mysql://root:x@h/db" } }, "/").db.engine).toBe("mysql");
 
     process.env.SLICETEST_DATABASE_URL = "postgres://ci/postgres";

@@ -103,7 +103,7 @@ You also need Docker or Podman, or PostgreSQL installed on the machine (`npx sli
 
 ### Without Docker: PostgreSQL installed on the machine
 
-Where no container runtime answers (a coding agent's cloud sandbox, a Windows laptop, a machine without Docker), slicetest starts PostgreSQL from binaries installed on the machine instead, with nothing to configure: the same migrated template, clones and resets, on a throwaway cluster in the system temp directory. Where a container runtime answers, nothing changes. It looks on `PATH`, then asks `pg_config --bindir`, then looks where packages and installers put each version: `/usr/lib/postgresql/*/bin` (Debian, Ubuntu), `/usr/pgsql-*/bin` (PGDG RPMs), Homebrew's `postgresql@*`, Postgres.app, and `Program Files\PostgreSQL\*\bin` (the Windows installer). With several versions, it takes the one `db.image` names (`postgres:17-alpine` → 17), else the newest; `doctor` warns when the version differs from the image, or when the image adds extensions (pgvector, PostGIS) the installed server may not have.
+Where no container runtime answers (a coding agent's cloud sandbox, a Windows laptop, a machine without Docker), slicetest starts PostgreSQL from binaries installed on the machine instead, with nothing to configure: the same migrated template, clones and resets, on a throwaway cluster in the system temp directory. Where a container runtime answers, nothing changes. It looks on `PATH`, then asks `pg_config --bindir`, then looks where packages and installers put each version: `/usr/lib/postgresql/*/bin` (Debian, Ubuntu), `/usr/pgsql-*/bin` (PGDG RPMs), Homebrew's `postgresql@*`, Postgres.app, and `Program Files\PostgreSQL\*\bin` (the Windows installer). With several versions, it takes the one `db.image` names (`postgres:19-alpine` → 17), else the newest; `doctor` warns when the version differs from the image, or when the image adds extensions (pgvector, PostGIS) the installed server may not have.
 
 - `db.server: local` (or `SLICETEST_DB_SERVER=local` for a whole CI job) always uses the installed PostgreSQL, `container` always a container; the default `auto` is the container, else the installed server. Postgres only: MySQL still needs a container or `db.url`.
 - The cluster doesn't wait for the disk (`fsync`, `synchronous_commit` and `full_page_writes` off, `initdb --no-sync`): it is thrown away, the same call as for SQLite. It listens on `127.0.0.1` only, with `trust` authentication for the `postgres` superuser, and is created with `--no-locale` (C collation: `ORDER BY` on text sorts by byte, where the `postgres` image sorts by `en_US.utf8`).
@@ -120,7 +120,7 @@ npm i -D mysql2 @testcontainers/mysql   # the second is only needed without db.u
 
 `mysql2` 3.26 and later won't fetch the server's RSA key over plain TCP unless told to (see the [mysql2 advisory](https://github.com/sidorares/node-mysql2/security/advisories/GHSA-cc6q-ch5m-cffx)). slicetest allows it only for a `db.url` on this machine (`localhost`, `127.x.x.x`, `::1`), which is where the container it starts answers. For a MySQL server elsewhere, connect over TLS or add `?allowPublicKeyRetrieval=true` to `db.url` yourself; a URL that already sets `ssl`, `allowPublicKeyRetrieval` or `serverPublicKey` is left as it is.
 
-Everything works the same: `mysql:8.4` in a container, a migrated template cloned per worker (tables, foreign keys, views and triggers; stored routines are not copied), a `TRUNCATE` reset that only touches tables that were written to, and `db.*` helpers whose rows look like Postgres's (`BOOLEAN` as `true`/`false`, `BIGINT` ids as numbers, `DATETIME` in UTC). Only the SQL you write yourself differs: `?` placeholders in `db.query` and YAML `sql` steps. `db.schemas` defaults to the database in the URL. `SLICETEST_DATABASE_URL` is only used by projects on the same engine as its scheme, so a CI job can provide one Postgres server while a MySQL project starts its own container.
+Everything works the same: `mysql:9.7` in a container, a migrated template cloned per worker (tables, foreign keys, views and triggers; stored routines are not copied), a `TRUNCATE` reset that only touches tables that were written to, and `db.*` helpers whose rows look like Postgres's (`BOOLEAN` as `true`/`false`, `BIGINT` ids as numbers, `DATETIME` in UTC). Only the SQL you write yourself differs: `?` placeholders in `db.query` and YAML `sql` steps. `db.schemas` defaults to the database in the URL. `SLICETEST_DATABASE_URL` is only used by projects on the same engine as its scheme, so a CI job can provide one Postgres server while a MySQL project starts its own container.
 
 ### SQLite
 
@@ -169,7 +169,7 @@ export default defineConfig({
 
 ### How a run works
 
-1. **Once per run.** slicetest starts `postgres:17-alpine` (or [the installed PostgreSQL](#without-docker-postgresql-installed-on-the-machine) when there is no container runtime) and migrates a template database. Locally, the container is kept running and the migrated template is cached by the contents of your migrations, so the next run with unchanged migrations skips both steps (see `db.reuse`).
+1. **Once per run.** slicetest starts `postgres:19-alpine` (or [the installed PostgreSQL](#without-docker-postgresql-installed-on-the-machine) when there is no container runtime) and migrates a template database. Locally, the container is kept running and the migrated template is cached by the contents of your migrations, so the next run with unchanged migrations skips both steps (see `db.reuse`).
 2. **Once per worker.** It clones the template into the worker's own database.
 3. **Once per test file.** It starts the stub servers, your `services` and your app.
 4. **Before each scenario.** It truncates every table except migration bookkeeping tables (`atlas_schema_revisions`, `_prisma_migrations`, `alembic_version`, `django_migrations`, …), the rows Django's `migrate` writes itself (`django_content_type`, `auth_permission`, `django_site`) and extension-owned tables such as PostGIS's `spatial_ref_sys`, re-runs the seed, and clears the stubs, cookies and request history. If the app or a service crashed in the previous scenario, or has `restart: scenario`, it is stopped before the reset and started after it.
@@ -675,7 +675,7 @@ Anything else the app talks to can run as a container next to the database. Each
 ```ts
 slicetest({
   containers: {
-    cache: { image: "redis:7-alpine", port: 6379, reset: ["redis-cli", "FLUSHALL"] },
+    cache: { image: "redis:8-alpine", port: 6379, reset: ["redis-cli", "FLUSHALL"] },
     s3: { image: "minio/minio", port: 9000, command: ["server", "/data"], env: { MINIO_ROOT_USER: "test", MINIO_ROOT_PASSWORD: "testtest" } },
   },
   app: { command: "node server.js", env: { REDIS_URL: "redis://{{container.cache}}", S3_ENDPOINT: "http://{{container.s3}}" } },
@@ -882,7 +882,7 @@ Tags select scenarios across files: `npx slicetest --tag smoke` (repeat `--tag` 
 | `db.neon` | `false` | For Neon's serverless driver over HTTP: `{{db.url}}` is a Neon-style URL and slicetest answers the driver's queries from the test database ([Neon](#neon-and-vercel-postgres)). |
 | `db.queries` | `false` | Point the app at a proxy that records its SQL (Postgres, MySQL), for [`db.queries()`](#dbqueries--the-sql-the-app-ran-from-any-language). |
 | `db.url` | `$SLICETEST_DATABASE_URL`, else a container | Use an existing Postgres server (e.g. a CI service container) instead of Testcontainers. |
-| `db.image` | `postgres:17-alpine` / `mysql:8.4` | |
+| `db.image` | `postgres:19-alpine` / `mysql:9.7` | |
 | `db.server` | `$SLICETEST_DB_SERVER`, else `auto` | How to start the server when there's no `db.url`: `auto` (a container, else [PostgreSQL installed on the machine](#without-docker-postgresql-installed-on-the-machine) when no container runtime answers), `container`, or `local` (Postgres only). The variable is ignored by MySQL and SQLite projects. |
 | `db.reuse` | on, unless `CI` is set or `db.url` is given | Keep the container between runs and cache the migrated template. The cache key is the migration files' contents; for `{ command }`, list what it reads in `inputs: ["prisma/migrations"]`, or it migrates every run. Databases left by killed runs are dropped after a day. Remove the container (`docker rm -f` / `podman rm -f`) to start clean; for the installed PostgreSQL, the cluster and its server stay in the temp directory instead (see [Without Docker](#without-docker-postgresql-installed-on-the-machine)). |
 | `containers` | `{}` | Dependencies as containers: `{ name: { image, port, env?, command?, ready?: { log }, reset? } }`. See [Containers](#containers-redis-search-s3-and-other-dependencies). |
@@ -1356,8 +1356,8 @@ A combination is supported to the extent covered by [CI](.github/workflows/ci.ym
 |---|---|
 | Node.js and Vitest on Ubuntu | Node **22.22.0** with Vitest **4.1.12** and **5.0.3**, Node **24.7.0** with the lockfile's Vitest, and Node **26.0.0** with the latest Vitest **5.x**. Each job type-checks and builds slicetest using the lockfile, then runs the full Node/Python suite, built-package tests and CLI with its selected Vitest version. The npm ranges are Node `^22.22.0 \|\| ^24.7.0 \|\| ^26.0.0` and Vitest `^4.1.12 \|\| ^5.0.3`. |
 | macOS and Windows | Node **24.x** and the lockfile's Vitest. Both run type checking, the unit project and the built-package and CLI tests with `SLICETEST_DB_SERVER=local`. |
-| PostgreSQL | **17** (`postgres:17-alpine`) in Docker on Ubuntu. In local mode, **17** from Homebrew on macOS and the runner's installed PostgreSQL on Windows and in Ubuntu's local-server unit tests (runner major versions can change). |
-| MySQL and SQLite | **MySQL 8.4** in Docker on Ubuntu with the lockfile's `mysql2`. **SQLite** via the Node binary's `node:sqlite` in Ubuntu's full suite and in the isolation tests on macOS and Windows. |
+| PostgreSQL | **19** (`postgres:19-alpine`) in Docker on Ubuntu. In local mode, **19** from Homebrew on macOS and the runner's installed PostgreSQL on Windows and in Ubuntu's local-server unit tests (runner major versions can change). |
+| MySQL and SQLite | **MySQL 9.7** in Docker on Ubuntu with the lockfile's `mysql2`. **SQLite** via the Node binary's `node:sqlite` in Ubuntu's full suite and in the isolation tests on macOS and Windows. |
 | App stacks on Ubuntu | Node and Python examples above. Separate Node **24.x** jobs cover the Spring Boot example and JUnit comparison (Java 21, Maven), and test `slicetest init` through a passing run with the packed package on Express with SQL or Prisma, FastAPI with Alembic/PostgreSQL or SQLite, Flask with SQLite, Django with SQLite or PostgreSQL, Rails, Laravel, Go with pgx, and ASP.NET Core without a database. |
 
 The Node 24 minimum includes [the SQLite fix for numbered positional parameters](https://nodejs.org/en/blog/release/v24.7.0).

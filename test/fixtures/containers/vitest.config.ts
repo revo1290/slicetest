@@ -7,7 +7,7 @@ export default defineConfig({
   resolve: { alias: [{ find: /^slicetest$/, replacement: path.resolve(import.meta.dirname, "../../../src/index.ts") }] },
   plugins: [
     slicetest({
-      containers: { cache: { image: "redis:7-alpine", port: 6379, reset: ["redis-cli", "FLUSHALL"] } },
+      containers: { cache: { image: "redis:8-alpine", port: 6379, reset: ["redis-cli", "FLUSHALL"] } },
       app: { command: "node app.mjs", env: { PORT: "{{app.port}}", REDIS_ADDR: "{{container.cache}}" }, ready: { log: "app ready" } },
     }),
   ],
