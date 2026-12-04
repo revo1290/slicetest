@@ -36,6 +36,11 @@ export async function runSession(ctx: ScenarioContext, session: RecordSession) {
   const exchanges: Exchange[] = [];
   const target = ctx.app.url;
   const proxy = http.createServer(async (req, res) => {
+    const requestTarget = req.url ?? "/";
+    if (!requestTarget.startsWith("/")) {
+      res.writeHead(400, { "content-type": "text/plain" }).end("slicetest record: the request target must be an app path\n");
+      return;
+    }
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const body = Buffer.concat(chunks);
@@ -45,7 +50,11 @@ export async function runSession(ctx: ScenarioContext, session: RecordSession) {
       for (const value of Array.isArray(v) ? v : [v]) headers.append(k, value);
     }
     try {
-      const upstream = await fetch(requestUrl(req.url, target), {
+      const upstreamUrl = new URL(target);
+      const { pathname, search } = requestUrl(requestTarget, upstreamUrl);
+      upstreamUrl.pathname = pathname;
+      upstreamUrl.search = search;
+      const upstream = await fetch(upstreamUrl, {
         method: req.method,
         headers,
         body: body.length && req.method !== "GET" && req.method !== "HEAD" ? body : undefined,
@@ -61,7 +70,7 @@ export async function runSession(ctx: ScenarioContext, session: RecordSession) {
       res.writeHead(upstream.status, out).end(payload);
       exchanges.push({
         method: req.method ?? "GET",
-        path: req.url ?? "/",
+        path: requestTarget,
         contentType: req.headers["content-type"],
         body: body.toString("utf8"),
         status: upstream.status,

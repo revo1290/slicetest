@@ -13,6 +13,7 @@ Test-runner basics that were missing.
 
 Security and dependency updates. `npm audit` reports 0 vulnerabilities (it reported 15, one critical).
 
+- `slicetest record` accepts requests by app path and fixes the forwarding destination to the app started for the recording.
 - The npm lockfile and ranges are on the newest releases: Vitest 5.1.2, Testcontainers 12.2.2, `mysql2` 3.26.1, `pg` 8.23.1, `@neondatabase/serverless` 1.2.2 and `@types/node` 26.6.11. This clears advisories in `undici`, `vite`, `@vitest/mocker`, `cross-spawn`, `fast-uri` and `source-map-js`.
 - `glob` and `minimatch` are overridden to 15 and 11 (`overrides`): Testcontainers' `archiver` still asks for versions with open advisories. The two ways `archiver` uses them were run on the new versions.
 - **Raises peer minimums:** Vitest `^4.1.12 || ^5.0.3` (earlier versions have `@vitest/mocker` advisories), `mysql2` 3.23.1 or later, and `protobufjs` 7.6.5 or later (8.6.6 or later in 8.x). CI runs the new Vitest minimums.
