@@ -1,6 +1,6 @@
 # State between scenarios, and running in parallel
 
-A scenario is independent of the ones before it only for the state slicetest resets. This page says which state that is, what isn't, and which settings cover the rest. The behavior below is pinned by `test/isolation.test.ts` and the scenarios in `test/fixtures/isolation/`.
+A scenario is independent of the ones before it only for the state slicetest resets. This page says which state that is, what isn't, and which settings cover the rest. The behavior below is pinned by `test/integration/isolation.test.ts` and the scenarios in `test/fixtures/isolation/`.
 
 ## What each scenario starts from
 
@@ -37,7 +37,7 @@ app:
 | `reset: { path }` | Whatever the app's own endpoint clears. Called after the database and the other dependencies were reset, before the scenario. `path` is a path on the app (no `//`, backslash or spaces), `method` defaults to `POST`; redirects aren't followed and a status of 300 or more fails the scenario. | Only as complete as the endpoint. Work in flight at that moment can still write between the database reset and the call: for in-flight work use `idle` or `restart`. The endpoint must exist only in test configuration (check an environment variable), never in production. |
 | `idle: { path, timeout }` | Late writes: polled after each scenario until it answers 2xx, so work started by a scenario finishes inside that scenario. After `timeout` (default 5000 ms, at most 600000), or the time the test's own timeout leaves, every process that is still busy fails the scenario together and is restarted before the next one. If a scenario failed or timed out before this ran, the next scenario asks each such process once and restarts those still busy. | Waits for background work; it doesn't clear caches. The app has to report its own pending work. Don't use a fixed sleep as the completion condition. |
 
-What each covers. The cache and delayed-write columns are tested (`test/isolation.test.ts`); that `restart` and `idle` also apply to a service, restarting every busy process once, is tested with a busy app and a busy worker; the other cells follow from the design:
+What each covers. The cache and delayed-write columns are tested (`test/integration/isolation.test.ts`); that `restart` and `idle` also apply to a service, restarting every busy process once, is tested with a busy app and a busy worker; the other cells follow from the design:
 
 | | Cache in the app | Delayed in-process write | Worker or queue in another process | Files |
 |---|---|---|---|---|

@@ -1,4 +1,4 @@
-# `slicetest session` (test/session.test.ts): an app with the mistakes a session should show.
+# `slicetest session` (test/integration/session.test.ts): an app with the mistakes a session should show.
 app:
   command: node app.mjs
   build: node --version

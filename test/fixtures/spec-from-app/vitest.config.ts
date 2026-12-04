@@ -2,7 +2,7 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 import { slicetest } from "../../../src/vitest.js";
 
-// Run on its own by test/spec-from-app.test.ts (one scenario fails on purpose).
+// Run on its own by test/integration/spec-from-app.test.ts (one scenario fails on purpose).
 export default defineConfig({
   root: import.meta.dirname,
   resolve: { alias: [{ find: /^slicetest$/, replacement: path.resolve(import.meta.dirname, "../../../src/index.ts") }] },

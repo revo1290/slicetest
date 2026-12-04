@@ -112,7 +112,7 @@ jobs:
       - run: postgres --version
       - run: npm ci
       - run: npm run typecheck
-      - run: npx vitest run --project unit
+      - run: npm run test:source
       - run: npm run test:dist
 
   windows:
@@ -127,5 +127,5 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm run typecheck
-      - run: npx vitest run --project unit # includes the crash / diagnostics / YAML failure fixtures
+      - run: npm run test:source # includes the crash / diagnostics / YAML failure fixtures
       - run: npm run test:dist # built package + `slicetest` CLI with YAML scenarios

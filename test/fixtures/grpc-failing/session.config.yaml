@@ -1,4 +1,4 @@
-# `slicetest session` against a gRPC app (test/grpc-session.test.ts): the same app and contract as vitest.config.ts.
+# `slicetest session` against a gRPC app (test/integration/grpc-session.test.ts): the same app and contract as vitest.config.ts.
 app:
   command: node app.mjs
   env:

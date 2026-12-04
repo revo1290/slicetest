@@ -1,0 +1,229 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { TestProject } from "vitest/node";
+import type { ResolvedOptions } from "../config/config.js";
+import { startDatabase } from "../database/provision.js";
+import { buildAll } from "../environment/build.js";
+import { annotation, appendSummary, failureAnnotations, failureSummary, onGitHub, repoPath, yamlFailures } from "../reporting/ci.js";
+import { appSpecFile, coverageCacheFile, formatCoverage, formatUsage, OpenApiSpec } from "../protocols/openapi.js";
+import { formatGrpcCoverage, formatGrpcUsage, ProtoSchema } from "../protocols/grpc.js";
+import { machineNetwork, needsNetwork } from "../network/network.js";
+import { mergeRecordings, type Recording } from "../stubs/recording.js";
+import { Redactor } from "../reporting/redact.js";
+import "./provided.js";
+import { markSetupFailed } from "./setup-state.js";
+import { updateLastFailed } from "./last-failed.js";
+
+/** Runs once per vitest run: start the database server, migrate a template database, hand its location to the workers. */
+export default async function setup(project: TestProject) {
+  const opts = project.getProvidedContext().slicetestOptions;
+  // Checked once here, so a bad proxy URL or network.ca fails the run up front and warnings print once, not per worker.
+  if (needsNetwork(opts)) {
+    try {
+      const { trust } = await machineNetwork(opts.root, opts.network);
+      for (const w of trust.warnings) process.stderr.write(`slicetest: ${w}\n`);
+    } catch (e) {
+      markSetupFailed();
+      throw e;
+    }
+  }
+  // Builds don't need the database, so they run while it starts.
+  const builds = buildAll(opts);
+  builds.catch(() => {});
+  // No database (`db: false`): nothing to start or migrate, only the builds to wait for.
+  const database = await (opts.db.none ? builds.then(() => undefined) : startDatabase(opts, builds)).catch((e: unknown) => {
+    markSetupFailed();
+    // Build and migration output, database URLs included.
+    Redactor.from(opts.redact).error(e);
+    throw e;
+  });
+
+  // Each worker writes the documented responses it saw here; they are merged when the run ends.
+  const coverageDir = opts.openapi.app || opts.openapi.fromApp ? await mkdtemp(path.join(os.tmpdir(), "slicetest-coverage-")) : undefined;
+  // Likewise for recordings made against real services, merged into the recordings files at the end.
+  const recording = Object.values(opts.recordings).some((r) => r.record);
+  const recordDir = recording ? await mkdtemp(path.join(os.tmpdir(), "slicetest-recordings-")) : undefined;
+  // On GitHub Actions, failed YAML steps are collected here and turned into annotations at the end.
+  const ciDir = onGitHub() ? await mkdtemp(path.join(os.tmpdir(), "slicetest-ci-")) : undefined;
+  // Operations the app called on providers whose spec a stub has, reported at the end.
+  const usageDir = Object.keys(opts.openapi.stubs).length || Object.keys(opts.grpc.stubs).length ? await mkdtemp(path.join(os.tmpdir(), "slicetest-usage-")) : undefined;
+  // The app's gRPC methods (and statuses) the scenarios called.
+  const grpcCoverageDir = opts.grpc.app ? await mkdtemp(path.join(os.tmpdir(), "slicetest-grpc-coverage-")) : undefined;
+  project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir });
+
+  return async () => {
+    try {
+      await database?.teardown();
+    } finally {
+      if (coverageDir) await reportCoverage(opts, coverageDir, await partialRun(project));
+      if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, await partialRun(project));
+      if (usageDir) await reportUsage(opts, usageDir);
+      if (recordDir) await saveRecordings(opts, recordDir);
+      if (ciDir) await reportToGitHub(ciDir);
+      await recordResults(project, opts.root);
+    }
+  };
+}
+
+/** Remembers which scenarios failed, for `npx slicetest --failed`, and says how to run only those. */
+async function recordResults(project: TestProject, root: string) {
+  try {
+    const modules = project.vitest.state.getTestModules().filter((m) => m.project.name === project.name);
+    const results = modules.flatMap((m) => {
+      // A file whose setup failed (the app didn't start) reports its scenarios as skipped, not failed.
+      const setupFailed = m.state() === "failed";
+      return [...m.children.allTests()].map((t) => {
+        const state = t.result().state;
+        const failed = state === "skipped" && setupFailed && t.options.mode === "run";
+        // moduleId uses "/" on Windows too; the list holds native paths, as the CLI passes them on.
+        return { file: path.resolve(m.moduleId), name: t.name, state: failed ? "failed" : state };
+      });
+    });
+    if (!results.length) return;
+    await updateLastFailed(root, results);
+    const failed = results.filter((r) => r.state === "failed").length;
+    if (failed && process.env.SLICETEST_CLI) process.stdout.write(`\nslicetest: ${failed} scenario(s) failed. Run only those again with: npx slicetest --failed\n`);
+  } catch (e) {
+    // Never fail a run over the convenience list; say why it wasn't kept.
+    process.stderr.write(`slicetest: couldn't record the failed scenarios for --failed: ${(e as Error).message}\n`);
+  }
+}
+
+/**
+ * Why this run covers only part of the suite (a file or name filter, tags, a shard), or undefined for a full run.
+ * Coverage then says little about the suite, so `minCoverage` isn't enforced and the cache for `gen --uncovered` is kept.
+ */
+async function partialRun(project: TestProject): Promise<string | undefined> {
+  try {
+    const config = project.vitest.config as { testNamePattern?: RegExp; shard?: unknown; bail?: number };
+    if (config.bail && project.vitest.state.getCountOfFailedTests() > 0) return "stopped by --bail after a failure";
+    if (config.testNamePattern) return `only scenarios matching ${config.testNamePattern}`;
+    if (process.env.SLICETEST_TAGS) return `only tags ${process.env.SLICETEST_TAGS}`;
+    if (config.shard) return "one shard";
+    const all = (await project.globTestFiles()).testFiles.length;
+    const ran = project.vitest.state.getFiles().filter((f) => f.projectName === project.name).length;
+    if (ran > 0 && ran < all) return `${ran} of ${all} files`;
+  } catch {
+    // An API this Vitest version lacks: treat the run as complete, as before.
+  }
+  return undefined;
+}
+
+async function reportCoverage(opts: ResolvedOptions, dir: string, partial?: string) {
+  try {
+    const hits = new Set<string>();
+    for (const file of await readdir(dir)) {
+      for (const key of JSON.parse(await readFile(path.join(dir, file), "utf8")) as string[]) hits.add(key);
+    }
+    // No scenario ran (e.g. everything filtered out): nothing to report.
+    if (hits.size === 0) return;
+    // Workers publish the fetched spec beside the coverage directory, which contains only response hits.
+    const spec = opts.openapi.fromApp ? await OpenApiSpec.load(appSpecFile(dir), `GET ${opts.openapi.fromApp}`) : await OpenApiSpec.load(path.resolve(opts.root, opts.openapi.app!), opts.openapi.app);
+    const report = formatCoverage(spec, hits);
+    // For `slicetest gen --uncovered`.
+    const cache = coverageCacheFile(opts.root);
+    if (!partial) await mkdir(path.dirname(cache), { recursive: true }).then(() => writeFile(cache, JSON.stringify([...hits]))).catch(() => {});
+    console.log(`\n${report.text}${partial ? `\n(partial run: ${partial}; openapi.minCoverage is checked on full runs)` : ""}\n`);
+    await appendSummary(report.markdown);
+    const min = opts.openapi.minCoverage;
+    if (min !== undefined && report.percent < min && !partial) {
+      // Not thrown: Vitest reports teardown errors as a crash. The failing exit code is what CI needs.
+      const message = `OpenAPI coverage ${report.percent}% is below openapi.minCoverage (${min}%)`;
+      console.error(`slicetest: ${message}\n`);
+      if (onGitHub() && opts.openapi.app) console.log(annotation("error", message, { file: repoPath(path.resolve(opts.root, opts.openapi.app)), title: "slicetest: OpenAPI coverage" }));
+      process.exitCode = 1;
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(appSpecFile(dir), { force: true });
+  }
+}
+
+async function reportGrpcCoverage(opts: ResolvedOptions, dir: string, partial?: string) {
+  try {
+    const hits = new Set<string>();
+    for (const file of await readdir(dir)) {
+      for (const key of JSON.parse(await readFile(path.join(dir, file), "utf8")) as string[]) hits.add(key);
+    }
+    if (hits.size === 0) return;
+    const app = opts.grpc.app!;
+    const report = formatGrpcCoverage(await ProtoSchema.load(app.proto, app.include, opts.root, "grpc.proto"), hits);
+    console.log(`\n${report.text}${partial ? `\n(partial run: ${partial}; grpc.minCoverage is checked on full runs)` : ""}\n`);
+    await appendSummary(report.markdown);
+    const min = app.minCoverage;
+    if (min !== undefined && report.percent < min && !partial) {
+      // Not thrown: Vitest reports teardown errors as a crash. The failing exit code is what CI needs.
+      const message = `gRPC coverage ${report.percent}% is below grpc.minCoverage (${min}%)`;
+      console.error(`slicetest: ${message}\n`);
+      if (onGitHub()) console.log(annotation("error", message, { file: repoPath(path.resolve(opts.root, app.proto[0]!)), title: "slicetest: gRPC coverage" }));
+      process.exitCode = 1;
+    }
+  } catch (e) {
+    console.error(`slicetest: couldn't report gRPC coverage: ${(e as Error).message}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function reportUsage(opts: ResolvedOptions, dir: string) {
+  try {
+    const used = new Map<string, Set<string>>();
+    for (const file of await readdir(dir)) {
+      for (const [name, keys] of Object.entries(JSON.parse(await readFile(path.join(dir, file), "utf8")) as Record<string, string[]>)) {
+        const set = used.get(name) ?? new Set<string>();
+        for (const k of keys) set.add(k);
+        used.set(name, set);
+      }
+    }
+    for (const [name, p] of Object.entries(opts.grpc.stubs)) {
+      const keys = used.get(name);
+      if (!keys) continue;
+      const report = formatGrpcUsage(name, await ProtoSchema.load(p.proto, p.include, opts.root, `stubs.${name}.grpc.proto`), keys);
+      console.log(`\n${report.text}\n`);
+      await appendSummary(report.markdown);
+      if (onGitHub() && report.deprecated.length) {
+        console.log(annotation("warning", `The app calls methods ${p.proto.join(", ")} marks deprecated: ${report.deprecated.join(", ")}`, { file: repoPath(path.resolve(opts.root, p.proto[0]!)), title: `slicetest: deprecated ${name} API` }));
+      }
+    }
+    for (const [name, file] of Object.entries(opts.openapi.stubs)) {
+      const keys = used.get(name);
+      if (!keys) continue;
+      const report = formatUsage(name, await OpenApiSpec.load(path.resolve(opts.root, file), file), keys);
+      console.log(`\n${report.text}\n`);
+      await appendSummary(report.markdown);
+      if (onGitHub() && report.deprecated.length) {
+        console.log(annotation("warning", `The app calls operations ${file} marks deprecated: ${report.deprecated.join(", ")}`, { file: repoPath(path.resolve(opts.root, file)), title: `slicetest: deprecated ${name} API` }));
+      }
+    }
+  } catch (e) {
+    console.error(`slicetest: couldn't report API usage: ${(e as Error).message}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function reportToGitHub(dir: string) {
+  try {
+    const failures = await yamlFailures(dir);
+    for (const line of failureAnnotations(failures)) console.log(line);
+    await appendSummary(failureSummary(failures));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function saveRecordings(opts: ResolvedOptions, dir: string) {
+  try {
+    const files = await readdir(dir);
+    for (const [name, r] of Object.entries(opts.recordings)) {
+      const added: Recording[] = [];
+      for (const f of files.filter((f) => f.startsWith(`${name}.`)).sort()) added.push(...(JSON.parse(await readFile(path.join(dir, f), "utf8")) as Recording[]));
+      if (added.length === 0) continue;
+      await mergeRecordings(path.resolve(opts.root, r.file), r.upstream, added);
+      console.log(`slicetest: recorded ${added.length} call(s) to ${r.upstream} in ${r.file}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}

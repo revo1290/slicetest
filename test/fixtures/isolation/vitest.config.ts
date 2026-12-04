@@ -2,7 +2,7 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 import { slicetest } from "../../../src/vitest.js";
 
-// Env, not several configs: test/isolation.test.ts runs one project per mode (default restart reset idle reset+idle).
+// Env, not several configs: test/integration/isolation.test.ts runs one project per mode (default restart reset idle reset+idle).
 const mode = (process.env.ISOLATION_MODE ?? "default").split("+");
 const idleTimeout = process.env.ISOLATION_IDLE_TIMEOUT ?? "3000";
 const files = (process.env.ISOLATION_FILES ?? "leak").split(",");

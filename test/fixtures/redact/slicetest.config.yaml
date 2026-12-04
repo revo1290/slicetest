@@ -1,4 +1,4 @@
-# Redaction (test/redact-output.test.ts, test/redact-session.test.ts).
+# Redaction (test/integration/redact-output.test.ts, test/integration/redact-session.test.ts).
 app:
   command: node app.mjs
   env:

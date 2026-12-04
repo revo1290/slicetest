@@ -3,8 +3,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     projects: [
-      // A test that imports runtime.js cold, or starts a nested Vitest, can pass 5 s on a busy machine without being wrong.
-      { test: { name: "unit", include: ["test/**/*.test.ts"], testTimeout: 30_000 } },
+      { test: { name: "unit", include: ["test/unit/**/*.test.ts"], testTimeout: 30_000 } },
+      { test: { name: "integration", include: ["test/integration/**/*.test.ts"], testTimeout: 30_000 } },
+      { test: { name: "repository", include: ["test/repository/**/*.test.ts"], testTimeout: 30_000 } },
       "examples/vitest.node.config.ts",
       "examples/vitest.python.config.ts",
       "test/fixtures/services/vitest.config.ts",
