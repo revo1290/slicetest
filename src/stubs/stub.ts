@@ -2,15 +2,16 @@ import { parseForm } from "../protocols/form.js";
 import http from "node:http";
 import http2 from "node:http2";
 import type { AddressInfo } from "node:net";
-import { describeGraphQL, graphqlErrors, graphqlOf, type GraphQLCall } from "../protocols/graphql.js";
+import { describeGraphQL, graphqlOf, type GraphQLCall } from "../protocols/graphql.js";
 import { timeline } from "../reporting/timeline.js";
 import { requestUrl } from "../protocols/request-url.js";
 import { Chaos, type ChaosOptions, type Fault, type GrpcChaosOptions } from "./chaos.js";
 import { explainGrpc, explainHttp } from "./explain.js";
-import { answerProblems, checkAnswer, conditionProblems, grpcConditions, isGrpcMethod } from "./grpc-answer.js";
+import { answerProblems, checkGrpcConditions, grpcConditions, isGrpcMethod } from "./grpc-answer.js";
 import { compilePath, matchConditions, matchPath, splitQuery, type Matcher, type MatchOptions } from "./match.js";
 import { isForm, parseJson, parseMultipart } from "./request-body.js";
-import { RouteTable, type Route } from "./routes.js";
+import { graphqlBuilder, grpcBuilder, httpRoute, newRoute, type GraphQLRouteBuilder, type GrpcRouteBuilder, type RouteBuilder } from "./route-builders.js";
+import { RouteTable } from "./routes.js";
 import { decodeMessage, encodeJson, encodeStatusMessage, frame, metadataOf, statusCode, statusName, unframe, type GrpcMethod, type GrpcStatus, type ProtoSchema } from "../protocols/grpc.js";
 
 export interface RecordedCall {
@@ -118,60 +119,6 @@ export function sse(events: ServerSentEvent[], init: Omit<StubResponse, "body"> 
 
 export type Responder = StubResponse | ((call: RecordedCall) => StubResponse | Promise<StubResponse>);
 
-/** Builder returned by `stub.on()`. Finish it with `reply()` or `networkError()`. */
-export interface RouteBuilder {
-  /** Answer only the next `n` matching calls; later calls fall through to other routes. */
-  times(n: number): RouteBuilder;
-  once(): RouteBuilder;
-  /** Wait before answering, e.g. to exercise the app's timeouts. */
-  delay(ms: number): RouteBuilder;
-  /** The app may or may not call this route: it isn't reported as unused (`strictStubs`). */
-  optional(): RouteBuilder;
-  reply(status: number, body?: unknown, headers?: Record<string, string>): Stub;
-  reply(response: Responder): Stub;
-  /** Answer each matching call with the next response in the list; the last one repeats. */
-  replySequence(responses: StubResponse[]): Stub;
-  /** Drop the connection without answering. */
-  networkError(): Stub;
-}
-
-/** Builder returned by `stub.graphql()`: `reply()` as usual, or `data()` / `errors()` for a GraphQL answer. */
-export interface GraphQLRouteBuilder extends RouteBuilder {
-  times(n: number): GraphQLRouteBuilder;
-  once(): GraphQLRouteBuilder;
-  delay(ms: number): GraphQLRouteBuilder;
-  optional(): GraphQLRouteBuilder;
-  /** Answer `{ data }` (a function receives the call, with `call.graphql.variables`). */
-  data(data: (call: RecordedCall) => unknown): Stub;
-  data(data: unknown): Stub;
-  /** Answer `{ errors, data }` with status 200, as GraphQL servers report resolver errors. */
-  errors(errors: (string | { message: string; [k: string]: unknown })[], data?: unknown): Stub;
-}
-
-/** Builder returned by `stub.grpc()`. Finish it with `reply()`, `stream()`, `fail()`, `answer()` or `networkError()`. */
-export interface GrpcRouteBuilder {
-  /** Answer only the next `n` matching calls; later calls fall through to other routes. */
-  times(n: number): GrpcRouteBuilder;
-  once(): GrpcRouteBuilder;
-  /** Wait before answering, e.g. to exercise the app's deadlines. */
-  delay(ms: number): GrpcRouteBuilder;
-  /** The app may or may not call this method: it isn't reported as unused (`strictStubs`). */
-  optional(): GrpcRouteBuilder;
-  /** Answer OK with this message (a function receives the call, with `call.json`). Checked against the method's output type. */
-  reply(message: (call: RecordedCall) => unknown, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
-  reply(message: unknown, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
-  /** Answer a server-streaming method with these messages, then OK (or `opts.fail`). */
-  stream(messages: unknown[] | ((call: RecordedCall) => unknown[] | Promise<unknown[]>), opts?: Omit<GrpcAnswer, "message" | "stream">): Stub;
-  /** Answer with an error status: `fail("UNAVAILABLE")`, `fail("NOT_FOUND", "no such customer")`. */
-  fail(status: GrpcStatus, message?: string, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
-  /** Answer however `answer` says, e.g. a function that fails for some requests and replies to others. */
-  answer(answer: GrpcResponder): Stub;
-  /** Answer each matching call with the next answer in the list; the last one repeats. */
-  replySequence(answers: GrpcAnswer[]): Stub;
-  /** Drop the connection without answering: the app sees UNAVAILABLE. */
-  networkError(): Stub;
-}
-
 /**
  * A fake outbound service. The app is pointed at `url`; tests register routes
  * with `on()` and inspect what the app sent with `calls()`. A stub with a `.proto`
@@ -257,17 +204,7 @@ export class Stub {
   graphql(operation: string | RegExp, match: Omit<MatchOptions, "graphql"> & { variables?: unknown; path?: string | RegExp } = {}): GraphQLRouteBuilder {
     this.#httpOnly("graphql()");
     const { variables, path, ...rest } = match;
-    const builder = this.#on("*", path ?? /.*/, { ...rest, graphql: { operation, variables } }, `GraphQL ${operation}${path ? ` at ${path}` : ""}`);
-    const gql: GraphQLRouteBuilder = {
-      ...builder,
-      times: (n) => (builder.times(n), gql),
-      once: () => (builder.once(), gql),
-      delay: (ms) => (builder.delay(ms), gql),
-      optional: () => (builder.optional(), gql),
-      data: (data: unknown) => builder.reply(async (call) => ({ status: 200, body: { data: typeof data === "function" ? await data(call) : data } })),
-      errors: (errors, data) => builder.reply({ status: 200, body: { errors: graphqlErrors(errors), ...(data === undefined ? {} : { data }) } }),
-    };
-    return gql;
+    return graphqlBuilder(this.#on("*", path ?? /.*/, { ...rest, graphql: { operation, variables } }, `GraphQL ${operation}${path ? ` at ${path}` : ""}`));
   }
 
   /**
@@ -279,78 +216,19 @@ export class Stub {
     const proto = this.proto;
     if (!proto) throw new Error(`slicetest: stub "${this.name}" has no .proto: declare it as { name: "${this.name}", grpc: { proto: "path/to/service.proto" } } to answer gRPC`);
     const m = proto.require(method, `stub("${this.name}").grpc()`);
-    const extra = Object.keys(match).filter((k) => k !== "json" && k !== "metadata");
-    if (extra.length) throw new Error(`slicetest: stub("${this.name}").grpc(${m.key}): unknown condition ${extra.join(", ")} (gRPC routes take json and metadata)`);
-    if (match.json !== undefined) {
-      const problems = conditionProblems(m.clientStreaming ? m.input : m.input, m.clientStreaming && Array.isArray(match.json) ? match.json : [match.json]);
-      if (problems.length) throw new Error(`slicetest: stub("${this.name}").grpc(${m.key}): the json condition can never match ${m.input.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
-    }
-    const builder = this.#on("POST", `/${m.key}`, grpcConditions(m, match), `gRPC ${m.key}`);
-    const where = `stub("${this.name}").grpc(${m.key})`;
-    const add = (answer: GrpcResponder) => {
-      if (typeof answer !== "function") checkAnswer(m, answer, where);
-      return builder.reply({ grpc: answer } as unknown as Responder);
-    };
-    const g: GrpcRouteBuilder = {
-      times: (n) => (builder.times(n), g),
-      once: () => (builder.once(), g),
-      delay: (ms) => (builder.delay(ms), g),
-      optional: () => (builder.optional(), g),
-      reply: (message: unknown, opts: Pick<GrpcAnswer, "metadata" | "trailers"> = {}) => {
-        if (m.serverStreaming) throw new Error(`slicetest: ${where}: the method streams its replies; answer with .stream([...])`);
-        return add(typeof message === "function" ? async (call) => ({ ...opts, message: await (message as (c: RecordedCall) => unknown)(call) }) : { ...opts, message });
-      },
-      stream: (messages, opts = {}) => {
-        if (!m.serverStreaming) throw new Error(`slicetest: ${where}: the method answers with one message; use .reply(message)`);
-        return add(typeof messages === "function" ? async (call) => ({ ...opts, stream: await messages(call) }) : { ...opts, stream: messages });
-      },
-      fail: (status, message, opts = {}) => add({ ...opts, fail: { status, ...(message !== undefined ? { message } : {}) } }),
-      answer: (answer) => add(answer),
-      replySequence: (answers) => {
-        if (answers.length === 0) throw new Error("slicetest: replySequence() needs at least one answer");
-        for (const a of answers) checkAnswer(m, a, where);
-        let i = 0;
-        return add(() => answers[Math.min(i++, answers.length - 1)]!);
-      },
-      networkError: () => builder.networkError(),
-    };
-    return g;
+    checkGrpcConditions(this.name, m, match);
+    return grpcBuilder(this.#route("POST", `/${m.key}`, grpcConditions(m, match), `gRPC ${m.key}`), m, `stub("${this.name}").grpc(${m.key})`);
+  }
+
+  #route(method: string, fullPath: string | RegExp, fullMatch: MatchOptions, label?: string) {
+    return httpRoute(newRoute(method, fullPath, fullMatch, label), (route) => {
+      this.#routes.add(route);
+      return this;
+    });
   }
 
   #on(method: string, fullPath: string | RegExp, fullMatch: MatchOptions, label?: string): RouteBuilder {
-    const { path, match } = splitQuery(fullPath, fullMatch);
-    const { pattern, paramNames } = compilePath(path);
-    const route: Omit<Route, "respond"> = {
-      method: method.toUpperCase(),
-      path,
-      pattern,
-      paramNames,
-      match,
-      remaining: Infinity,
-      delayMs: 0,
-      hits: 0,
-      label,
-    };
-    const add = (respond: Responder, extra: Partial<Route> = {}) => {
-      const grpc = typeof respond === "object" && respond && "grpc" in respond ? { grpc: (respond as { grpc: GrpcResponder }).grpc } : {};
-      this.#routes.add({ ...route, ...extra, ...grpc, respond });
-      return this;
-    };
-    const builder: RouteBuilder = {
-      times: (n) => ((route.remaining = n), builder),
-      once: () => builder.times(1),
-      delay: (ms) => ((route.delayMs = ms), builder),
-      optional: () => ((route.optional = true), builder),
-      reply: (statusOrResponse: number | Responder, body?: unknown, headers?: Record<string, string>) =>
-        add(typeof statusOrResponse === "number" ? { status: statusOrResponse, body, headers } : statusOrResponse),
-      replySequence: (responses) => {
-        if (responses.length === 0) throw new Error("slicetest: replySequence() needs at least one response");
-        let i = 0;
-        return add(() => responses[Math.min(i++, responses.length - 1)]!);
-      },
-      networkError: () => add({}, { fault: "reset" }),
-    };
-    return builder;
+    return this.#route(method, fullPath, fullMatch, label).builder;
   }
 
   /**

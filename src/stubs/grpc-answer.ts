@@ -37,6 +37,15 @@ export function checkAnswer(m: GrpcMethod, a: GrpcAnswer, where: string) {
   if (problems.length) throw new Error(`slicetest: ${where}: the answer doesn't match ${m.output.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
 }
 
+/** What a gRPC route may be given when it is registered: `json` and `metadata`, and a `json` the request type could ever match. */
+export function checkGrpcConditions(stubName: string, m: GrpcMethod, match: GrpcMatchOptions) {
+  const extra = Object.keys(match).filter((k) => k !== "json" && k !== "metadata");
+  if (extra.length) throw new Error(`slicetest: stub("${stubName}").grpc(${m.key}): unknown condition ${extra.join(", ")} (gRPC routes take json and metadata)`);
+  if (match.json === undefined) return;
+  const problems = conditionProblems(m.input, m.clientStreaming && Array.isArray(match.json) ? match.json : [match.json]);
+  if (problems.length) throw new Error(`slicetest: stub("${stubName}").grpc(${m.key}): the json condition can never match ${m.input.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+}
+
 /** gRPC conditions as HTTP ones on the recorded call: the message is its JSON, metadata its headers. */
 export function grpcConditions(m: GrpcMethod, match: GrpcMatchOptions): MatchOptions {
   const json = match.json === undefined ? undefined : m.clientStreaming && Array.isArray(match.json) ? match.json.map((j) => conditionToJson(m.input, j)) : conditionToJson(m.input, match.json);
@@ -47,7 +56,7 @@ export function grpcConditions(m: GrpcMethod, match: GrpcMatchOptions): MatchOpt
  * Fields of a `json` condition the request type can't have: a misspelt one would never match. Values are
  * checked only where they are plain JSON; matchers (`expect.any(String)`, RegExps, functions) are left alone.
  */
-export function conditionProblems(type: GrpcMethod["input"], values: unknown[]): string[] {
+function conditionProblems(type: GrpcMethod["input"], values: unknown[]): string[] {
   return values.flatMap((v) => fromJson(type, plainPart(v)).problems);
 }
 
