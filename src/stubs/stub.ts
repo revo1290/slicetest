@@ -180,6 +180,11 @@ export class Stub {
     return stub;
   }
 
+  /** The hint given to `fallback()`, as it ends a "no stub for" message. */
+  get #hintNote() {
+    return this.#hint ? ` (${this.#hint})` : "";
+  }
+
   #httpOnly(what: string) {
     if (this.proto) throw new Error(`slicetest: stub "${this.name}" is a gRPC stub (${this.proto.label}): use stub("${this.name}").grpc("${[...this.proto.methods.keys()][0]}") instead of ${what}`);
   }
@@ -380,7 +385,7 @@ export class Stub {
         return sendGrpc(this.name, call, stream, method, { fail: { status: "UNAVAILABLE", message: `slicetest: ${(e as Error).message}` } }, false);
       }
       if (!out) {
-        const hint = this.#hint ? ` (${this.#hint})` : "";
+        const hint = this.#hintNote;
         return sendGrpc(this.name, call, stream, method, { fail: { status: "UNIMPLEMENTED", message: `slicetest: no stub for ${key}${hint}` } }, false);
       }
       call.matched = true;
@@ -426,7 +431,7 @@ export class Stub {
         return;
       }
       if (!out) {
-        const hint = this.#hint ? ` (${this.#hint})` : "";
+        const hint = this.#hintNote;
         const what = call.graphql ? `${describeGraphQL(call.graphql)} (${call.method} ${call.path})` : `${call.method} ${call.path}`;
         res.writeHead(501, { "content-type": "text/plain" }).end(`slicetest: no stub for ${what}${hint}`);
         return;

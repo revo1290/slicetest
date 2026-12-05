@@ -55,6 +55,11 @@ export function statusName(code: number): string {
   return NAMES[code] ?? String(code);
 }
 
+/** `billing.v1.Payment`: a protobufjs type's full name without its leading dot. */
+export function typeName(type: { fullName: string }) {
+  return type.fullName.replace(/^\./, "");
+}
+
 /** One method of a service in the loaded files, keyed `package.Service/Method`. */
 /** A message type of the loaded files: protobufjs's `Type` inside, opaque in the declarations so they don't need protobufjs. */
 export interface MessageType {
@@ -98,7 +103,7 @@ export class ProtoSchema {
     readonly label: string,
   ) {
     for (const service of allServices(root)) {
-      const name = service.fullName.replace(/^\./, "");
+      const name = typeName(service);
       for (const m of service.methodsArray) {
         m.resolve();
         const key = `${name}/${m.name}`;
@@ -200,7 +205,7 @@ const WRAPPERS: Record<string, string> = {
 };
 
 function wkt(type: Type) {
-  const full = type.fullName.replace(/^\./, "");
+  const full = typeName(type);
   return full.startsWith("google.protobuf.") ? full.slice("google.protobuf.".length) : undefined;
 }
 
@@ -264,7 +269,7 @@ function messageFromJson(type: Type, value: unknown, at: string, problems: strin
     const field = byName.get(key);
     const where = join(at, key);
     if (!field) {
-      problems.push(`${where}: ${type.fullName.replace(/^\./, "")} has no field ${key} (fields: ${type.fieldsArray.map((f) => f.name).join(", ") || "none"})`);
+      problems.push(`${where}: ${typeName(type)} has no field ${key} (fields: ${type.fieldsArray.map((f) => f.name).join(", ") || "none"})`);
       continue;
     }
     if (v === null && !(isType(field.resolvedType) && wkt(field.resolvedType) === "Value")) continue;
@@ -314,7 +319,7 @@ function singleFromJson(field: Field, v: unknown, at: string, problems: string[]
 function enumFromJson(e: Enum, v: unknown, at: string, problems: string[]): unknown {
   if (typeof v === "string" && v in e.values) return e.values[v];
   if (typeof v === "number" && Number.isInteger(v) && v in e.valuesById) return v;
-  problems.push(`${at}: ${show(v)} isn't a value of ${e.fullName.replace(/^\./, "")} (${Object.keys(e.values).join(", ")})`);
+  problems.push(`${at}: ${show(v)} isn't a value of ${typeName(e)} (${Object.keys(e.values).join(", ")})`);
   return undefined;
 }
 
@@ -441,7 +446,7 @@ function valueFromJson(v: unknown): unknown {
 export function encodeJson(message: MessageType, json: unknown, where: string): Uint8Array {
   const type = asType(message);
   const { value, problems } = fromJson(type, json ?? {});
-  if (problems.length) throw new Error(`slicetest: ${where} doesn't match ${type.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+  if (problems.length) throw new Error(`slicetest: ${where} doesn't match ${typeName(type)}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   return type.encode(type.fromObject(value)).finish();
 }
 
@@ -665,7 +670,7 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function checkWire(type: Type, bytes: Uint8Array, at: string, problems: string[]) {
   const r = new Reader(bytes);
-  const name = type.fullName.replace(/^\./, "");
+  const name = typeName(type);
   while (!r.done) {
     const tag = Number(r.varint());
     const no = tag >>> 3;
@@ -716,7 +721,7 @@ function checkEnum(field: Field, value: bigint, at: string, problems: string[]) 
   const e = field.resolvedType;
   if (!isEnum(e)) return;
   const n = Number(BigInt.asIntN(32, value));
-  if (!(n in e.valuesById)) problems.push(`${at}: ${n} isn't a value of ${e.fullName.replace(/^\./, "")} (${Object.entries(e.values).map(([k, v]) => `${k} = ${v}`).join(", ")})`);
+  if (!(n in e.valuesById)) problems.push(`${at}: ${n} isn't a value of ${typeName(e)} (${Object.entries(e.values).map(([k, v]) => `${k} = ${v}`).join(", ")})`);
 }
 
 function checkUtf8(data: Uint8Array, at: string, problems: string[]) {

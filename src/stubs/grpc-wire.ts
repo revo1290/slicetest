@@ -1,6 +1,6 @@
 import type http from "node:http";
 import type http2 from "node:http2";
-import { decodeMessage, encodeJson, encodeStatusMessage, frame, metadataOf, statusCode, statusName, unframe, type GrpcMethod, type ProtoSchema } from "../protocols/grpc.js";
+import { decodeMessage, encodeJson, encodeStatusMessage, frame, metadataOf, statusCode, statusName, typeName, unframe, type GrpcMethod, type ProtoSchema } from "../protocols/grpc.js";
 import { timeline } from "../reporting/timeline.js";
 import { answerProblems } from "./grpc-answer.js";
 import type { GrpcAnswer, GrpcCall, RecordedCall } from "./stub.js";
@@ -62,7 +62,7 @@ export async function sendGrpc(stubName: string, call: RecordedCall, stream: htt
     const problems = answerProblems(method, answer);
     if (problems.length) {
       g.replyProblems.push(...problems);
-      answer = { fail: { status: "INTERNAL", message: `slicetest: stub ${stubName}'s reply doesn't match ${method.output.fullName.replace(/^\./, "")}: ${problems.join("; ")}` } };
+      answer = { fail: { status: "INTERNAL", message: `slicetest: stub ${stubName}'s reply doesn't match ${typeName(method.output)}: ${problems.join("; ")}` } };
     }
   }
   if (method) {

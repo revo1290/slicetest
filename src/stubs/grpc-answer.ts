@@ -1,4 +1,4 @@
-import { conditionToJson, fromJson, statusCode, type GrpcMethod } from "../protocols/grpc.js";
+import { conditionToJson, fromJson, statusCode, typeName, type GrpcMethod } from "../protocols/grpc.js";
 import { isAsymmetric, type MatchOptions } from "./match.js";
 import type { GrpcAnswer, GrpcMatchOptions } from "./stub.js";
 
@@ -34,7 +34,7 @@ export function answerProblems(m: GrpcMethod, a: GrpcAnswer): string[] {
 
 export function checkAnswer(m: GrpcMethod, a: GrpcAnswer, where: string) {
   const problems = answerProblems(m, a);
-  if (problems.length) throw new Error(`slicetest: ${where}: the answer doesn't match ${m.output.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+  if (problems.length) throw new Error(`slicetest: ${where}: the answer doesn't match ${typeName(m.output)}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
 }
 
 /** What a gRPC route may be given when it is registered: `json` and `metadata`, and a `json` the request type could ever match. */
@@ -43,7 +43,7 @@ export function checkGrpcConditions(stubName: string, m: GrpcMethod, match: Grpc
   if (extra.length) throw new Error(`slicetest: stub("${stubName}").grpc(${m.key}): unknown condition ${extra.join(", ")} (gRPC routes take json and metadata)`);
   if (match.json === undefined) return;
   const problems = conditionProblems(m.input, m.clientStreaming && Array.isArray(match.json) ? match.json : [match.json]);
-  if (problems.length) throw new Error(`slicetest: stub("${stubName}").grpc(${m.key}): the json condition can never match ${m.input.fullName.replace(/^\./, "")}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+  if (problems.length) throw new Error(`slicetest: stub("${stubName}").grpc(${m.key}): the json condition can never match ${typeName(m.input)}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
 }
 
 /** gRPC conditions as HTTP ones on the recorded call: the message is its JSON, metadata its headers. */
