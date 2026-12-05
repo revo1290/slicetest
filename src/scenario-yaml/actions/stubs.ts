@@ -1,7 +1,8 @@
 import { expect } from "vitest";
 import type { OrderedCall } from "../../assertions/matchers.js";
 import { graphqlErrors } from "../../protocols/graphql.js";
-import { sse, type ChaosOptions, type GrpcAnswer, type GrpcMatchOptions, type MatchOptions, type RecordedCall, type RouteBuilder, type ServerSentEvent, type StubResponse } from "../../stubs/stub.js";
+import type { MatchOptions } from "../../stubs/match.js";
+import { sse, type ChaosOptions, type GrpcAnswer, type GrpcMatchOptions, type RecordedCall, type RouteBuilder, type ServerSentEvent, type StubResponse } from "../../stubs/stub.js";
 import { prepareReply, type PreparedReply } from "../files.js";
 import { interpolate } from "../interpolate.js";
 import { callVars, conditions, splitCall, type Action, type RunContext, type StepOf } from "./shared.js";

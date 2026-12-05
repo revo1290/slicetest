@@ -1,6 +1,7 @@
 import { waitBudget } from "../../environment/deadline.js";
 import type { ScenarioContext } from "../../runner/runtime.js";
-import type { MatchOptions, RecordedCall } from "../../stubs/stub.js";
+import type { MatchOptions } from "../../stubs/match.js";
+import type { RecordedCall } from "../../stubs/stub.js";
 import { interpolate, type Vars } from "../interpolate.js";
 import { toMatchers } from "../matchers.js";
 import { lookup } from "../parse.js";

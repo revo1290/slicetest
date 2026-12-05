@@ -4,7 +4,8 @@ import { setCookies, type HttpResponse, type SetCookie } from "../protocols/http
 import { describeGraphQL } from "../protocols/graphql.js";
 import { activeRedactor } from "../reporting/redact.js";
 import { schemaProblems } from "./schema.js";
-import { Stub, subset, type GrpcMatchOptions, type MatchOptions, type RecordedCall } from "../stubs/stub.js";
+import { subset, type MatchOptions } from "../stubs/match.js";
+import { Stub, type GrpcMatchOptions, type RecordedCall } from "../stubs/stub.js";
 import type { GrpcResponse } from "../protocols/grpc-client.js";
 import { statusCode, statusName, type GrpcStatus } from "../protocols/grpc.js";
 import { timeline } from "../reporting/timeline.js";
