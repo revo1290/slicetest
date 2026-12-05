@@ -205,7 +205,7 @@ JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "
 | macOS・Windows | Node 24.x とロックファイルの Vitest でユニットテストとビルド済みパッケージ・CLI を検証。PostgreSQL はローカル起動。macOS は Homebrew の PostgreSQL 19、Windows はランナーに付属する版を使用。 |
 | Linux の DB | Docker の PostgreSQL 19 と MySQL 9.7（ロックファイルの `mysql2` を使用）、Node 組み込みの SQLite。 |
 
-週次 CI では最新の安定版 Node.js と最新の npm 依存関係を組み合わせて検証します。定期実行が失敗すると、同じ障害を追跡する Issue が開いていない場合に新規 Issue を作成します。対応方針と組み合わせの詳細は[英語版の互換性表](README.md#compatibility-and-releases)を参照してください。
+週次 CI では最新の安定版 Node.js と最新の npm 依存関係を組み合わせて検証します。定期実行が失敗すると、同じ障害を追跡する Issue が開いていない場合に新規 Issue を作成します。対応方針と組み合わせの詳細は[英語版の互換性表](README.md#compatibility-and-releases)を参照してください。公開 API の範囲（エクスポート名、設定・シナリオのキー、コマンドラインと終了コード、MCP ツール）、告知なく変わり得るもの、破壊的変更の表記は[英語版の安定性ガイド](docs/stability.md)にまとめています。
 
 ## フィードバック
 
