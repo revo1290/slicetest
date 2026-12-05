@@ -1,0 +1,71 @@
+import { randomUUID } from "node:crypto";
+import { rename, rm, writeFile } from "node:fs/promises";
+import type { Engine } from "../database/drivers/index.js";
+import { appSpecFile, OpenApiSpec } from "../protocols/openapi.js";
+import type { Recorder } from "../stubs/recording.js";
+import type { Stub } from "../stubs/stub.js";
+
+/** What answers a stub's calls that no registered route matches: a recording of the real service, then (`autoReply`) an answer made up from its spec. */
+export function wireFallbacks(stubs: Map<string, Stub>, recorders: Map<string, Recorder>, autoReply: string[], specs: Map<string, OpenApiSpec>) {
+  for (const [name, stub] of stubs) {
+    const recorder = recorders.get(name);
+    if (stub.proto) {
+      const auto = autoReply.includes(name);
+      if (!recorder && !auto) continue;
+      const proto = stub.proto;
+      // autoReply on a gRPC stub: the method's output with every field at its default.
+      stub.grpcFallback(async (call, method) => (await recorder?.answerGrpc(call, method, proto)) ?? (auto ? (method.serverStreaming ? { stream: [] } : { message: {} }) : undefined), recorder?.hint());
+      continue;
+    }
+    const spec = autoReply.includes(name) ? specs.get(name) : undefined;
+    if (!recorder && !spec) continue;
+    stub.fallback(async (call) => (await recorder?.answer(call)) ?? spec?.exampleResponse(call.method, call.path), recorder?.hint());
+  }
+}
+
+/** One database per vitest worker, cloned from the migrated template and reused across its test files. */
+export async function ensureWorkerDatabase(engine: Engine, adminUrl: string, template: string, prefix: string) {
+  const name = `${prefix}_w${process.env.VITEST_POOL_ID ?? process.pid}`;
+  const admin = await engine.admin(adminUrl);
+  try {
+    if (!(await admin.databases(name)).includes(name)) await admin.clone(template, name);
+    return admin.urlFor(name);
+  } finally {
+    await admin.close();
+  }
+}
+
+/** The app's own spec, served at `route` (springdoc's /v3/api-docs, FastAPI's /openapi.json, …). */
+export async function fetchAppSpec(appUrl: string, route: string, coverageDir?: string) {
+  let text: string;
+  try {
+    const res = await fetch(new URL(route, appUrl));
+    if (!res.ok) throw new Error(`it answered ${res.status}`);
+    text = await res.text();
+  } catch (e) {
+    throw new Error(`slicetest: openapi.fromApp: couldn't get the spec from GET ${route}: ${(e as Error).message}`);
+  }
+  const spec = OpenApiSpec.parse(text, `GET ${route}`);
+  if (coverageDir) {
+    const file = appSpecFile(coverageDir);
+    const pending = `${file}.${randomUUID()}`;
+    // Other workers can fetch the spec while this one publishes it for the coverage report.
+    try {
+      await writeFile(pending, text);
+      await rename(pending, file);
+    } finally {
+      await rm(pending, { force: true }).catch(() => {});
+    }
+  }
+  return spec;
+}
+
+/** Hosts package managers download from: a build tool fetching dependencies while it starts the app. */
+const REGISTRIES = /(^|\.)(maven\.apache\.org|repo1\.maven\.org|plugins\.gradle\.org|services\.gradle\.org|registry\.npmjs\.org|registry\.yarnpkg\.com|proxy\.golang\.org|sum\.golang\.org|pypi\.org|files\.pythonhosted\.org|crates\.io|rubygems\.org)$/;
+
+export function blockedHint(hosts: string[]) {
+  const message = `slicetest: offline: the app tried to reach ${hosts.join(", ")}, which no stub answers. Add ${hosts.length > 1 ? "them" : "it"} to a stub's \`hosts\` (or remove \`offline\`).`;
+  const registries = hosts.filter((h) => REGISTRIES.test(h));
+  if (registries.length === 0) return message;
+  return `${message}\n${registries.join(", ")} ${registries.length > 1 ? "are package registries" : "is a package registry"}: the command that starts the app (gradle bootRun, mvn spring-boot:run, go run, …) is downloading dependencies, through slicetest's proxy. Download them in \`app.build\` (./gradlew bootJar, mvn package), or start a built artifact (java -jar).`;
+}

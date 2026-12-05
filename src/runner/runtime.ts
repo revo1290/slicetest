@@ -1,26 +1,30 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { App, freePort } from "../environment/app.js";
 import { Issuer } from "../stubs/auth.js";
-import { seedFiles, type HookOptions, type ResolvedOptions, type ResolvedProcess } from "../config/config.js";
+import { seedFiles, type ResolvedOptions, type ResolvedProcess } from "../config/config.js";
 import { Dependency } from "../environment/containers.js";
+import { formatGrpcCall, formatStubCall } from "../reporting/call-format.js";
+import { callHook, pollIdle, probeIdle } from "./hooks.js";
+import { StubChecks, type Specs } from "./stub-checks.js";
+import { blockedHint, ensureWorkerDatabase, fetchAppSpec, wireFallbacks } from "./startup.js";
 import { connectionVars } from "../database/connection.js";
 import { Db, formatChanges, noDatabase } from "../database/db.js";
 import { diagramPage, failureDiagram, sequenceDiagram } from "../reporting/diagram.js";
 import { appendSummary } from "../reporting/ci.js";
-import { engineFor, type Engine } from "../database/drivers/index.js";
+import { engineFor } from "../database/drivers/index.js";
 import { formatHistory, HttpClient, type HttpResponse } from "../protocols/http.js";
 import { Interceptor } from "../network/intercept.js";
 import { machineNetwork, needsNetwork } from "../network/network.js";
 import { Mailbox } from "../stubs/mail.js";
 import { NEON_DOMAIN, NeonEndpoint, neonUrl } from "../database/neon.js";
-import { appSpecFile, OpenApiSpec } from "../protocols/openapi.js";
+import { OpenApiSpec } from "../protocols/openapi.js";
 import { QueryLog } from "../database/query-log.js";
 import { Redactor, setActiveRedactor } from "../reporting/redact.js";
 import { Recorder } from "../stubs/recording.js";
 import type { RequestReport } from "../reporting/session-report.js";
-import { Stub, type RecordedCall } from "../stubs/stub.js";
+import { Stub } from "../stubs/stub.js";
 import { ProtoSchema } from "../protocols/grpc.js";
 import { GrpcClient } from "../protocols/grpc-client.js";
 import { buildTrace, mask, redactTrace, type MaskOptions, type Trace } from "../reporting/trace.js";
@@ -75,6 +79,7 @@ export class Runtime {
   #grpcCovered = new Set<string>();
   #grpc?: GrpcClient;
   readonly redactor: Redactor;
+  #checks: StubChecks;
 
   private constructor(
     public app: App,
@@ -83,7 +88,7 @@ export class Runtime {
     readonly stubs: Map<string, Stub>,
     private readonly opts: ResolvedOptions,
     private readonly vars: Record<string, string>,
-    private readonly specs: { app?: OpenApiSpec; stubs: Map<string, OpenApiSpec>; grpcApp?: ProtoSchema },
+    private readonly specs: Specs,
     private readonly coverageDir?: string,
     private readonly recorders = new Map<string, Recorder>(),
     private readonly recordDir?: string,
@@ -95,6 +100,7 @@ export class Runtime {
     readonly neon?: NeonEndpoint,
   ) {
     this.redactor = Redactor.from(opts.redact);
+    this.#checks = new StubChecks(stubs, specs, recorders);
     setActiveRedactor(this.redactor);
     this.#http = this.#client();
     if (specs.grpcApp) {
@@ -161,21 +167,7 @@ export class Runtime {
       for (const name of opts.stubs) stubs.set(name, await Stub.start(name, { proto: protos.get(name) }));
       const network = needsNetwork(opts) ? await machineNetwork(opts.root, opts.network) : undefined;
       for (const [name, r] of Object.entries(opts.recordings)) recorders.set(name, await Recorder.load(name, path.resolve(opts.root, r.file), r.upstream, r.record, network, Redactor.from(opts.redact)));
-      // A registered route wins, then a recording of the real service, then an answer made up from its spec.
-      for (const [name, stub] of stubs) {
-        const recorder = recorders.get(name);
-        if (stub.proto) {
-          const auto = opts.openapi.autoReply.includes(name);
-          if (!recorder && !auto) continue;
-          const proto = stub.proto;
-          // autoReply on a gRPC stub: the method's output with every field at its default.
-          stub.grpcFallback(async (call, method) => (await recorder?.answerGrpc(call, method, proto)) ?? (auto ? (method.serverStreaming ? { stream: [] } : { message: {} }) : undefined), recorder?.hint());
-          continue;
-        }
-        const spec = opts.openapi.autoReply.includes(name) ? specs.stubs.get(name) : undefined;
-        if (!recorder && !spec) continue;
-        stub.fallback(async (call) => (await recorder?.answer(call)) ?? spec?.exampleResponse(call.method, call.path), recorder?.hint());
-      }
+      wireFallbacks(stubs, recorders, opts.openapi.autoReply, specs.stubs);
       db = engine
         ? await Db.connect(await engine.driver(url), url, {
             schemas: opts.db.schemas,
@@ -383,8 +375,7 @@ export class Runtime {
     const restartService = (name: string, service: App) => service.exited || this.#busy.has(service) || this.opts.services[name]!.restart === "scenario";
     const services = [...this.services].filter(([name, service]) => restartService(name, service));
     const restartApp = !!this.app.exited || this.#busy.has(this.app) || this.opts.app.restart === "scenario";
-    if (restartApp) await this.app.stop();
-    for (const [, service] of [...services].reverse()) await service.stop();
+    await this.#stop(restartApp, services);
     this.#busy.clear();
     this.#contract = [];
     await this.db.reset();
@@ -398,9 +389,7 @@ export class Runtime {
     this.interceptor?.failures.clear();
     await Promise.all([...this.containers.values()].map((c) => c.reset()));
     this.http.reset();
-    for (const [name, old] of services) {
-      this.services.set(name, await App.start(this.opts.services[name]!, this.opts.root, this.vars, `service.${name}`, old.port));
-    }
+    await this.#startServices(services);
     if (restartApp) {
       this.app = await App.start(this.opts.app, this.opts.root, this.vars);
       this.#http = this.#client();
@@ -413,6 +402,23 @@ export class Runtime {
       await callHook(proc, options.reset!, `${name}.reset`);
     }
     for (const { proc } of this.#hooked("idle")) this.#busy.add(proc);
+  }
+
+  /** The app (if `app`) and then these services, last started first. */
+  async #stop(app: boolean, services: [string, App][]) {
+    if (app) await this.app.stop();
+    for (const [, service] of [...services].reverse()) await service.stop();
+  }
+
+  /** Start these services again on the ports they had, so the URLs handed to other processes stay valid. */
+  async #startServices(services: [string, App][]) {
+    const started: App[] = [];
+    for (const [name, old] of services) {
+      const service = await App.start(this.opts.services[name]!, this.opts.root, this.vars, `service.${name}`, old.port);
+      this.services.set(name, service);
+      started.push(service);
+    }
+    return started;
   }
 
   /** After the app restarted (on a new port, unless gRPC has its own): a new connection to it. */
@@ -428,17 +434,17 @@ export class Runtime {
     this.#assertAlive();
     await this.#waitIdle(deadline);
     if (this.interceptor?.blocked.size) throw new Error(blockedHint([...this.interceptor.blocked]));
-    const thrown = this.#handlerErrors();
+    const thrown = this.#checks.handlerErrors({ location: true });
     if (thrown.length > 0) throw new Error(`slicetest: a stub's reply threw, so the app got an error response instead of the reply:\n${thrown.join("\n")}`);
-    const unmatched = this.#unmatched();
+    const unmatched = this.#checks.unmatched();
     if (unmatched.length > 0) {
       throw new Error(`slicetest: the app called stubbed services with no matching route:\n${unmatched.join("\n")}`);
     }
     const contract = this.#contractViolations();
     if (contract.length > 0) {
-      throw new Error(`slicetest: traffic doesn't match ${this.#contractNames()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
+      throw new Error(`slicetest: traffic doesn't match ${this.#checks.contractNames()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
     }
-    const unused = this.#unusedRoutes();
+    const unused = this.#checks.unusedRoutes();
     if (this.opts.strictStubs && unused.length > 0) {
       throw new Error(
         `slicetest: stub routes the app never called (strictStubs):\n${unused.join("\n")}\n` +
@@ -447,83 +453,9 @@ export class Runtime {
     }
   }
 
-  #unusedRoutes() {
-    return [...this.stubs.values()].flatMap((s) => s.unusedRoutes().map((r) => `  ${s.name}: ${r}`));
-  }
-
-  #contractLabel() {
-    const names = this.#contractNames();
-    return names === "the OpenAPI spec" ? "OpenAPI mismatches" : names === "the .proto files" ? ".proto mismatches" : "OpenAPI / .proto mismatches";
-  }
-
-  /** "the OpenAPI spec", "the .proto files", or both: what the scenario's traffic is checked against. */
-  #contractNames() {
-    const openapi = !!this.specs.app || this.specs.stubs.size > 0;
-    const proto = !!this.specs.grpcApp || [...this.stubs.values()].some((s) => s.proto);
-    return openapi && proto ? "the OpenAPI spec / .proto files" : proto ? "the .proto files" : "the OpenAPI spec";
-  }
-
-  /** Where a gRPC stub call, or the stub's reply, doesn't match the stub's .proto. */
-  #grpcStubProblems(name: string, call: RecordedCall) {
-    const g = call.grpc;
-    if (!g) return [];
-    // An unknown method is already reported as an unmatched call, with the closest one.
-    const request = this.stubs.get(name)!.proto!.method(g.method) ? g.problems.map((p) => `app → ${name}: ${g.method}: ${p}`) : [];
-    return [...request, ...g.replyProblems.map((p) => `stub ${name} reply to ${g.method} (the real service couldn't answer this way): ${p}`)];
-  }
-
-  /** The app's responses against its spec, and its calls to stubs (and the stubs' replies) against theirs. */
+  /** The app's responses against its spec, and the stubs' traffic against theirs. */
   #contractViolations() {
-    const out = this.#contract.map((c) => `app: ${c}`);
-    for (const [name, stub] of this.stubs) if (stub.proto) for (const call of stub.calls()) out.push(...this.#grpcStubProblems(name, call));
-    for (const [name, spec] of this.specs.stubs) {
-      for (const call of this.stubs.get(name)!.calls()) {
-        try {
-          out.push(...this.#checkStubCall(name, spec, call));
-        } catch (e) {
-          out.push(`app → ${name}: ${call.method} ${call.path}: couldn't check against ${spec.file}: ${(e as Error).message}`);
-        }
-      }
-    }
-    return [...new Set(out)];
-  }
-
-  #checkStubCall(name: string, spec: OpenApiSpec, call: RecordedCall) {
-    if (!call.matched) return []; // already reported as an unmatched call
-    const req = { contentType: header(call.headers["content-type"]), body: call.json ?? call.body, query: call.query, headers: call.headers };
-    const out = spec.checkRequest(call.method, call.path, req).map((c) => `app → ${name}: ${c}`);
-    const res = call.response;
-    if (res) {
-      const body = res.body ? (parseJson(res.body) ?? res.body) : "";
-      const problems = spec.checkResponse(call.method, call.path, { status: res.status, contentType: res.headers["content-type"], body, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k.toLowerCase(), v])) });
-      out.push(...problems.map((c) => `stub ${name} reply (the real service wouldn't answer this way): ${c}`));
-    }
-    return out;
-  }
-
-  #handlerErrors() {
-    return [...this.stubs.values()].flatMap((s) =>
-      s.handlerErrors().map(({ call, error }) => {
-        const where = (error as Error)?.stack?.split("\n").find((l) => /^\s+at /.test(l) && !l.includes("node_modules") && !l.includes("node:"))?.trim();
-        return `  ${s.name}: ${describeStubCall(call)}: ${error instanceof Error ? error.message : String(error)}${where ? `\n    ${where}` : ""}`;
-      }),
-    );
-  }
-
-  #unmatched() {
-    return [...this.stubs.values()].flatMap((s) => {
-      const calls = s.unmatched();
-      if (calls.length === 0) return [];
-      const routes = s.describeRoutes();
-      return [
-        ...calls.flatMap((c) => {
-          const why = s.explain(c);
-          return [`  ${s.name}: ${describeStubCall(c)}`, ...(why ? [`    ${why}`] : [])];
-        }),
-        `    registered on ${s.name}: ${routes.length ? routes.join(", ") : "(none)"}`,
-        ...(this.recorders.has(s.name) ? [`    ${this.recorders.get(s.name)!.hint()}`] : []),
-      ];
-    });
+    return [...new Set([...this.#contract.map((c) => `app: ${c}`), ...this.#checks.stubContract()])];
   }
 
   /** The current scenario as a Mermaid sequence diagram. */
@@ -562,16 +494,16 @@ export class Runtime {
       const exit = p.exited;
       if (exit) sections.push(`the ${p.label} exited (code ${exit.code}, signal ${exit.signal}); it will be restarted for the next scenario`);
     }
-    const thrown = this.#handlerErrors();
+    const thrown = this.#checks.handlerErrors({ location: true });
     if (thrown.length > 0) sections.push(`stub replies that threw:\n${thrown.join("\n")}`);
-    const unmatched = this.#unmatched();
+    const unmatched = this.#checks.unmatched();
     if (unmatched.length > 0) sections.push(`stub calls with no matching route:\n${unmatched.join("\n")}`);
-    const unused = this.#unusedRoutes();
+    const unused = this.#checks.unusedRoutes();
     if (unused.length > 0) sections.push(`stub routes the app never called:\n${unused.join("\n")}`);
     const chaos = [...this.stubs.values()].map((s) => s.describeChaos()).filter((c) => c !== undefined);
     if (chaos.length > 0) sections.push(chaos.join("\n"));
     const contract = this.#contractViolations();
-    if (contract.length > 0) sections.push(`${this.#contractLabel()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
+    if (contract.length > 0) sections.push(`${this.#checks.contractLabel()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
     const history = this.http.history.map((r) => ({ ...r, url: this.redactor.url(r.url), text: this.redactor.body(r.text) }));
     if (history.length > 0) sections.push(`requests to the app:\n${formatHistory(history)}`);
     if (this.#grpc?.calls.length) sections.push(`gRPC calls to the app:\n${this.#grpc.calls.map((c) => formatGrpcCall(this.redactor.value({ ...c }))).join("\n")}`);
@@ -626,7 +558,6 @@ export class Runtime {
   /** What happened since `mark`: the parts of `diagnostics()`, for one session request. */
   since(mark: RuntimeMark): Omit<RequestReport, "request" | "response" | "error" | "notes" | "changes" | "busy"> {
     const stubCalls: RequestReport["stubCalls"] = [];
-    const stubErrors: string[] = [];
     const contract = this.#contract.slice(mark.contract).map((c) => `app: ${c}`);
     for (const [name, stub] of this.stubs) {
       const spec = this.specs.stubs.get(name);
@@ -646,7 +577,7 @@ export class Runtime {
             ...(!c.matched && stub.explain(c) ? { explain: stub.explain(c) } : {}),
             ...(body ? { body } : {}),
           });
-          contract.push(...this.#grpcStubProblems(name, c));
+          contract.push(...this.#checks.grpcProblems(name, c));
           continue;
         }
         stubCalls.push({
@@ -662,25 +593,16 @@ export class Runtime {
           ...(!c.matched && stub.explain(c) ? { explain: stub.explain(c) } : {}),
           ...(body ? { body } : {}),
         });
-        if (spec) {
-          try {
-            contract.push(...this.#checkStubCall(name, spec, c));
-          } catch (e) {
-            contract.push(`app → ${name}: ${c.method} ${c.path}: couldn't check against ${spec.file}: ${(e as Error).message}`);
-          }
-        }
-      }
-      for (const { call, error } of stub.handlerErrors().slice(mark.errors.get(name) ?? 0)) {
-        stubErrors.push(`  ${name}: ${describeStubCall(call)}: ${error instanceof Error ? error.message : String(error)}`);
+        if (spec) contract.push(...this.#checks.callProblems(name, spec, c));
       }
     }
     const queries = this.queryLog?.queries(mark.queries);
     const logsOf = (p: App) => (mark.logs.has(p) ? p.logs(mark.logs.get(p)) : p.logs());
     return {
       stubCalls,
-      stubErrors,
+      stubErrors: this.#checks.handlerErrors({ since: mark.errors }),
       contract: [...new Set(contract)],
-      ...(this.#contractLabel() !== "OpenAPI mismatches" ? { contractLabel: this.#contractLabel() } : {}),
+      ...(this.#checks.contractLabel() !== "OpenAPI mismatches" ? { contractLabel: this.#checks.contractLabel() } : {}),
       ...(queries ? { sql: { count: queries.length, shapes: queries.shapes().slice(0, 10) } } : {}),
       mail: (this.mailbox?.messages() ?? []).slice(mark.mail).map((m) => ({ from: m.from, to: m.to, subject: m.subject })),
       unstubbedHosts: [...(this.interceptor?.passedThrough ?? [])].filter((h) => !mark.passed.has(h)).map((h) => this.#passedLine(h)),
@@ -712,14 +634,8 @@ export class Runtime {
     return this.#serial(async () => {
       const services = [...this.services].filter(([, s]) => which === "all" || s.exited);
       const app = which === "all" || !!this.app.exited;
-      if (app) await this.app.stop();
-      for (const [, service] of [...services].reverse()) await service.stop();
-      const restarted: App[] = [];
-      for (const [name, old] of services) {
-        const started = await App.start(this.opts.services[name]!, this.opts.root, this.vars, `service.${name}`, old.port);
-        this.services.set(name, started);
-        restarted.push(started);
-      }
+      await this.#stop(app, services);
+      const restarted = await this.#startServices(services);
       if (app) {
         this.app = await App.start(this.opts.app, this.opts.root, this.vars, "app", this.app.port);
         restarted.push(this.app);
@@ -733,23 +649,20 @@ export class Runtime {
   async flush() {
     this.#collectUsage();
     if (this.#usageDir && this.#used.size > 0) {
-      const data = Object.fromEntries([...this.#used].map(([k, v]) => [k, [...v]]));
-      await writeFile(path.join(this.#usageDir, `${process.pid}-${randomUUID()}.json`), JSON.stringify(data)).catch(() => {});
+      await writeShard(this.#usageDir, Object.fromEntries([...this.#used].map(([k, v]) => [k, [...v]])));
       this.#used.clear();
     }
     if (this.grpcCoverageDir && this.#grpcCovered.size > 0) {
-      await writeFile(path.join(this.grpcCoverageDir, `${process.pid}-${randomUUID()}.json`), JSON.stringify([...this.#grpcCovered])).catch(() => {});
+      await writeShard(this.grpcCoverageDir, [...this.#grpcCovered]);
       this.#grpcCovered.clear();
     }
     if (this.coverageDir && this.#covered.size > 0) {
-      await writeFile(path.join(this.coverageDir, `${process.pid}-${randomUUID()}.json`), JSON.stringify([...this.#covered])).catch(() => {});
+      await writeShard(this.coverageDir, [...this.#covered]);
       this.#covered.clear();
     }
     for (const [name, recorder] of this.recorders) {
       const added = recorder.added().splice(0);
-      if (this.recordDir && added.length > 0) {
-        await writeFile(path.join(this.recordDir, `${name}.${process.pid}-${randomUUID()}.json`), JSON.stringify(added)).catch(() => {});
-      }
+      if (this.recordDir && added.length > 0) await writeShard(this.recordDir, added, `${name}.`);
     }
   }
 
@@ -781,148 +694,11 @@ export class Runtime {
   }
 }
 
-/** One database per vitest worker, cloned from the migrated template and reused across its test files. */
-async function ensureWorkerDatabase(engine: Engine, adminUrl: string, template: string, prefix: string) {
-  const name = `${prefix}_w${process.env.VITEST_POOL_ID ?? process.pid}`;
-  const admin = await engine.admin(adminUrl);
-  try {
-    if (!(await admin.databases(name)).includes(name)) await admin.clone(template, name);
-    return admin.urlFor(name);
-  } finally {
-    await admin.close();
-  }
-}
-
-const HOOK_TIMEOUT = 5000;
-
-/** Not `new URL(path, base)` alone: `//host/x` and `/\host` would send the request to another host. */
-function hookUrl(proc: App, hook: HookOptions) {
-  const url = new URL(hook.path, proc.url);
-  if (url.origin !== new URL(proc.url).origin) throw new Error(`slicetest: hook path ${JSON.stringify(hook.path)} leaves the ${proc.label} (${url.origin}); use a path on the app`);
-  return url;
-}
-
-async function callHook(proc: App, hook: HookOptions, where: string) {
-  const method = (hook.method ?? "POST").toUpperCase();
-  const what = `${method} ${hook.path}`;
-  let res: Response;
-  try {
-    // Not following redirects: a 3xx must not move the request off the app.
-    res = await fetch(hookUrl(proc, hook), { method, redirect: "manual", signal: AbortSignal.timeout(hook.timeout ?? HOOK_TIMEOUT) });
-  } catch (e) {
-    throw new Error(`slicetest: ${where}: ${what} failed: ${(e as Error).message}. The ${proc.label}'s in-process state wasn't reset, so this scenario could see the previous one's. Check that the ${proc.label} serves ${hook.path}.`);
-  }
-  const body = (await res.text().catch(() => "")).slice(0, 300);
-  if (res.status >= 300) {
-    throw new Error(`slicetest: ${where}: ${what} answered ${res.status}${body ? `: ${body}` : ""}. The ${proc.label}'s in-process state wasn't reset, so this scenario could see the previous one's.`);
-  }
-}
-
-/** One request: is the process idle right now. */
-async function probeIdle(proc: App, hook: HookOptions) {
-  try {
-    const res = await fetch(hookUrl(proc, hook), { method: (hook.method ?? "GET").toUpperCase(), redirect: "manual", signal: AbortSignal.timeout(1000) });
-    await res.body?.cancel();
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-/** Poll `app.idle` until it answers 2xx, for `timeout` or until `deadline` (epoch ms), whichever is first. */
-async function pollIdle(proc: App, hook: HookOptions, where: string, deadline?: number) {
-  const timeout = hook.timeout ?? HOOK_TIMEOUT;
-  const start = Date.now();
-  const limit = Math.min(start + timeout, deadline ?? Infinity);
-  const method = (hook.method ?? "GET").toUpperCase();
-  let last = "no answer";
-  for (;;) {
-    try {
-      const res = await fetch(hookUrl(proc, hook), { method, redirect: "manual", signal: AbortSignal.timeout(Math.max(100, Math.min(1000, limit - Date.now()))) });
-      const body = (await res.text().catch(() => "")).trim().slice(0, 200);
-      if (res.ok) return;
-      last = `${res.status}${body ? ` ${body}` : ""}`;
-    } catch (e) {
-      last = (e as Error).message;
-    }
-    if (Date.now() >= limit) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  const cut = limit < start + timeout ? `; the test's own timeout left no more (raise it, or lower ${where}.timeout)` : "";
-  throw new Error(
-    `slicetest: ${where}: the ${proc.label} still had background work after ${Date.now() - start}ms (${method} ${hook.path} last answered: ${last})${cut}. ` +
-      `Left running, it would write into a later scenario, so the ${proc.label} is restarted before the next one. Finish the work before the scenario ends, wait for it in the scenario, or raise the timeout.`,
-  );
-}
-
-/** One gRPC call to the app, for the failure output. */
-function formatGrpcCall(r: import("../protocols/grpc-client.js").GrpcResponse) {
-  const reply = r.messages.length ? JSON.stringify(r.messages.length > 1 ? r.messages : r.message) : "";
-  const shown = reply.length > 120 ? `${reply.slice(0, 120)}…` : reply;
-  return `  ${r.method} → ${r.status}${r.statusMessage ? ` ${JSON.stringify(r.statusMessage)}` : ""} (${r.durationMs}ms)${shown ? `  ${shown}` : ""}`;
-}
-
-/** One stub call and its answer, for the failure output. */
-function formatStubCall(c: RecordedCall) {
-  const body = c.body ? `  ${c.body.length > 120 ? `${c.body.slice(0, 120)}…` : c.body.replace(/\s+/g, " ")}` : "";
-  const g = c.grpc;
-  const answer = c.fault === "reset" ? "connection dropped" : g ? (g.status ?? "no answer") + (g.statusMessage ? ` ${JSON.stringify(g.statusMessage)}` : "") : c.response ? String(c.response.status) : c.matched ? "no answer" : "501";
-  const why = !c.matched ? " (no route matched)" : c.fallback ? " (fallback)" : c.fault ? " (chaos)" : "";
-  return `${describeStubCall(c)} → ${answer}${why}${body}`;
-}
-
-/** `POST /v1/charges?x=1`, or the method for a gRPC call. */
-function describeStubCall(c: RecordedCall) {
-  return c.grpc ? c.grpc.method : `${c.method} ${c.path}${c.query.size ? `?${c.query}` : ""}`;
-}
-
 function message(res: HttpResponse) {
   return { status: res.status, contentType: res.headers.get("content-type") ?? undefined, body: res.json ?? res.text, headers: Object.fromEntries(res.headers) };
 }
 
-function header(v: string | string[] | undefined) {
-  return Array.isArray(v) ? v[0] : v;
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-/** The app's own spec, served at `route` (springdoc's /v3/api-docs, FastAPI's /openapi.json, …). */
-async function fetchAppSpec(appUrl: string, route: string, coverageDir?: string) {
-  let text: string;
-  try {
-    const res = await fetch(new URL(route, appUrl));
-    if (!res.ok) throw new Error(`it answered ${res.status}`);
-    text = await res.text();
-  } catch (e) {
-    throw new Error(`slicetest: openapi.fromApp: couldn't get the spec from GET ${route}: ${(e as Error).message}`);
-  }
-  const spec = OpenApiSpec.parse(text, `GET ${route}`);
-  if (coverageDir) {
-    const file = appSpecFile(coverageDir);
-    const pending = `${file}.${randomUUID()}`;
-    // Other workers can fetch the spec while this one publishes it for the coverage report.
-    try {
-      await writeFile(pending, text);
-      await rename(pending, file);
-    } finally {
-      await rm(pending, { force: true }).catch(() => {});
-    }
-  }
-  return spec;
-}
-
-/** Hosts package managers download from: a build tool fetching dependencies while it starts the app. */
-const REGISTRIES = /(^|\.)(maven\.apache\.org|repo1\.maven\.org|plugins\.gradle\.org|services\.gradle\.org|registry\.npmjs\.org|registry\.yarnpkg\.com|proxy\.golang\.org|sum\.golang\.org|pypi\.org|files\.pythonhosted\.org|crates\.io|rubygems\.org)$/;
-
-export function blockedHint(hosts: string[]) {
-  const message = `slicetest: offline: the app tried to reach ${hosts.join(", ")}, which no stub answers. Add ${hosts.length > 1 ? "them" : "it"} to a stub's \`hosts\` (or remove \`offline\`).`;
-  const registries = hosts.filter((h) => REGISTRIES.test(h));
-  if (registries.length === 0) return message;
-  return `${message}\n${registries.join(", ")} ${registries.length > 1 ? "are package registries" : "is a package registry"}: the command that starts the app (gradle bootRun, mvn spring-boot:run, go run, …) is downloading dependencies, through slicetest's proxy. Download them in \`app.build\` (./gradlew bootJar, mvn package), or start a built artifact (java -jar).`;
+/** One file per worker and flush in `dir`, which the run merges when it ends. */
+async function writeShard(dir: string, data: unknown, prefix = "") {
+  await writeFile(path.join(dir, `${prefix}${process.pid}-${randomUUID()}.json`), JSON.stringify(data)).catch(() => {});
 }
