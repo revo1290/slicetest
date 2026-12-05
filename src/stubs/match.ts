@@ -169,7 +169,12 @@ function short(v: unknown) {
 /** What is off about the path: a trailing slash, letter case, a prefix, or just a different path. */
 export function pathHint(expected: string | RegExp, actual: string) {
   if (typeof expected !== "string") return `path ${actual} doesn't match ${expected}`;
-  const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+  // Not /\/+$/: it takes quadratic time on a long run of slashes.
+  const trim = (p: string) => {
+    let end = p.length;
+    while (p.length > 1 && end > 0 && p[end - 1] === "/") end--;
+    return p.slice(0, end);
+  };
   if (trim(expected) === trim(actual)) return `path is ${actual}, the route is ${expected} (trailing slash)`;
   if (expected.toLowerCase() === actual.toLowerCase()) return `path is ${actual}, the route is ${expected} (letter case)`;
   if (actual.endsWith(expected)) return `path is ${actual}, the route is ${expected}: is the base URL's path (${actual.slice(0, -expected.length)}) in the env value?`;
