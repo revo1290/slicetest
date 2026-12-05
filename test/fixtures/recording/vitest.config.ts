@@ -2,7 +2,7 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 import { slicetest } from "../../../src/vitest.js";
 
-// Run by test/recording.test.ts, which starts the upstream and picks the recordings file.
+// Run by test/integration/recording.test.ts, which starts the upstream and picks the recordings file.
 export default defineConfig({
   root: import.meta.dirname,
   resolve: { alias: [{ find: /^slicetest$/, replacement: path.resolve(import.meta.dirname, "../../../src/index.ts") }] },

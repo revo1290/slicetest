@@ -1,4 +1,4 @@
-# `slicetest record` round trip (test/record-dist.mjs): the example polls app, with the Slack stub answering from its spec.
+# `slicetest record` round trip (test/package/record-dist.mjs): the example polls app, with the Slack stub answering from its spec.
 app:
   command: node ../../../examples/node-api/server.mjs
   env:

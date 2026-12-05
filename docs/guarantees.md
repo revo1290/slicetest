@@ -1,6 +1,6 @@
 # What slicetest's checks do and don't guarantee
 
-Each check below catches a defined kind of mistake. None of them proves the app is correct. For every one: what it catches, an example, and what it can't catch, with an example. This is read from the implementation (`src/openapi.ts`, `src/grpc.ts`, `src/recording.ts`, `src/db.ts`, `src/trace.ts`) and its tests, not measured on real projects.
+Each check below catches a defined kind of mistake. None of them proves the app is correct. For every one: what it catches, an example, and what it can't catch, with an example. This is read from the implementation (`src/protocols/openapi.ts`, `src/protocols/grpc.ts`, `src/stubs/recording.ts`, `src/database/db.ts`, `src/reporting/trace.ts`) and its tests, not measured on real projects.
 
 ## OpenAPI: your app's responses
 

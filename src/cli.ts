@@ -8,8 +8,8 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
-import { compatStart, failedSelection, packageVersion, parseCliArgs, runOptions } from "./cli-run.js";
-import { CONFIG_NAMES, type SlicetestOptions } from "./config.js";
+import { compatStart, failedSelection, packageVersion, parseCliArgs, runOptions } from "./cli/cli-run.js";
+import { CONFIG_NAMES, type CliConfig } from "./config/config.js";
 
 
 const HELP = `Usage: slicetest [filters...] [options]
@@ -93,14 +93,12 @@ Config (paths are relative to the config file):
   include:  [globs]  default ["**/*.scenario.{yaml,yml}"]
 `;
 
-export interface CliConfig extends SlicetestOptions {
-  include?: string[];
-}
+export type { CliConfig } from "./config/config.js";
 
 export async function main(argv = process.argv.slice(2)) {
   // Its own options: --json there is a request body, not list's switch.
   if (argv[0] === "session") {
-    const { sessionCommand } = await import("./session-cli.js");
+    const { sessionCommand } = await import("./session/session-cli.js");
     return sessionCommand(argv.slice(1));
   }
   const { values, positionals } = parseCliArgs(argv);
@@ -114,7 +112,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (values.run && positionals[0] !== "init") throw new Error("slicetest: --run goes with init (npx slicetest init --run); a plain npx slicetest already runs the scenarios");
   if (positionals[0] === "init") {
-    const { init } = await import("./init.js");
+    const { init } = await import("./cli/init.js");
     const { files, notes } = await init(process.cwd(), { force: values.force });
     process.stdout.write(`Created ${files.join(", ")}.\n\nWhat was detected (check these in the config):\n${notes.map((n) => `  - ${n}`).join("\n")}\n`);
     if (!values.run) {
@@ -123,7 +121,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const configPath = path.resolve(CONFIG_NAMES[0]!);
     process.stdout.write("\nChecking what a run needs (npx slicetest doctor):\n");
-    const { doctor, formatChecks } = await import("./doctor.js");
+    const { doctor, formatChecks } = await import("./cli/doctor.js");
     const checks = await doctor(configPath);
     process.stdout.write(formatChecks(checks));
     if (checks.some((c) => c.status === "fail")) {
@@ -144,14 +142,14 @@ export async function main(argv = process.argv.slice(2)) {
     : CONFIG_NAMES.map((n) => path.resolve(n)).find((p) => existsSync(p));
   if (positionals[0] === "mcp") {
     // Nothing else may write to stdout: it carries the protocol.
-    const { serveMcp, SQL_MODES } = await import("./mcp.js");
+    const { serveMcp, SQL_MODES } = await import("./session/mcp.js");
     const sql = values.sql as (typeof SQL_MODES)[number] | undefined;
     if (sql !== undefined && !SQL_MODES.includes(sql)) throw new Error(`slicetest mcp: --sql takes ${SQL_MODES.join(", ")}, got "${sql}"`);
     await serveMcp(values.config, undefined, { sql });
     return;
   }
   if (positionals[0] === "doctor") {
-    const { doctor, formatChecks } = await import("./doctor.js");
+    const { doctor, formatChecks } = await import("./cli/doctor.js");
     const checks = await doctor(configPath);
     process.stdout.write(formatChecks(checks));
     if (checks.some((c) => c.status === "fail")) process.exitCode = 1;
@@ -163,7 +161,7 @@ export async function main(argv = process.argv.slice(2)) {
     const spec = values.spec ?? (typeof configOpenapi === "object" ? configOpenapi.spec : configOpenapi);
     if (!spec) throw new Error("slicetest gen: no OpenAPI spec. Pass --spec openapi.yaml, or set `openapi` in the config.");
     const root = values.spec || !configPath ? process.cwd() : path.dirname(configPath);
-    const { gen } = await import("./gen.js");
+    const { gen } = await import("./cli/gen.js");
     const { written, skipped, count, needsAuth } = await gen(root, { spec, out: values.out, uncovered: values.uncovered, force: values.force });
     const lines = [
       count === 0 ? "Every documented response is already covered; nothing to generate." : `${count} scenario(s) for the responses in ${spec}.`,
@@ -190,9 +188,9 @@ export async function main(argv = process.argv.slice(2)) {
       targets = [{ name: values.stub, upstream, file: known?.file ?? path.resolve(root, `recordings/${values.stub}.yaml`) }];
     }
     if (targets.length === 0) throw new Error("slicetest import: no stub to import into. Give stubs an `upstream` in the config, or pass --stub <name> --upstream <url>.");
-    const { importHar } = await import("./har.js");
-    const { Redactor } = await import("./redact.js");
-    if (config?.redact !== undefined) (await import("./config.js")).resolveOptions(config, root);
+    const { importHar } = await import("./stubs/har.js");
+    const { Redactor } = await import("./reporting/redact.js");
+    if (config?.redact !== undefined) (await import("./config/config.js")).resolveOptions(config, root);
     const { written, skipped, others } = await importHar(path.resolve(har), targets, Redactor.from(config?.redact));
     const lines = [
       ...written.map((w) => `  ${w.name}: ${w.count} recording(s) → ${path.relative(process.cwd(), w.file)}`),
@@ -206,7 +204,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (positionals[0] === "list") {
     const root = configPath && existsSync(configPath) ? path.dirname(configPath) : process.cwd();
-    const { listScenarios, formatList } = await import("./list.js");
+    const { listScenarios, formatList } = await import("./cli/list.js");
     const config = configPath && existsSync(configPath) ? ((parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig) : undefined;
     const listed = await listScenarios(root, { filters: positionals.slice(1), name: values.name, tags: values.tag?.join(","), include: config?.include });
     process.stdout.write(values.json ? `${JSON.stringify(listed, null, 2)}\n` : formatList(listed));
@@ -220,7 +218,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (positionals[0] === "record") {
     const { include: _, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig;
-    const { record } = await import("./record-cli.js");
+    const { record } = await import("./record/record-cli.js");
     await record(configPath, options, { out: values.out, port: values.port ? Number(values.port) : 0 });
     return;
   }
@@ -245,7 +243,7 @@ async function runScenarios(configPath: string, values: ReturnType<typeof parseC
     process.exitCode = 1;
     return;
   }
-  const { slicetestPlugin, YAML_SCENARIOS } = await import("./vitest.js");
+  const { slicetestPlugin, YAML_SCENARIOS } = await import("./runner/vitest-plugin.js");
   const start = compatStart(vitestNode);
   const run = runOptions(values);
   const vitest = await start(

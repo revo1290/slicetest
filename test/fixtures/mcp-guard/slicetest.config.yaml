@@ -1,4 +1,4 @@
-# What the MCP server refuses (test/mcp-guard.test.ts): the redact fixture's app, on SQLite.
+# What the MCP server refuses (test/integration/mcp-guard.test.ts): the redact fixture's app, on SQLite.
 app:
   command: node app.mjs
   cwd: ../redact

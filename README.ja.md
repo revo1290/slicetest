@@ -144,7 +144,7 @@ redact:
 - **提供元の OpenAPI 仕様と照合されるスタブ**: 仕様にない応答を返すスタブはテストを失敗させます（仕様が正しく網羅的であることが前提です）。
 - **gRPC**: `.proto` を渡したスタブは gRPC サーバーになり（`stub(name).grpc(method).reply()` / `.stream()` / `.fail()`、YAML は `stub:` + `grpc:`）、アプリ自身の gRPC API は `grpc.call()`（YAML の `grpc:` 手順）で呼べます。メッセージはどちらの向きも `.proto` と照合され、どのルートにも一致しない呼び出しは最も近いメソッドと最初に違うフィールド付きで失敗します。最後にメソッドのカバレッジを出します（`grpc.minCoverage`）。`protobufjs` は任意の peer 依存です。
 - **実サービスを一度記録し、オフラインで再生**: `SLICETEST_RECORD=1` や HAR ファイルの取り込み。
-- **`npx slicetest record`**: プロキシ経由でアプリを操作すると、その流れが YAML シナリオになります。
+- **`npx slicetest record`**: 表示されたプロキシ URL 経由でアプリを操作すると、その流れが YAML シナリオになります。プロキシはリクエストのパスとクエリを、録画用に起動したアプリへ転送します。
 - **社内プロキシ・社内 CA・閉域網**: `HTTPS_PROXY` / `NO_PROXY`（または `network`）の上流プロキシを経由し、マシンが信頼している CA（OS の証明書ストア、`NODE_EXTRA_CA_CERTS`、JVM のトラストストアなど）をアプリの信頼設定に引き継ぎます。詳しくは [Corporate networks](docs/corporate-network.md)（英語）。
 - **`npx slicetest gen`**: OpenAPI 仕様に書かれた応答ごとのシナリオの雛形。
 - **メール・認証・Webhook**: アプリが送る SMTP をプロセス内で受信、任意のクレームでトークンを発行する OpenID 発行者、各社の署名付き Webhook。

@@ -1,4 +1,4 @@
-# One of the project's scenarios: a session must not run it (test/mcp-guard.test.ts).
+# One of the project's scenarios: a session must not run it (test/integration/mcp-guard.test.ts).
 scenarios:
   - name: stray
     steps:

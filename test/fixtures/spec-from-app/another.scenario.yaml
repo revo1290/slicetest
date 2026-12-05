@@ -1,0 +1,5 @@
+scenarios:
+  - name: another read of the item
+    steps:
+      - request: GET /items/1
+        expect: { status: 200 }

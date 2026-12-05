@@ -1,9 +1,11 @@
 scenarios:
   - name: a response that matches the spec the app serves
+    tags: [smoke]
     steps:
       - request: GET /items/1
         expect: { status: 200 }
   - name: a response that breaks it
+    runIf: { env: FAIL_APP_CONTRACT }
     steps:
       - request: GET /items/2
         expect: { status: 200 }

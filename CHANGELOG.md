@@ -4,6 +4,7 @@
 
 Test-runner basics that were missing.
 
+- Parallel scenarios using `openapi.fromApp` validate responses against the spec each worker fetched. Coverage uses a complete copy of the spec even when workers fetch it at the same time.
 - `npx slicetest --repeats <n>` runs every scenario `n` more times, each after a fresh reset, and fails it if any run fails: a scenario that only passes some of the time shows up, where `--retry` would hide it.
 - `npx slicetest --bail <n>` stops the run after `n` failed scenarios. A run cut short that way is reported as partial, so `openapi.minCoverage` and `grpc.minCoverage` aren't enforced on it.
 - `timeout` in the config (and `npx slicetest --timeout <ms>`) sets how long a scenario may run. Before, only a scenario's own `timeout` or a Vitest config's `testTimeout` could, so a YAML-only project was stuck with Vitest's 5000 ms for `restart: scenario`, `within` and slow apps unless every scenario said otherwise. A `testTimeout` set in the project's own Vitest config, or by `--testTimeout`, still wins. `schema/config.schema.json` has the key.
@@ -12,6 +13,7 @@ Test-runner basics that were missing.
 
 Security and dependency updates. `npm audit` reports 0 vulnerabilities (it reported 15, one critical).
 
+- `slicetest record` accepts requests by app path and fixes the forwarding destination to the app started for the recording.
 - The npm lockfile and ranges are on the newest releases: Vitest 5.1.2, Testcontainers 12.2.2, `mysql2` 3.26.1, `pg` 8.23.1, `@neondatabase/serverless` 1.2.2 and `@types/node` 26.6.11. This clears advisories in `undici`, `vite`, `@vitest/mocker`, `cross-spawn`, `fast-uri` and `source-map-js`.
 - `glob` and `minimatch` are overridden to 15 and 11 (`overrides`): Testcontainers' `archiver` still asks for versions with open advisories. The two ways `archiver` uses them were run on the new versions.
 - **Raises peer minimums:** Vitest `^4.1.12 || ^5.0.3` (earlier versions have `@vitest/mocker` advisories), `mysql2` 3.23.1 or later, and `protobufjs` 7.6.5 or later (8.6.6 or later in 8.x). CI runs the new Vitest minimums.
