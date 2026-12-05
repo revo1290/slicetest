@@ -15,7 +15,7 @@ The package entry points live in `src/`. `index.ts` serves `slicetest`, `vitest.
 | `protocols/` | HTTP and gRPC clients and formats, GraphQL, forms, webhooks and OpenAPI. Protocol parsing and encoding serve both clients and test doubles. |
 | `network/` | Host routing, interception, upstream proxies and TLS trust. Host matching is shared by the interceptor and HTTP client. |
 | `stubs/` | Outbound HTTP, GraphQL and gRPC stubs, upstream recording and replay, HAR import, test mail and OIDC. |
-| `scenario-yaml/` | Parse and execute YAML scenarios, and generate replayable YAML from recorded traffic. Parsed keys must match `schema/scenario.schema.json`. |
+| `scenario-yaml/` | Parse and execute YAML scenarios, and generate replayable YAML from recorded traffic. `step.ts` lists the step kinds and their types; `steps/` holds what each kind may contain (the parser's rules) and `actions/` what running it does, each a `Record` over the kinds, so a kind missing from either doesn't compile. Parsed keys must match `schema/scenario.schema.json`. |
 | `assertions/` | Vitest matchers and inline schema assertions. |
 | `reporting/` | Trace, timeline, diagrams, CI and session output, and the redactor. Run output and persisted diagnostics go through the run's redactor. |
 | `session/`, `record/` | Long-running session and interactive recorder. Both use the YAML scenario writer. The MCP adapter delegates to the session actions and leaves SQL and file checks with the code that performs those operations. |
@@ -63,7 +63,7 @@ Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on t
 - Every behaviour change comes with a test. Prefer a scenario against a fixture app over mocking internals.
 - A change to what `slicetest init` writes for a stack is also run on that stack in `test/stacks/` (and added there if it's missing): comparing the detected config can't tell whether it runs.
 - User-visible changes get a line in `CHANGELOG.md` under the upcoming version, and `README.md` is updated in the same change.
-- The YAML parser (`src/scenario-yaml/parse.ts`) and `schema/scenario.schema.json` must accept exactly the same keys. Change both together; `test/repository/schema.test.ts` checks this.
+- The YAML parser (`src/scenario-yaml/steps/`, `parse.ts`) and `schema/scenario.schema.json` must accept exactly the same keys. Change both together; `test/repository/schema-parity.test.ts` asks the parser what it allows and compares it with the schema, and `test/unit/step-validation.test.ts` pins every message a step can be rejected with. A new step kind goes in `STEP_KINDS` (`step.ts`), with rules in `steps/`, an action in `actions/` and an entry in the schema.
 - A workflow uses an external Action by its full commit SHA with the version in a comment (`uses: actions/checkout@<sha> # v4.4.0`), so Dependabot can update both; top-level `permissions` stay read-only and a job asks for what it writes.
 - Keep Windows working: no POSIX-only shell syntax in commands the package runs, and process handling must go through the existing helpers in `src/environment/app.ts`.
 - Public types are part of the API. Matcher types must resolve for package users, not only inside this repo (`npm run test:dist` type-checks the examples against `dist/`).
