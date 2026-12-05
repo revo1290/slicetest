@@ -11,6 +11,7 @@ import { compatStart } from "../cli/cli-run.js";
 import { CONFIG_NAMES, type SlicetestOptions } from "../config/config.js";
 import { formatReport, type RequestReport } from "../reporting/session-report.js";
 import { SESSION_ENV, type SessionSetup } from "./session.js";
+import { sleep } from "../util/sleep.js";
 
 const ext = path.extname(fileURLToPath(import.meta.url));
 const testFile = fileURLToPath(new URL(`./session-file${ext}`, import.meta.url));
@@ -298,7 +299,7 @@ export async function waitForSession(stateFile: string, ended: Promise<unknown>)
       }
     }
     if (done) throw new Error("slicetest session: the session ended before the app was ready");
-    await new Promise((r) => setTimeout(r, 100));
+    await sleep(100);
   }
 }
 
@@ -368,7 +369,7 @@ export async function stopSession(root: string) {
   const pid = state.pid;
   if (pid) {
     const deadline = Date.now() + 60_000;
-    while (alive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+    while (alive(pid) && Date.now() < deadline) await sleep(200);
     if (alive(pid)) killProcessTree(pid);
   }
   await rm(sessionFile(root), { force: true });

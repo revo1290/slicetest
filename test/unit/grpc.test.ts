@@ -1,6 +1,9 @@
 import path from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { decodeMessage, encodeJson, frame, fromJson, ProtoSchema, statusCode, statusName, unframe } from "../../src/protocols/grpc.js";
+import { ProtoSchema, statusCode, statusName } from "../../src/protocols/grpc.js";
+import { decodeMessage } from "../../src/protocols/grpc-decode.js";
+import { encodeJson, fromJson } from "../../src/protocols/grpc-encode.js";
+import { frame, unframe } from "../../src/protocols/grpc-framing.js";
 import { gzipSync } from "node:zlib";
 import { fixtures } from "../support/paths.js";
 

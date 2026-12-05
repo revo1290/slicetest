@@ -5,6 +5,7 @@ import type { Driver, Row, Table } from "./drivers/driver.js";
 import { Factory } from "./factory.js";
 import { activeRedactor } from "../reporting/redact.js";
 import type { QueryList, QueryLog } from "./query-log.js";
+import { sleep } from "../util/sleep.js";
 
 /** Tables that record applied migrations. Truncating them would make tools re-run migrations. */
 const MIGRATION_TABLES = [
@@ -210,7 +211,7 @@ export class Db {
     const mark = log.mark();
     await fn();
     // Let statements already on the wire arrive.
-    await new Promise((r) => setTimeout(r, 10));
+    await sleep(10);
     return log.queries(mark);
   }
 

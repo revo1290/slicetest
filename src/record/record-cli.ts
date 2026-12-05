@@ -8,6 +8,7 @@ import { compatStart } from "../cli/cli-run.js";
 import { resolveOptions, type SlicetestOptions } from "../config/config.js";
 import type { Summary } from "../scenario-yaml/recorded-scenario.js";
 import { SESSION_ENV, type RecordSession } from "./record.js";
+import { sleep } from "../util/sleep.js";
 
 const ext = path.extname(fileURLToPath(import.meta.url));
 const sessionFile = fileURLToPath(new URL(`./record-session${ext}`, import.meta.url));
@@ -93,7 +94,7 @@ function watchState(file: string, onReady: (state: { url: string; app: string })
           // Partly written; read it again.
         }
       }
-      await new Promise((r) => setTimeout(r, 100));
+      await sleep(100);
     }
   })();
   return {

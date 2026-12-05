@@ -1,5 +1,8 @@
 import http2 from "node:http2";
-import { decodeMessage, decodeStatusMessage, encodeJson, frame, metadataOf, statusName, unframe, type GrpcMethod, type ProtoSchema } from "./grpc.js";
+import { statusName, type GrpcMethod, type ProtoSchema } from "./grpc.js";
+import { decodeMessage } from "./grpc-decode.js";
+import { encodeJson } from "./grpc-encode.js";
+import { decodeStatusMessage, frame, metadataOf, unframe } from "./grpc-framing.js";
 import { timeline } from "../reporting/timeline.js";
 
 export interface GrpcCallOptions {

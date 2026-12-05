@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { failedRun } from "../runner/last-failed.js";
 import { parseArgs } from "node:util";
-import { editDistance } from "../config/config.js";
+import { editDistance } from "../util/edit-distance.js";
 
 export interface RunFlags {
   update?: boolean;

@@ -10,6 +10,7 @@ import type { GrpcStatus } from "../protocols/grpc.js";
 import type { Runtime } from "../runner/runtime.js";
 import { redactReport, type RequestReport } from "../reporting/session-report.js";
 import { classifyChange, gitIgnored, restartInputs, sourceTimes } from "../runner/watch.js";
+import { sleep } from "../util/sleep.js";
 
 /**
  * `npx slicetest session`: the app, its database and stubs started as for a run and kept running as one
@@ -61,7 +62,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
 
   /** After a request: wait for its effects, then report what happened since `mark`. */
   const finish = async (report: RequestReport, mark: ReturnType<Runtime["mark"]>) => {
-    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    await sleep(SETTLE_MS);
     const busy = await runtime.settle(IDLE_MS);
     if (busy) report.busy = `${busy}\nEffects the app finishes later may be missing from this report.`;
     if (!opts.db.none) {

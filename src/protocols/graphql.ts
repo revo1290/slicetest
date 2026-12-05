@@ -15,9 +15,64 @@ export interface GraphQLCall {
 
 const OPERATION = /(?:^|[\s}])(query|mutation|subscription)\b\s*([_A-Za-z][_0-9A-Za-z]*)?/g;
 
+/** A line terminator, which `.` in a regular expression doesn't match. */
+const TERMINATOR = /[\n\r\u2028\u2029]/;
+
+/** Where the string opened at `start` ends, or the position it gave up at: a newline, or the end. */
+function stringEnd(s: string, start: number): { end: number; closed: boolean } {
+  for (let i = start + 1; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === '"') return { end: i + 1, closed: true };
+    if (c === "\n") return { end: i, closed: false };
+    if (c === "\\") {
+      if (i + 1 >= s.length || TERMINATOR.test(s[i + 1]!)) return { end: i, closed: false };
+      i++;
+    }
+  }
+  return { end: s.length, closed: false };
+}
+
+/**
+ * Each string, block string and comment replaced by a space. Not one regex with a retry at every quote:
+ * on `"\"\"\"…` that is quadratic. A string that doesn't close ends where it gave up, and a quote before
+ * that point is an escaped one, which would give up at the same place, so none is retried.
+ */
+function withoutStringsAndComments(s: string) {
+  let out = "";
+  let gaveUpAt = 0;
+  for (let i = 0; i < s.length; ) {
+    if (s.startsWith('"""', i)) {
+      const close = s.indexOf('"""', i + 3);
+      if (close >= 0) {
+        out += " ";
+        i = close + 3;
+        continue;
+      }
+    }
+    if (s[i] === '"' && i >= gaveUpAt) {
+      const { end, closed } = stringEnd(s, i);
+      if (closed) {
+        out += " ";
+        i = end;
+        continue;
+      }
+      gaveUpAt = end;
+    }
+    if (s[i] === "#") {
+      const nl = s.indexOf("\n", i);
+      out += " ";
+      i = nl < 0 ? s.length : nl;
+      continue;
+    }
+    out += s[i];
+    i++;
+  }
+  return out;
+}
+
 /** The operations a document defines, in order. Comments and strings don't count. */
 export function operations(document: string): { type: GraphQLCall["type"]; name?: string }[] {
-  const code = document.replace(/"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*/g, " ");
+  const code = withoutStringsAndComments(document);
   const found: { type: GraphQLCall["type"]; name?: string }[] = [];
   for (const m of code.matchAll(OPERATION)) found.push({ type: m[1] as GraphQLCall["type"], name: m[2] });
   // `{ viewer { id } }` without a keyword is an anonymous query.

@@ -7,6 +7,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { ResolvedProcess } from "../config/config.js";
 import { onProcessExit } from "./exit.js";
 import { reaper } from "./reaper.js";
+import { sleep } from "../util/sleep.js";
 
 type ProcessOptions = ResolvedProcess;
 
@@ -270,7 +271,7 @@ export class App {
             if (res.status < 500 && !this.#exit) return;
           } catch {}
         }
-        await new Promise((r) => setTimeout(r, 50));
+        await sleep(50);
       }
       throw new Error(`slicetest: ${this.label} did not become ready within ${timeout}ms\n${this.logs()}`);
     } finally {
