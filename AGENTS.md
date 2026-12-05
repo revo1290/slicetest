@@ -19,7 +19,8 @@ The package entry points live in `src/`. `index.ts` serves `slicetest`, `vitest.
 | `assertions/` | Vitest matchers and inline schema assertions. |
 | `reporting/` | Trace, timeline, diagrams, CI and session output, and the redactor. Run output and persisted diagnostics go through the run's redactor. |
 | `session/`, `record/` | Long-running session and interactive recorder. Both use the YAML scenario writer. The MCP adapter delegates to the session actions and leaves SQL and file checks with the code that performs those operations. |
-| `cli/` | Run flags and the `init`, `doctor`, `gen` and `list` commands. |
+| `cli/` | Run flags and the `init`, `doctor`, `gen` and `list` commands. `init.ts` writes the files; what it writes comes from `cli/init/`, one module per question about the project (how to start the app, which migrations, what compose holds, which services), each adding to the `Draft` with a note saying why. |
+| `util/` | Small helpers with no owner module, such as `editDistance` and `sleep`. Behavior that belongs to a module stays in it. |
 
 Put shared behavior with the module that owns it. The runner and commands compose lower-level modules through their inputs and results. The database and protocol helpers can run independently of a Vitest project or CLI command. Import the specific internal module when composing production code. Consumers import from the package entry points.
 
