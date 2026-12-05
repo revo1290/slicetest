@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+What a user can rely on is written down and tested.
+
+- [docs/stability.md](docs/stability.md) says which surfaces are public API (the names exported by `slicetest`, `slicetest/vitest` and `slicetest/yaml`, the config and scenario keys, the command line and its exit codes, the MCP tools), which output can change in any release, the labels a changelog entry carries when it can break a passing suite, and how to upgrade.
+- `test/repository/public-api.test.ts` lists every name the three entry points export, as values and as types, and checks the values at runtime: an export that is added, removed or renamed without updating the list fails the test. `test/package/cli-exit-dist.mjs` runs on the built CLI (in `npm run test:dist`, so on macOS and Windows too) and pins the exit code and the stream of the usual misuses: an unknown or misspelt option, a missing config, `gen` without a spec, `import` without a file, a bad `--sql` mode.
+
 Test-runner basics that were missing.
 
 - Parallel scenarios using `openapi.fromApp` validate responses against the spec each worker fetched. Coverage uses a complete copy of the spec even when workers fetch it at the same time.

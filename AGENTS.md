@@ -28,8 +28,8 @@ Put shared behavior with the module that owns it. The runner and commands compos
 | --- | --- |
 | `test/unit/` | Focused rules and data transformations, such as parsing, lookup and validation. Assert on returned values or errors. Temporary files are fine. |
 | `test/integration/` | Actual app processes, Vitest runs, sockets and database behavior. Use the entry point and check observed effects such as a response, whether another scenario starts clean, a saved file or a CLI exit code. |
-| `test/repository/` | Contracts for the published types and schemas, and promises made by the GitHub workflows. Read entry points from the package manifest when testing the declaration graph. |
-| `test/package/` | Consumer flows through the built JavaScript and CLI, including record, session, MCP and init. |
+| `test/repository/` | Contracts for the published names, types and schemas, and promises made by the GitHub workflows. `public-api.test.ts` lists what the entry points export; read entry points from the package manifest when testing the declaration graph. |
+| `test/package/` | Consumer flows through the built JavaScript and CLI, including record, session, MCP, init and the exit codes of misused commands. |
 | `test/stacks/` | Install the packed package in real projects and take each stack from init to a passing run. |
 
 Use the smallest boundary that can show a user-visible regression. For example, test OpenAPI response validation with an input and its error, and test whether filtered runs enforce the coverage threshold with a real Vitest run. `test/fixtures/` contains the small apps and scenarios used by the integration tests, and `test/support/` contains their runners and process helpers. Keep assertions in the tests.
@@ -68,6 +68,7 @@ Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on t
 - A workflow uses an external Action by its full commit SHA with the version in a comment (`uses: actions/checkout@<sha> # v4.4.0`), so Dependabot can update both; top-level `permissions` stay read-only and a job asks for what it writes.
 - Keep Windows working: no POSIX-only shell syntax in commands the package runs, and process handling must go through the existing helpers in `src/environment/app.ts`.
 - Public types are part of the API. Matcher types must resolve for package users, not only inside this repo (`npm run test:dist` type-checks the examples against `dist/`).
+- A new, removed or renamed export of an entry point goes into the list in `test/repository/public-api.test.ts` and into `CHANGELOG.md`, with the label from `docs/stability.md` when it can break a passing suite.
 - Error messages name the file, line or config key the user needs to fix.
 - Commit messages: imperative, one short summary line (`Add autoReply: ...`, `Fix ...`).
 
