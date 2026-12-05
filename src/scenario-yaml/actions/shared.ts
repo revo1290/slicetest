@@ -6,6 +6,7 @@ import { interpolate, type Vars } from "../interpolate.js";
 import { toMatchers } from "../matchers.js";
 import { lookup } from "../parse.js";
 import type { Conditions, Step, StepKind } from "../step.js";
+import { sleep } from "../../util/sleep.js";
 
 export interface RunContext {
   ctx: ScenarioContext;
@@ -36,7 +37,7 @@ export async function retry(wanted: number | undefined, fn: () => Promise<void>,
         if (e instanceof Error) e.message = `${e.message}\n(still failing after retrying for ${within}ms${note})`;
         throw e;
       }
-      await new Promise((r) => setTimeout(r, every));
+      await sleep(every);
     }
   }
 }

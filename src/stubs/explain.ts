@@ -1,5 +1,6 @@
 import type { ProtoSchema } from "../protocols/grpc.js";
-import { conditionMismatch, distance, matchPath, pathHint } from "./match.js";
+import { editDistance } from "../util/edit-distance.js";
+import { conditionMismatch, matchPath, pathHint } from "./match.js";
 import { routeLabel, type Route, type RouteTable } from "./routes.js";
 import type { GrpcCall, RecordedCall } from "./stub.js";
 
@@ -35,7 +36,7 @@ export function explainHttp(routes: RouteTable, call: RecordedCall) {
     }
     if (!matchPath(route.path, route.pattern, call.path, route.paramNames)) {
       reasons.push(pathHint(route.path, call.path));
-      score += 2 + (typeof route.path === "string" ? Math.min(distance(route.path, call.path) / 4, 3) : 1);
+      score += 2 + (typeof route.path === "string" ? Math.min(editDistance(route.path, call.path) / 4, 3) : 1);
     }
     const why = conditionMismatch(route.match, call);
     if (why) {
@@ -58,7 +59,7 @@ export function explainGrpc(routes: RouteTable, proto: ProtoSchema | undefined, 
     const routeMethod = typeof route.path === "string" ? route.path.slice(1) : String(route.path);
     if (routeMethod !== g.method) {
       reasons.push(`method is ${g.method}, the route is ${routeMethod}`);
-      score += 2 + Math.min(distance(routeMethod, g.method) / 4, 3);
+      score += 2 + Math.min(editDistance(routeMethod, g.method) / 4, 3);
     }
     const why = conditionMismatch(route.match, call);
     if (why) {

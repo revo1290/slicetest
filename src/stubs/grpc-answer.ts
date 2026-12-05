@@ -1,4 +1,6 @@
-import { conditionToJson, fromJson, statusCode, typeName, type GrpcMethod } from "../protocols/grpc.js";
+import { statusCode, typeName, type GrpcMethod } from "../protocols/grpc.js";
+import { conditionToJson } from "../protocols/grpc-decode.js";
+import { fromJson } from "../protocols/grpc-encode.js";
 import { isAsymmetric, type MatchOptions } from "./match.js";
 import type { GrpcAnswer, GrpcMatchOptions } from "./stub.js";
 

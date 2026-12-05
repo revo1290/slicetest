@@ -1,9 +1,13 @@
 import type http from "node:http";
 import type http2 from "node:http2";
-import { decodeMessage, encodeJson, encodeStatusMessage, frame, metadataOf, statusCode, statusName, typeName, unframe, type GrpcMethod, type ProtoSchema } from "../protocols/grpc.js";
+import { statusCode, statusName, typeName, type GrpcMethod, type ProtoSchema } from "../protocols/grpc.js";
+import { decodeMessage } from "../protocols/grpc-decode.js";
+import { encodeJson } from "../protocols/grpc-encode.js";
+import { encodeStatusMessage, frame, metadataOf, unframe } from "../protocols/grpc-framing.js";
 import { timeline } from "../reporting/timeline.js";
 import { answerProblems } from "./grpc-answer.js";
 import type { GrpcAnswer, GrpcCall, RecordedCall } from "./stub.js";
+import { sleep } from "../util/sleep.js";
 
 /** A gRPC request as a recorded call; what is wrong with it (content type, framing, fields) is in `call.grpc.problems`. */
 export async function readGrpcCall(proto: ProtoSchema, stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) {
@@ -86,7 +90,7 @@ export async function sendGrpc(stubName: string, call: RecordedCall, stream: htt
   stream.respond(head, { waitForTrailers: true });
   stream.once("wantTrailers", () => stream.sendTrailers(trailers));
   for (const [i, f] of frames.entries()) {
-    if (i > 0 && answer.interval) await new Promise((r) => setTimeout(r, answer.interval));
+    if (i > 0 && answer.interval) await sleep(answer.interval);
     if (stream.destroyed) return;
     stream.write(f);
   }

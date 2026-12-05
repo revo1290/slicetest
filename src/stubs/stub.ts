@@ -11,6 +11,7 @@ import { readHttpCall, sendHttp } from "./http-wire.js";
 import { graphqlBuilder, grpcBuilder, httpRoute, newRoute, type GraphQLRouteBuilder, type GrpcRouteBuilder, type RouteBuilder } from "./route-builders.js";
 import { RouteTable } from "./routes.js";
 import { statusName, type GrpcMethod, type GrpcStatus, type ProtoSchema } from "../protocols/grpc.js";
+import { sleep } from "../util/sleep.js";
 
 export interface RecordedCall {
   method: string;
@@ -394,7 +395,7 @@ export class Stub {
     }
     call.matched = true;
     this.#routes.consume(route);
-    if (route.delayMs > 0) await new Promise((r) => setTimeout(r, route.delayMs));
+    if (route.delayMs > 0) await sleep(route.delayMs);
     if (route.fault === "reset") {
       stream.session?.destroy();
       return;
@@ -443,7 +444,7 @@ export class Stub {
     }
     call.matched = true;
     this.#routes.consume(route);
-    if (route.delayMs > 0) await new Promise((r) => setTimeout(r, route.delayMs));
+    if (route.delayMs > 0) await sleep(route.delayMs);
     if (route.fault === "reset") {
       req.socket.destroy();
       return;

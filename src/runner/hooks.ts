@@ -1,5 +1,6 @@
 import type { HookOptions } from "../config/config.js";
 import type { App } from "../environment/app.js";
+import { sleep } from "../util/sleep.js";
 
 const HOOK_TIMEOUT = 5000;
 
@@ -54,7 +55,7 @@ export async function pollIdle(proc: App, hook: HookOptions, where: string, dead
       last = (e as Error).message;
     }
     if (Date.now() >= limit) break;
-    await new Promise((r) => setTimeout(r, 50));
+    await sleep(50);
   }
   const cut = limit < start + timeout ? `; the test's own timeout left no more (raise it, or lower ${where}.timeout)` : "";
   throw new Error(

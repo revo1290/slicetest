@@ -6,6 +6,7 @@ import path from "node:path";
 import type { ScenarioContext } from "../runner/runtime.js";
 import { requestUrl } from "../protocols/request-url.js";
 import { buildScenario, type Exchange } from "../scenario-yaml/recorded-scenario.js";
+import { sleep } from "../util/sleep.js";
 
 /**
  * `npx slicetest record`: use the app for real (a browser, curl, a mobile
@@ -88,7 +89,7 @@ export async function runSession(ctx: ScenarioContext, session: RecordSession) {
   const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
   await writeFile(session.stateFile, JSON.stringify({ url, app: target }));
 
-  while (!existsSync(session.stopFile)) await new Promise((r) => setTimeout(r, 200));
+  while (!existsSync(session.stopFile)) await sleep(200);
   await new Promise<void>((resolve) => proxy.close(() => resolve()));
   proxy.closeAllConnections();
 

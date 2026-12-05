@@ -177,21 +177,6 @@ export function pathHint(expected: string | RegExp, actual: string) {
   return `path is ${actual}, the route is ${expected}`;
 }
 
-/** Levenshtein distance, to find the route whose path is nearest. */
-export function distance(a: string, b: string) {
-  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = row[0]!;
-    row[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const tmp = row[j]!;
-      row[j] = Math.min(row[j]! + 1, row[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = tmp;
-    }
-  }
-  return row[b.length]!;
-}
-
 /** A query condition: one matcher for the first value, or a list for every value of a repeated parameter, in order. */
 function testQuery(m: Matcher | Matcher[], query: URLSearchParams, key: string) {
   if (!Array.isArray(m)) return test(m, query.get(key) ?? undefined);

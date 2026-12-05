@@ -2,6 +2,7 @@ import type { AuthOptions } from "../stubs/auth.js";
 import type { RequestOptions } from "../protocols/http.js";
 import type { NetworkOptions } from "../network/network.js";
 import { REDACT_KEYS, type RedactOptions } from "../reporting/redact.js";
+import { editDistance } from "../util/edit-distance.js";
 
 export interface SlicetestOptions {
   app: AppOptions;
@@ -441,20 +442,6 @@ export const CONTAINER_KEYS = ["image", "port", "env", "command", "ready", "rese
 export const PROTO_KEYS = ["proto", "include"] as const satisfies readonly (keyof ProtoOptions)[];
 export const GRPC_KEYS = ["proto", "include", "separatePort", "minCoverage"] as const satisfies readonly (keyof GrpcAppOptions)[];
 export const DB_KEYS = ["engine", "image", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
-
-export function editDistance(a: string, b: string) {
-  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = row[0]!;
-    row[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const tmp = row[j]!;
-      row[j] = Math.min(row[j]! + 1, row[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = tmp;
-    }
-  }
-  return row[b.length]!;
-}
 
 function validate(opts: SlicetestOptions) {
   const fail = (msg: string) => {

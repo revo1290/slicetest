@@ -1,4 +1,5 @@
 import { statusCode, type GrpcStatus } from "../protocols/grpc.js";
+import { sleep } from "../util/sleep.js";
 
 /**
  * Faults injected into a stub's answers, to test the app's retries, timeouts and
@@ -68,7 +69,7 @@ export class Chaos {
     const n = ++this.#calls;
     const lat = opts.latency;
     const ms = lat === undefined ? 0 : Array.isArray(lat) ? lat[0] + Math.floor(random() * (lat[1] - lat[0] + 1)) : lat;
-    if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+    if (ms > 0) await sleep(ms);
     const statuses = this.grpc
       ? ((opts.statuses as unknown[] | undefined) ?? ["UNAVAILABLE", "INTERNAL", "UNKNOWN"]).map((st) => statusCode(st))
       : (opts.statuses ?? [500, 502, 503]);

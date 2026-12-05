@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { Admin, Driver, Engine, Row, Table, TableShape } from "./driver.js";
+import { sleep } from "../../util/sleep.js";
 
 /**
  * SQLite through Node's built-in `node:sqlite` (Node 22.5+): no server, no
@@ -262,7 +263,7 @@ class SqliteAdmin implements Admin {
         break;
       } catch (e) {
         if ((e as { code?: string }).code !== "EEXIST" || Date.now() > deadline) throw e;
-        await new Promise((r) => setTimeout(r, 100));
+        await sleep(100);
       }
     }
     try {
