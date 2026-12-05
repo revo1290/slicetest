@@ -1,18 +1,16 @@
-import { parseForm } from "../protocols/form.js";
 import http from "node:http";
 import http2 from "node:http2";
 import type { AddressInfo } from "node:net";
-import { describeGraphQL, graphqlOf, type GraphQLCall } from "../protocols/graphql.js";
-import { timeline } from "../reporting/timeline.js";
-import { requestUrl } from "../protocols/request-url.js";
+import { describeGraphQL, type GraphQLCall } from "../protocols/graphql.js";
 import { Chaos, type ChaosOptions, type Fault, type GrpcChaosOptions } from "./chaos.js";
 import { explainGrpc, explainHttp } from "./explain.js";
-import { answerProblems, checkGrpcConditions, grpcConditions, isGrpcMethod } from "./grpc-answer.js";
+import { readGrpcCall, sendGrpc } from "./grpc-wire.js";
+import { checkGrpcConditions, grpcConditions, isGrpcMethod } from "./grpc-answer.js";
 import { compilePath, matchConditions, matchPath, splitQuery, type Matcher, type MatchOptions } from "./match.js";
-import { isForm, parseJson, parseMultipart } from "./request-body.js";
+import { readHttpCall, sendHttp } from "./http-wire.js";
 import { graphqlBuilder, grpcBuilder, httpRoute, newRoute, type GraphQLRouteBuilder, type GrpcRouteBuilder, type RouteBuilder } from "./route-builders.js";
 import { RouteTable } from "./routes.js";
-import { decodeMessage, encodeJson, encodeStatusMessage, frame, metadataOf, statusCode, statusName, unframe, type GrpcMethod, type GrpcStatus, type ProtoSchema } from "../protocols/grpc.js";
+import { statusName, type GrpcMethod, type GrpcStatus, type ProtoSchema } from "../protocols/grpc.js";
 
 export interface RecordedCall {
   method: string;
@@ -261,7 +259,7 @@ export class Stub {
     }
     call.fault = String(fault.status);
     const retry = fault.status === 429 || fault.status === 503 ? { "retry-after": "1" } : undefined;
-    this.#send(call, res, { status: fault.status, headers: retry, body: { error: "slicetest chaos", status: fault.status } });
+    sendHttp(call, res, { status: fault.status, headers: retry, body: { error: "slicetest chaos", status: fault.status } });
   }
 
   /**
@@ -347,57 +345,16 @@ export class Stub {
   }
 
   async #handleGrpc(stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) {
-    const start = performance.now();
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(chunk as Buffer);
-    const raw = Buffer.concat(chunks);
-    const proto = this.proto!;
-    const key = String(headers[":path"] ?? "").replace(/^\//, "");
-    const method = proto.method(key);
-    const metadata = metadataOf(headers);
-    const g: GrpcCall = { method: key, messages: [], metadata, ...(method?.serverStreaming ? { serverStreaming: true } : {}), problems: [], replyProblems: [] };
-    const contentType = String(headers["content-type"] ?? "");
-    let frames: Uint8Array[] = [];
-    if (!/^application\/grpc(\+proto)?(;|$)/i.test(contentType)) g.problems.push(`not a gRPC request: content-type is ${contentType || "missing"} (${headers[":method"]} ${headers[":path"]})`);
-    else {
-      try {
-        frames = unframe(raw, headers["grpc-encoding"] as string | undefined);
-      } catch (e) {
-        g.problems.push((e as Error).message);
-      }
-    }
-    if (!method) {
-      const near = proto.closest(key);
-      g.problems.push(`${key} is not a method in ${proto.label}${near ? ` (closest: ${near})` : ""}`);
-    } else {
-      frames.forEach((bytes, i) => {
-        const { json, problems } = decodeMessage(method.input, bytes, method.clientStreaming ? `message ${i + 1}` : "");
-        g.messages.push(json);
-        g.problems.push(...problems);
-      });
-      if (!method.clientStreaming && frames.length !== 1 && g.problems.length === 0) g.problems.push(`${key} takes one request message, ${frames.length} arrived`);
-    }
-    const json = method?.clientStreaming ? g.messages : g.messages[0];
-    const call: RecordedCall = {
-      method: "POST",
-      path: `/${key}`,
-      query: new URLSearchParams(),
-      headers: Object.fromEntries(Object.entries(headers).filter(([k]) => !k.startsWith(":"))) as http.IncomingHttpHeaders,
-      body: json === undefined ? "" : JSON.stringify(json),
-      json,
-      params: {},
-      matched: false,
-      grpc: g,
-    };
-    timeline.set(call, { start });
-    stream.once("close", () => (timeline.get(call)!.end = performance.now()));
+    const { call, method, contentType } = await readGrpcCall(this.proto!, stream, headers);
+    const g = call.grpc!;
+    const key = g.method;
     this.#calls.push(call);
     if (!/^application\/grpc/i.test(contentType)) {
       stream.respond({ ":status": 415, "content-type": "text/plain" });
       stream.end(`slicetest: stub ${this.name} answers gRPC (content-type application/grpc), got ${contentType || "no content-type"}`);
       return;
     }
-    if (!method) return this.#sendGrpc(call, stream, undefined, { fail: { status: "UNIMPLEMENTED", message: `slicetest: ${g.problems.at(-1)}` } }, false);
+    if (!method) return sendGrpc(this.name, call, stream, undefined, { fail: { status: "UNIMPLEMENTED", message: `slicetest: ${g.problems.at(-1)}` } }, false);
 
     const route = this.#routes.findGrpc(call);
     if (route || this.#grpcFallback) {
@@ -411,7 +368,7 @@ export class Stub {
       if (fault) {
         call.matched = true;
         call.fault = statusName(fault.status);
-        return this.#sendGrpc(call, stream, method, { fail: { status: fault.status, message: "slicetest chaos" } }, false);
+        return sendGrpc(this.name, call, stream, method, { fail: { status: fault.status, message: "slicetest chaos" } }, false);
       }
     }
     if (!route) {
@@ -420,15 +377,15 @@ export class Stub {
         out = await this.#grpcFallback?.(call, method);
       } catch (e) {
         this.#errors.push({ call, error: e });
-        return this.#sendGrpc(call, stream, method, { fail: { status: "UNAVAILABLE", message: `slicetest: ${(e as Error).message}` } }, false);
+        return sendGrpc(this.name, call, stream, method, { fail: { status: "UNAVAILABLE", message: `slicetest: ${(e as Error).message}` } }, false);
       }
       if (!out) {
         const hint = this.#hint ? ` (${this.#hint})` : "";
-        return this.#sendGrpc(call, stream, method, { fail: { status: "UNIMPLEMENTED", message: `slicetest: no stub for ${key}${hint}` } }, false);
+        return sendGrpc(this.name, call, stream, method, { fail: { status: "UNIMPLEMENTED", message: `slicetest: no stub for ${key}${hint}` } }, false);
       }
       call.matched = true;
       call.fallback = true;
-      return this.#sendGrpc(call, stream, method, out, true);
+      return sendGrpc(this.name, call, stream, method, out, true);
     }
     call.matched = true;
     this.#routes.consume(route);
@@ -442,73 +399,13 @@ export class Stub {
       answer = typeof route.grpc === "function" ? await route.grpc(call) : route.grpc!;
     } catch (e) {
       this.#errors.push({ call, error: e });
-      return this.#sendGrpc(call, stream, method, { fail: { status: "UNKNOWN", message: `slicetest: stub handler threw: ${e}` } }, false);
+      return sendGrpc(this.name, call, stream, method, { fail: { status: "UNKNOWN", message: `slicetest: stub handler threw: ${e}` } }, false);
     }
-    return this.#sendGrpc(call, stream, method, answer, true);
-  }
-
-  /** `check`: the answer comes from the scenario (or a recording) and is checked against the .proto first. */
-  async #sendGrpc(call: RecordedCall, stream: http2.ServerHttp2Stream, method: GrpcMethod | undefined, answer: GrpcAnswer, check: boolean) {
-    const g = call.grpc!;
-    let frames: Buffer[] = [];
-    let messages: unknown[] = [];
-    if (method && check) {
-      const problems = answerProblems(method, answer);
-      if (problems.length) {
-        g.replyProblems.push(...problems);
-        answer = { fail: { status: "INTERNAL", message: `slicetest: stub ${this.name}'s reply doesn't match ${method.output.fullName.replace(/^\./, "")}: ${problems.join("; ")}` } };
-      }
-    }
-    if (method) {
-      messages = answer.stream ?? (answer.message !== undefined || !answer.fail ? [answer.message ?? {}] : []);
-      frames = messages.map((m) => frame(encodeJson(method.output, m, `stub ${this.name} reply`)));
-    }
-    const fail = answer.fail === undefined ? undefined : typeof answer.fail === "object" ? answer.fail : { status: answer.fail };
-    const code = fail ? statusCode(fail.status) : 0;
-    const trailers: http2.OutgoingHttpHeaders = { ...answer.trailers, "grpc-status": String(code), ...(fail?.message ? { "grpc-message": encodeStatusMessage(fail.message) } : {}) };
-    g.status = statusName(code);
-    if (fail?.message) g.statusMessage = fail.message;
-    g.replies = messages;
-    const replyJson = method?.serverStreaming ? messages : messages[0];
-    call.response = { status: 200, headers: { ...answer.metadata }, body: replyJson === undefined ? "" : JSON.stringify(replyJson) };
-    if (stream.destroyed || stream.closed) return;
-    const head = { ":status": 200, "content-type": "application/grpc", ...answer.metadata };
-    if (frames.length === 0) {
-      stream.respond({ ...head, ...trailers }, { endStream: true });
-      return;
-    }
-    stream.respond(head, { waitForTrailers: true });
-    stream.once("wantTrailers", () => stream.sendTrailers(trailers));
-    for (const [i, f] of frames.entries()) {
-      if (i > 0 && answer.interval) await new Promise((r) => setTimeout(r, answer.interval));
-      if (stream.destroyed) return;
-      stream.write(f);
-    }
-    stream.end();
+    return sendGrpc(this.name, call, stream, method, answer, true);
   }
 
   async #handle(req: http.IncomingMessage, res: http.ServerResponse) {
-    const start = performance.now();
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    const raw = Buffer.concat(chunks);
-    const body = raw.toString("utf8");
-    const contentType = req.headers["content-type"] ?? "";
-    const url = requestUrl(req.url, this.url);
-    const call: RecordedCall = {
-      method: req.method ?? "GET",
-      path: url.pathname,
-      query: url.searchParams,
-      headers: req.headers,
-      body,
-      json: parseJson(body),
-      form: isForm(contentType) ? parseForm(body) : /^multipart\/form-data/i.test(contentType) ? await parseMultipart(raw, contentType) : undefined,
-      params: {},
-      matched: false,
-    };
-    call.graphql = graphqlOf(call);
-    timeline.set(call, { start });
-    res.once("close", () => (timeline.get(call)!.end = performance.now()));
+    const call = await readHttpCall(req, res, this.url);
     this.#calls.push(call);
 
     const found = this.#routes.findHttp(call);
@@ -536,7 +433,7 @@ export class Stub {
       }
       call.matched = true;
       call.fallback = true;
-      this.#send(call, res, out);
+      sendHttp(call, res, out);
       return;
     }
     call.matched = true;
@@ -547,30 +444,10 @@ export class Stub {
       return;
     }
     try {
-      this.#send(call, res, typeof route.respond === "function" ? await route.respond(call) : route.respond);
+      sendHttp(call, res, typeof route.respond === "function" ? await route.respond(call) : route.respond);
     } catch (e) {
       this.#errors.push({ call, error: e });
       res.writeHead(500).end(`slicetest: stub handler threw: ${e}`);
     }
-  }
-
-  #send(call: RecordedCall, res: http.ServerResponse, out: StubResponse) {
-    if (out.body instanceof ArrayBuffer || (ArrayBuffer.isView(out.body) && !(out.body instanceof Uint8Array))) {
-      const view = out.body as ArrayBuffer | ArrayBufferView;
-      out = { ...out, body: view instanceof ArrayBuffer ? new Uint8Array(view) : new Uint8Array(view.buffer, view.byteOffset, view.byteLength) };
-    }
-    const raw = out.body === undefined || typeof out.body === "string" || out.body instanceof Uint8Array;
-    const headers = { ...out.headers };
-    if (!raw && !Object.keys(headers).some((h) => h.toLowerCase() === "content-type")) {
-      headers["content-type"] = "application/json";
-    }
-    const payload = raw ? (out.body as string | Uint8Array | undefined) : JSON.stringify(out.body);
-    call.response = {
-      status: out.status ?? 200,
-      headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])),
-      body: payload === undefined ? "" : typeof payload === "string" ? payload : Buffer.from(payload).toString("utf8"),
-    };
-    res.writeHead(out.status ?? 200, headers);
-    res.end(payload);
   }
 }
