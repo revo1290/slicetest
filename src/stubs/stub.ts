@@ -6,9 +6,11 @@ import { describeGraphQL, graphqlErrors, graphqlOf, type GraphQLCall } from "../
 import { timeline } from "../reporting/timeline.js";
 import { requestUrl } from "../protocols/request-url.js";
 import { Chaos, type ChaosOptions, type Fault, type GrpcChaosOptions } from "./chaos.js";
+import { explainGrpc, explainHttp } from "./explain.js";
 import { answerProblems, checkAnswer, conditionProblems, grpcConditions, isGrpcMethod } from "./grpc-answer.js";
-import { compilePath, conditionMismatch, distance, matchConditions, matchPath, pathHint, splitQuery, type Matcher, type MatchOptions } from "./match.js";
+import { compilePath, matchConditions, matchPath, splitQuery, type Matcher, type MatchOptions } from "./match.js";
 import { isForm, parseJson, parseMultipart } from "./request-body.js";
+import { RouteTable, type Route } from "./routes.js";
 import { decodeMessage, encodeJson, encodeStatusMessage, frame, metadataOf, statusCode, statusName, unframe, type GrpcMethod, type GrpcStatus, type ProtoSchema } from "../protocols/grpc.js";
 
 export interface RecordedCall {
@@ -116,26 +118,6 @@ export function sse(events: ServerSentEvent[], init: Omit<StubResponse, "body"> 
 
 export type Responder = StubResponse | ((call: RecordedCall) => StubResponse | Promise<StubResponse>);
 
-interface Route {
-  method: string;
-  path: string | RegExp;
-  pattern?: RegExp;
-  paramNames: string[];
-  match: MatchOptions;
-  respond: Responder;
-  /** Remaining answers; Infinity unless limited with times()/once(). */
-  remaining: number;
-  delayMs: number;
-  fault?: "reset";
-  hits: number;
-  /** Shown instead of `method path` in diagnostics. */
-  label?: string;
-  /** Not reported when never called. */
-  optional?: boolean;
-  /** How a gRPC route answers (`respond` is unused). */
-  grpc?: GrpcResponder;
-}
-
 /** Builder returned by `stub.on()`. Finish it with `reply()` or `networkError()`. */
 export interface RouteBuilder {
   /** Answer only the next `n` matching calls; later calls fall through to other routes. */
@@ -199,7 +181,7 @@ export class Stub {
   #server: http.Server | http2.Http2Server;
   #sessions = new Set<http2.ServerHttp2Session>();
   #port = 0;
-  #routes: Route[] = [];
+  #routes = new RouteTable();
   #calls: RecordedCall[] = [];
   #fallback?: (call: RecordedCall) => StubResponse | undefined | Promise<StubResponse | undefined>;
   /** Appended to the 501 answer for a call nothing could answer. */
@@ -351,7 +333,7 @@ export class Stub {
     };
     const add = (respond: Responder, extra: Partial<Route> = {}) => {
       const grpc = typeof respond === "object" && respond && "grpc" in respond ? { grpc: (respond as { grpc: GrpcResponder }).grpc } : {};
-      this.#routes.unshift({ ...route, ...extra, ...grpc, respond });
+      this.#routes.add({ ...route, ...extra, ...grpc, respond });
       return this;
     };
     const builder: RouteBuilder = {
@@ -439,17 +421,12 @@ export class Stub {
 
   /** Routes registered in this scenario that no call reached, except `optional()` ones. */
   unusedRoutes() {
-    return this.#routes.filter((r) => r.hits === 0 && !r.optional).map((r) => r.label ?? `${r.method} ${r.path}`).reverse();
+    return this.#routes.unused();
   }
 
   /** Human-readable list of registered routes, for diagnostics. */
   describeRoutes() {
-    return this.#routes.map((r) => {
-      const limit = Number.isFinite(r.remaining + r.hits) ? ` (${r.hits}/${r.remaining + r.hits} used)` : "";
-      const keys = Object.keys(r.match).filter((k) => !(k === "graphql" && r.label));
-      const cond = keys.length ? ` + ${keys.join("/")} conditions` : "";
-      return `${r.label ?? `${r.method} ${r.path}`}${cond}${limit}`;
-    });
+    return this.#routes.describe();
   }
 
   /**
@@ -457,66 +434,11 @@ export class Stub {
    * `closest route POST /v1/charges: json.amount: expected 100, got "100"`. Undefined without routes.
    */
   explain(call: RecordedCall): string | undefined {
-    if (call.grpc) return this.#explainGrpc(call, call.grpc);
-    let best: { route: Route; reasons: string[]; score: number } | undefined;
-    for (const route of this.#routes) {
-      const reasons: string[] = [];
-      let score = 0;
-      if (route.method !== "*" && route.method !== call.method) {
-        reasons.push(`method is ${call.method}, the route takes ${route.method}`);
-        score += 1;
-      }
-      if (!matchPath(route.path, route.pattern, call.path, route.paramNames)) {
-        reasons.push(pathHint(route.path, call.path));
-        score += 2 + (typeof route.path === "string" ? Math.min(distance(route.path, call.path) / 4, 3) : 1);
-      }
-      const why = conditionMismatch(route.match, call);
-      if (why) {
-        reasons.push(why);
-        score += 1;
-      }
-      if (reasons.length === 0 && route.remaining <= 0) {
-        reasons.push(`the route already answered its ${route.hits} call(s) (once() / times())`);
-        score += 0.5;
-      }
-      if (!best || score < best.score) best = { route, reasons, score };
-    }
-    if (!best) return undefined;
-    const label = best.route.label ?? `${best.route.method} ${best.route.path}`;
-    return `closest route ${label}: ${best.reasons.join("; ") || "matches now (registered after the call arrived?)"}`;
-  }
-
-  #explainGrpc(call: RecordedCall, g: GrpcCall): string | undefined {
-    if (this.proto && !this.proto.method(g.method)) {
-      const near = this.proto.closest(g.method);
-      return `${g.method} is not a method in ${this.proto.label}${near ? `; closest: ${near}` : ""}`;
-    }
-    let best: { route: Route; reasons: string[]; score: number } | undefined;
-    for (const route of this.#routes) {
-      const reasons: string[] = [];
-      let score = 0;
-      const routeMethod = typeof route.path === "string" ? route.path.slice(1) : String(route.path);
-      if (routeMethod !== g.method) {
-        reasons.push(`method is ${g.method}, the route is ${routeMethod}`);
-        score += 2 + Math.min(distance(routeMethod, g.method) / 4, 3);
-      }
-      const why = conditionMismatch(route.match, call);
-      if (why) {
-        reasons.push(why.replace(/^header /, "metadata "));
-        score += 1;
-      }
-      if (reasons.length === 0 && route.remaining <= 0) {
-        reasons.push(`the route already answered its ${route.hits} call(s) (once() / times())`);
-        score += 0.5;
-      }
-      if (!best || score < best.score) best = { route, reasons, score };
-    }
-    if (!best) return undefined;
-    return `closest route ${best.route.label}: ${best.reasons.join("; ") || "matches now (registered after the call arrived?)"}`;
+    return call.grpc ? explainGrpc(this.#routes, this.proto, call, call.grpc) : explainHttp(this.#routes, call);
   }
 
   reset() {
-    this.#routes = [];
+    this.#routes.clear();
     this.#calls = [];
     this.#chaos = undefined;
     this.#errors = [];
@@ -599,12 +521,7 @@ export class Stub {
     }
     if (!method) return this.#sendGrpc(call, stream, undefined, { fail: { status: "UNIMPLEMENTED", message: `slicetest: ${g.problems.at(-1)}` } }, false);
 
-    let route: Route | undefined;
-    for (const r of this.#routes) {
-      if (r.remaining <= 0 || r.path !== call.path || !matchConditions(r.match, call)) continue;
-      route = r;
-      break;
-    }
+    const route = this.#routes.findGrpc(call);
     if (route || this.#grpcFallback) {
       const fault = await this.#chaos?.next();
       if (fault === "reset") {
@@ -636,8 +553,7 @@ export class Stub {
       return this.#sendGrpc(call, stream, method, out, true);
     }
     call.matched = true;
-    route.remaining--;
-    route.hits++;
+    this.#routes.consume(route);
     if (route.delayMs > 0) await new Promise((r) => setTimeout(r, route.delayMs));
     if (route.fault === "reset") {
       stream.session?.destroy();
@@ -717,16 +633,9 @@ export class Stub {
     res.once("close", () => (timeline.get(call)!.end = performance.now()));
     this.#calls.push(call);
 
-    let route: Route | undefined;
-    for (const r of this.#routes) {
-      if (r.remaining <= 0) continue;
-      if (r.method !== "*" && r.method !== call.method) continue;
-      const params = matchPath(r.path, r.pattern, call.path, r.paramNames);
-      if (!params || !matchConditions(r.match, call)) continue;
-      call.params = params;
-      route = r;
-      break;
-    }
+    const found = this.#routes.findHttp(call);
+    const route = found?.route;
+    if (found) call.params = found.params;
     // Faults only replace answers the stub would give: an unknown route still fails as unmatched.
     if (route || this.#fallback) {
       const fault = await this.#chaos?.next();
@@ -753,8 +662,7 @@ export class Stub {
       return;
     }
     call.matched = true;
-    route.remaining--;
-    route.hits++;
+    this.#routes.consume(route);
     if (route.delayMs > 0) await new Promise((r) => setTimeout(r, route.delayMs));
     if (route.fault === "reset") {
       req.socket.destroy();
