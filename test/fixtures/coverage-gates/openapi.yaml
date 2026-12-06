@@ -1,0 +1,9 @@
+openapi: 3.0.3
+info: { title: coverage fixture, version: "1" }
+paths:
+  /items/{id}:
+    get:
+      responses:
+        "200": { description: found }
+        "404": { description: missing }
+        "410": { description: gone }

@@ -151,6 +151,8 @@ redact:
 - **Postgres / MySQL / SQLite** で同じシナリオと同じヘルパー。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。
 - **GitHub Actions**: 失敗した YAML の手順を PR の該当行に注釈し、ジョブサマリーに失敗の一覧と OpenAPI カバレッジを出します。設定は不要です。
 
+`openapi.minCoverage` と `grpc.minCoverage` は全件実行に適用されます。対象の呼び出しがゼロなら 0% として扱い、丸め前の割合で判定します。正の閾値を指定した全件実行で仕様を取得できないなど、カバレッジを計算できない場合も失敗します。
+
 各機能の書き方は [英語版 README](README.md) を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。
 
 ## TypeScript で書く場合

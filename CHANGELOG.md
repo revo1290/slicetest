@@ -4,6 +4,7 @@
 
 Test-runner basics that were missing.
 
+- **Tightens an existing check:** OpenAPI and gRPC enforce their coverage minimum on full runs even with zero covered responses or methods, and compare the ratio before rounding. Full runs with a positive minimum fail if coverage cannot be measured, for example when all scenarios are skipped and no `openapi.fromApp` spec is collected.
 - Parallel scenarios using `openapi.fromApp` validate responses against the spec each worker fetched. Coverage uses a complete copy of the spec even when workers fetch it at the same time.
 - `npx slicetest --repeats <n>` runs every scenario `n` more times, each after a fresh reset, and fails it if any run fails: a scenario that only passes some of the time shows up, where `--retry` would hide it.
 - `npx slicetest --bail <n>` stops the run after `n` failed scenarios. A run cut short that way is reported as partial, so `openapi.minCoverage` and `grpc.minCoverage` aren't enforced on it.
