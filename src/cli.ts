@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { parse } from "yaml";
+import { parseConfigText } from "./config/config-file.js";
 import { compatStart, failedSelection, packageVersion, parseCliArgs, runOptions } from "./cli/cli-run.js";
 import { CONFIG_NAMES, type CliConfig } from "./config/config.js";
 
@@ -156,7 +156,7 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (positionals[0] === "gen") {
-    const config = configPath && existsSync(configPath) ? ((parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig) : undefined;
+    const config = configPath && existsSync(configPath) ? (parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath)) : undefined;
     const configOpenapi = config?.openapi;
     const spec = values.spec ?? (typeof configOpenapi === "object" ? configOpenapi.spec : configOpenapi);
     if (!spec) throw new Error("slicetest gen: no OpenAPI spec. Pass --spec openapi.yaml, or set `openapi` in the config.");
@@ -177,7 +177,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (positionals[0] === "import") {
     const har = positionals[1];
     if (!har) throw new Error("slicetest import: which HAR file? e.g. npx slicetest import session.har");
-    const config = configPath && existsSync(configPath) ? ((parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig) : undefined;
+    const config = configPath && existsSync(configPath) ? (parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath)) : undefined;
     const root = configPath && config ? path.dirname(configPath) : process.cwd();
     const declared = (config?.stubs ?? []).flatMap((s) => (typeof s === "object" && s.upstream ? [s] : []));
     let targets = declared.map((s) => ({ name: s.name, upstream: s.upstream!, file: path.resolve(root, s.recordings ?? `recordings/${s.name}.yaml`) }));
@@ -205,7 +205,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (positionals[0] === "list") {
     const root = configPath && existsSync(configPath) ? path.dirname(configPath) : process.cwd();
     const { listScenarios, formatList } = await import("./cli/list.js");
-    const config = configPath && existsSync(configPath) ? ((parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig) : undefined;
+    const config = configPath && existsSync(configPath) ? (parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath)) : undefined;
     const listed = await listScenarios(root, { filters: positionals.slice(1), name: values.name, tags: values.tag?.join(","), include: config?.include });
     process.stdout.write(values.json ? `${JSON.stringify(listed, null, 2)}\n` : formatList(listed));
     if (listed.errors.length) process.exitCode = 1;
@@ -217,7 +217,7 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (positionals[0] === "record") {
-    const { include: _, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig;
+    const { include: _, ...options } = parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath);
     const { record } = await import("./record/record-cli.js");
     await record(configPath, options, { out: values.out, port: values.port ? Number(values.port) : 0 });
     return;
@@ -227,7 +227,7 @@ export async function main(argv = process.argv.slice(2)) {
 
 /** The scenarios of the config at `configPath`, run through Vitest: what plain `npx slicetest` does. */
 async function runScenarios(configPath: string, values: ReturnType<typeof parseCliArgs>["values"], positionals: string[]) {
-  const { include, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as CliConfig;
+  const { include, ...options } = parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath);
 
   const selection = await failedSelection(path.dirname(configPath), values, positionals);
   if (selection.message) process.stdout.write(`${selection.message}\n`);

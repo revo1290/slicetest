@@ -29,3 +29,8 @@ export function connectionVars(engine: string, url: string, sqlitePath?: string)
 function adoValue(v: string) {
   return /[;'"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
+
+/** A database URL for messages: the password replaced, the rest as given. */
+export function maskPassword(url: string) {
+  return url.replace(/\/\/([^:/@]*):[^@/]*@/, "//$1:***@");
+}

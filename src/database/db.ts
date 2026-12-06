@@ -100,7 +100,9 @@ export class Db {
   static async connect(driver: Driver, url: string, opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[]; seedFiles?: string[] }) {
     const db = new Db(driver, url, opts);
     db.#seeds = await Promise.all((opts.seedFiles ?? []).map(async (file) => {
-      const text = await readFile(file, "utf8");
+      const text = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
+        throw new Error(`slicetest: db.seed: cannot read ${file}: ${e.code === "ENOENT" ? "file not found" : e.message}`);
+      });
       return /\.(ya?ml|json)$/i.test(file) ? seedRows(file, text) : text;
     }));
     return db;
