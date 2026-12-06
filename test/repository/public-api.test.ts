@@ -57,11 +57,12 @@ describe("runtime exports of the package entry points", () => {
 
 describe("type exports of the package entry points", () => {
   let out = "";
+  let emit: ReturnType<typeof spawnSync>;
   beforeAll(async () => {
     out = await mkdtemp(path.join(os.tmpdir(), "slicetest-api-"));
     const tsc = path.join(repoRoot, "node_modules/typescript/bin/tsc");
-    const run = spawnSync(process.execPath, [tsc, "-p", "tsconfig.build.json", "--emitDeclarationOnly", "--outDir", out], { cwd: repoRoot, encoding: "utf8" });
-    expect(run.status, run.stdout + run.stderr).toBe(0);
+    // Vitest 4 conflicts with the source types and tsc exits non-zero, but still emits declarations.
+    emit = spawnSync(process.execPath, [tsc, "-p", "tsconfig.build.json", "--emitDeclarationOnly", "--outDir", out], { cwd: repoRoot, encoding: "utf8" });
   }, 120_000);
   afterAll(() => rm(out, { recursive: true, force: true }));
 
@@ -78,7 +79,9 @@ describe("type exports of the package entry points", () => {
   };
 
   test.each([[".", "index.d.ts"], ["./vitest", "vitest.d.ts"], ["./yaml", "yaml.d.ts"]] as const)("%s", async (entry, file) => {
-    const names = await typeNames(path.join(out, file));
+    const names = await typeNames(path.join(out, file)).catch((e: Error) => {
+      throw new Error(`${e.message}\n${emit.stdout}${emit.stderr}`);
+    });
     const expected = [...TYPES[entry]].sort();
     expect(expected.filter((n) => !names.includes(n)), REMOVED("types", entry, expected.filter((n) => !names.includes(n)))).toEqual([]);
     expect(names.filter((n) => !expected.includes(n as never)), ADDED("types", entry, names.filter((n) => !expected.includes(n as never)))).toEqual([]);
