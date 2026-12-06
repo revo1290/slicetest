@@ -153,7 +153,7 @@ redact:
 
 `openapi.minCoverage` と `grpc.minCoverage` は全件実行に適用されます。対象の呼び出しがゼロなら 0% として扱い、丸め前の割合で判定します。正の閾値を指定した全件実行で仕様を取得できないなど、カバレッジを計算できない場合も失敗します。
 
-各機能の書き方は [英語版 README](README.md) を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。
+各機能の書き方は [英語版 README](README.md) を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。どこまでを公開APIとして互換性を保つか、非推奨の扱いは [docs/stability.md](docs/stability.md)（英語）にあります。
 
 ## TypeScript で書く場合
 

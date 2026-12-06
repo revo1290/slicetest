@@ -37,6 +37,6 @@ Please keep discussions respectful and focused on reproducible behavior or concr
 
 ## Contributing code / コードの貢献
 
-For a substantial change, open an issue first to discuss scope. For development commands, tests and repository conventions, read [AGENTS.md](AGENTS.md). Keep changes focused, update relevant documentation, and include tests for behavior changes. Open a pull request against `main` describing the problem, solution and validation.
+For a substantial change, open an issue first to discuss scope. For development commands, tests and repository conventions, read [AGENTS.md](AGENTS.md). Keep changes focused, update relevant documentation, and include tests for behavior changes. Removing or renaming an export, config key, step kind, CLI flag or MCP tool is a breaking change: see [docs/stability.md](docs/stability.md). Open a pull request against `main` describing the problem, solution and validation.
 
 大きな変更は先にIssueで範囲をご相談ください。開発コマンド、テスト、規約は[AGENTS.md](AGENTS.md)をご確認ください。動作変更にはテストと関連ドキュメントの更新を含め、`main`向けのPRに課題・変更内容・検証結果を記載してください。

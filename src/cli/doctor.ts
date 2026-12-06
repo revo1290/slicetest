@@ -6,7 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import tls from "node:tls";
 import { promisify } from "node:util";
-import { parse } from "yaml";
+import { parseConfigText } from "../config/config-file.js";
 import { seedRows } from "../database/db.js";
 import { resolveOptions, seedFiles, type ResolvedOptions, type SlicetestOptions } from "../config/config.js";
 import { configureContainerRuntime, loadContainers } from "../environment/container-runtime.js";
@@ -130,7 +130,7 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
 
   let opts: ResolvedOptions;
   try {
-    const raw = (parse(await readFile(configPath, "utf8")) ?? {}) as SlicetestOptions & { include?: unknown };
+    const raw = parseConfigText<SlicetestOptions & { include?: unknown }>(await readFile(configPath, "utf8"), configPath);
     delete raw.include;
     opts = resolveOptions(raw, root);
     add("ok", `config ${rel(configPath)}`);
