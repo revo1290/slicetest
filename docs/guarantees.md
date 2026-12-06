@@ -40,7 +40,7 @@ With `grpc: { proto }` (the app's own API) and `stubs: [{ name, grpc: { proto } 
 | | A `.proto` that differs from what the real service runs. The check compares traffic with the files you give it; keep them pinned to the provider's published version. |
 | | Whether the values make sense: a well-formed `customer_id` that doesn't exist. |
 
-The coverage report at the end of the run counts **methods of the app's service** that answered a `grpc.call()` with any status, and lists the statuses seen; `grpc.minCoverage` fails a full run below it. As with OpenAPI coverage, 100% means each method answered once, not that its behaviour was tested. For a stub with a `.proto`, the run lists which of its methods the app called, deprecated ones flagged.
+The coverage report at the end of the run counts **methods of the app's service** that answered a `grpc.call()` with any status, and lists the statuses seen. `grpc.minCoverage` fails a full run below the threshold, including at 0% if no methods answered. A positive threshold also fails the run when coverage cannot be calculated. As with OpenAPI coverage, 100% means each method answered once, not that its behaviour was tested. For a stub with a `.proto`, the run lists which of its methods the app called, deprecated ones flagged.
 
 ## Recording and replay
 
@@ -103,7 +103,7 @@ The report counts **documented responses of your app's spec**: each `METHOD /pat
 | | How many different inputs reached a response, or whether the scenario that produced it asserted anything about it. |
 | | Responses to requests that didn't go through the scenario's `http` client, and undocumented responses (those fail the scenario instead). |
 
-A run filtered by file, `-t`, `--tag` or a shard prints its coverage marked as partial and doesn't enforce `minCoverage`.
+Thresholds are checked against the ratio before rounding, including 0% when an API is documented and no responses were observed. A full `openapi.fromApp` run with a positive threshold fails if the spec cannot be collected. A run filtered by file, `-t`, `--tag` or a shard is exempt from the threshold and reports available coverage as partial.
 
 ## Unexpected stub calls and unused routes
 

@@ -429,7 +429,7 @@ slicetest: OpenAPI coverage (openapi.yaml): 8/9 documented responses (89%)
   POST   /polls/{id}/votes  204 ✓  400 ✓  404 ✓
 ```
 
-To fail the run below a threshold, use `openapi: { spec: "openapi.yaml", minCoverage: 100 }`. It is checked on full runs only: a run filtered by file, `-t`, `--tag` or a shard still prints the coverage it saw, marked as partial, without failing, and doesn't replace what `gen --uncovered` reads.
+To fail a full run below a threshold, use `openapi: { spec: "openapi.yaml", minCoverage: 100 }`. The check uses the coverage ratio before rounding, including 0% when no documented responses were produced. With `fromApp`, a full run with a positive threshold also fails if it cannot collect the spec. A run filtered by file, `-t`, `--tag` or a shard reports available coverage as partial, is exempt from the threshold, and preserves the last full run’s data for `gen --uncovered`.
 
 The example apps in `examples/` run every scenario against `examples/openapi.yaml` with `minCoverage: 100`, and their Slack calls against `examples/slack.openapi.yaml`.
 
@@ -521,7 +521,7 @@ scenario("an order charges billing", async ({ grpc, stub, db }) => {
 - **Chaos** on a gRPC stub takes gRPC statuses: `stub("billing").chaos({ failFirst: 1, statuses: ["UNAVAILABLE"] })`; the default is `UNAVAILABLE`, `INTERNAL` and `UNKNOWN`. `autoReply: true` answers methods no route covers with an empty message (every field at its default).
 - **Hosts and TLS.** A stub with `hosts: [ledger.internal]` answers a gRPC client that dials `ledger.internal:443` over TLS through the proxy settings, with a certificate from the run's authority; the C-core clients (Python's `grpcio`, Ruby, PHP, C++) read it from `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, which is set with the others. Checked with Python's `grpcio`; a client that ignores `https_proxy` goes to the real host.
 - **Recording.** `upstream: "https://billing.example.com"` (or `http://host:port`) on a gRPC stub records and replays as for HTTP: `SLICETEST_RECORD=billing` forwards unanswered calls with their metadata and keeps the status, its message, the reply messages and response metadata in `recordings/billing.yaml`.
-- **Coverage.** The run ends with which methods of the app's service answered a `grpc.call()` and with which statuses, and fails a full run below `grpc.minCoverage`; for each gRPC stub, which of the provider's methods the app called, deprecated ones flagged:
+- **Coverage.** The run ends with which methods of the app's service answered a `grpc.call()` and with which statuses. A full run below `grpc.minCoverage` fails, including at 0% if no methods answered. The check uses the ratio before rounding. A full run with a positive threshold also fails if its coverage cannot be calculated. For each gRPC stub, the report lists the provider methods the app called and flags deprecated ones.
 
 ```
 slicetest: gRPC coverage (protos/orders/v1/orders.proto): 2/4 methods (50%)

@@ -57,8 +57,11 @@ export default async function setup(project: TestProject) {
     try {
       await database?.teardown();
     } finally {
-      if (coverageDir) await reportCoverage(opts, coverageDir, await partialRun(project));
-      if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, await partialRun(project));
+      if (coverageDir || grpcCoverageDir) {
+        const partial = await partialRun(project);
+        if (coverageDir) await reportCoverage(opts, coverageDir, partial);
+        if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, partial);
+      }
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
@@ -111,30 +114,58 @@ async function partialRun(project: TestProject): Promise<string | undefined> {
   return undefined;
 }
 
+async function readCoverageHits(dir: string) {
+  const hits = new Set<string>();
+  for (const file of await readdir(dir)) {
+    for (const key of JSON.parse(await readFile(path.join(dir, file), "utf8")) as string[]) hits.add(key);
+  }
+  return hits;
+}
+
+function failCoverage(kind: "OpenAPI" | "gRPC", message: string, file?: string) {
+  // Throwing from teardown is reported as a crash by Vitest.
+  console.error(`slicetest: ${message}\n`);
+  if (onGitHub() && file) console.log(annotation("error", message, { file: repoPath(file), title: `slicetest: ${kind} coverage` }));
+  process.exitCode = 1;
+}
+
+function coverageShortfall(report: { covered: number; total: number; percent: number }, min?: number) {
+  const actual = report.total ? (report.covered * 100) / report.total : 100;
+  if (min === undefined || actual >= min) return undefined;
+  return report.percent < min ? `${report.percent}%` : `${report.covered}/${report.total}`;
+}
+
 async function reportCoverage(opts: ResolvedOptions, dir: string, partial?: string) {
+  const { app, fromApp, minCoverage } = opts.openapi;
+  const file = app ? path.resolve(opts.root, app) : undefined;
   try {
-    const hits = new Set<string>();
-    for (const file of await readdir(dir)) {
-      for (const key of JSON.parse(await readFile(path.join(dir, file), "utf8")) as string[]) hits.add(key);
+    const hits = await readCoverageHits(dir);
+    let spec: OpenApiSpec;
+    if (fromApp) {
+      const label = `GET ${fromApp}`;
+      const text = await readFile(appSpecFile(dir), "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+      if (text === undefined) {
+        if (!partial && minCoverage) failCoverage("OpenAPI", `couldn't check openapi.minCoverage (${minCoverage}%): no spec was collected from ${label}`);
+        return;
+      }
+      spec = OpenApiSpec.parse(text, label);
+    } else {
+      spec = await OpenApiSpec.load(file!, app);
     }
-    // No scenario ran (e.g. everything filtered out): nothing to report.
-    if (hits.size === 0) return;
-    // Workers publish the fetched spec beside the coverage directory, which contains only response hits.
-    const spec = opts.openapi.fromApp ? await OpenApiSpec.load(appSpecFile(dir), `GET ${opts.openapi.fromApp}`) : await OpenApiSpec.load(path.resolve(opts.root, opts.openapi.app!), opts.openapi.app);
     const report = formatCoverage(spec, hits);
     // For `slicetest gen --uncovered`.
     const cache = coverageCacheFile(opts.root);
     if (!partial) await mkdir(path.dirname(cache), { recursive: true }).then(() => writeFile(cache, JSON.stringify([...hits]))).catch(() => {});
     console.log(`\n${report.text}${partial ? `\n(partial run: ${partial}; openapi.minCoverage is checked on full runs)` : ""}\n`);
     await appendSummary(report.markdown);
-    const min = opts.openapi.minCoverage;
-    if (min !== undefined && report.percent < min && !partial) {
-      // Not thrown: Vitest reports teardown errors as a crash. The failing exit code is what CI needs.
-      const message = `OpenAPI coverage ${report.percent}% is below openapi.minCoverage (${min}%)`;
-      console.error(`slicetest: ${message}\n`);
-      if (onGitHub() && opts.openapi.app) console.log(annotation("error", message, { file: repoPath(path.resolve(opts.root, opts.openapi.app)), title: "slicetest: OpenAPI coverage" }));
-      process.exitCode = 1;
-    }
+    const shortfall = coverageShortfall(report, minCoverage);
+    if (!partial && shortfall) failCoverage("OpenAPI", `OpenAPI coverage ${shortfall} is below openapi.minCoverage (${minCoverage}%)`, file);
+  } catch (e) {
+    if (partial || !minCoverage) throw e;
+    failCoverage("OpenAPI", `couldn't check openapi.minCoverage (${minCoverage}%): ${(e as Error).message}`, file);
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(appSpecFile(dir), { force: true });
@@ -142,26 +173,18 @@ async function reportCoverage(opts: ResolvedOptions, dir: string, partial?: stri
 }
 
 async function reportGrpcCoverage(opts: ResolvedOptions, dir: string, partial?: string) {
+  const { proto, include, minCoverage } = opts.grpc.app!;
+  const file = path.resolve(opts.root, proto[0]!);
   try {
-    const hits = new Set<string>();
-    for (const file of await readdir(dir)) {
-      for (const key of JSON.parse(await readFile(path.join(dir, file), "utf8")) as string[]) hits.add(key);
-    }
-    if (hits.size === 0) return;
-    const app = opts.grpc.app!;
-    const report = formatGrpcCoverage(await ProtoSchema.load(app.proto, app.include, opts.root, "grpc.proto"), hits);
+    const hits = await readCoverageHits(dir);
+    const report = formatGrpcCoverage(await ProtoSchema.load(proto, include, opts.root, "grpc.proto"), hits);
     console.log(`\n${report.text}${partial ? `\n(partial run: ${partial}; grpc.minCoverage is checked on full runs)` : ""}\n`);
     await appendSummary(report.markdown);
-    const min = app.minCoverage;
-    if (min !== undefined && report.percent < min && !partial) {
-      // Not thrown: Vitest reports teardown errors as a crash. The failing exit code is what CI needs.
-      const message = `gRPC coverage ${report.percent}% is below grpc.minCoverage (${min}%)`;
-      console.error(`slicetest: ${message}\n`);
-      if (onGitHub()) console.log(annotation("error", message, { file: repoPath(path.resolve(opts.root, app.proto[0]!)), title: "slicetest: gRPC coverage" }));
-      process.exitCode = 1;
-    }
+    const shortfall = coverageShortfall(report, minCoverage);
+    if (!partial && shortfall) failCoverage("gRPC", `gRPC coverage ${shortfall} is below grpc.minCoverage (${minCoverage}%)`, file);
   } catch (e) {
-    console.error(`slicetest: couldn't report gRPC coverage: ${(e as Error).message}`);
+    if (!partial && minCoverage) failCoverage("gRPC", `couldn't check grpc.minCoverage (${minCoverage}%): ${(e as Error).message}`, file);
+    else console.error(`slicetest: couldn't report gRPC coverage: ${(e as Error).message}`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
