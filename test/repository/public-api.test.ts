@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { parseCliArgs } from "../../src/cli/cli-run.js";
+import { OPTIONS, parseCliArgs } from "../../src/cli/cli-run.js";
 import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, NETWORK_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../../src/config/config.js";
 import { STEP_KINDS } from "../../src/scenario-yaml/step.js";
 import { TOOLS } from "../../src/session/mcp.js";
@@ -94,6 +94,13 @@ test("the package's exports map keeps its three entry points", async () => {
   expect(manifest.bin).toEqual({ slicetest: "dist/cli.js" });
 });
 
+test("the CLI's flags are the pinned ones: none removed, none added unlisted", () => {
+  const actual = Object.entries(OPTIONS).flatMap(([name, o]) => [`--${name}`, ...("short" in o ? [`-${o.short}`] : [])]).sort();
+  const expected = [...CLI_FLAGS].sort();
+  expect(expected.filter((f) => !actual.includes(f)), "CLI flags no longer accepted (docs/stability.md)").toEqual([]);
+  expect(actual.filter((f) => !expected.includes(f as never)), "CLI flags added: list them in test/repository/public-api.test.ts, with a CHANGELOG line").toEqual([]);
+});
+
 test.each(CLI_FLAGS)("the CLI still accepts %s", (flag) => {
   const argv = BOOLEAN_FLAGS.has(flag) ? [flag] : [flag, "x"];
   expect(() => parseCliArgs(argv)).not.toThrow();
@@ -102,7 +109,8 @@ test.each(CLI_FLAGS)("the CLI still accepts %s", (flag) => {
 // A key a config or scenario file stops accepting turns a project's passing suite into a startup error.
 const CONFIG_KEYS = {
   top: ["app", "auth", "containers", "db", "grpc", "http", "include", "mail", "network", "offline", "openapi", "redact", "services", "strictStubs", "stubs", "timeout", "workers"],
-  app: ["build", "command", "cwd", "env", "idle", "ready", "readyTimeout", "reset", "restart", "scope"],
+  // baseEnv is set by slicetest itself, but config.ts accepts it, so it is pinned with the rest.
+  app: ["baseEnv", "build", "command", "cwd", "env", "idle", "ready", "readyTimeout", "reset", "restart", "scope"],
   db: ["engine", "ignoreChanges", "image", "keep", "migrate", "neon", "queries", "reuse", "schemas", "seed", "server", "url"],
   stub: ["autoReply", "grpc", "hosts", "name", "openapi", "recordings", "upstream"],
   container: ["command", "env", "image", "port", "ready", "reset"],
@@ -120,18 +128,24 @@ test.each([
   ["stub grpc", PROTO_KEYS, CONFIG_KEYS.proto],
   ["grpc", GRPC_KEYS, CONFIG_KEYS.grpc],
   ["network", NETWORK_KEYS, CONFIG_KEYS.network],
-] as const)("the %s config keys still include every key it accepted", (_, actual, pinned) => {
-  const missing = pinned.filter((k) => !(actual as readonly string[]).includes(k));
+] as const)("the %s config keys are the pinned ones: none removed, none added unlisted", (_, actual, pinned) => {
+  const have = actual as readonly string[];
+  const missing = pinned.filter((k) => !have.includes(k));
   expect(missing, `config keys no longer accepted: ${missing.join(", ")}. Removing one is a breaking change (docs/stability.md).`).toEqual([]);
+  const added = have.filter((k) => !(pinned as readonly string[]).includes(k));
+  expect(added, `config keys added: ${added.join(", ")}. List them here, in schema/config.schema.json, the README and the CHANGELOG.`).toEqual([]);
 });
 
-test("every YAML step kind is still accepted", () => {
+test("the YAML step kinds are the pinned ones: none removed, none added unlisted", () => {
   const pinned = ["changes", "chaos", "checkpoint", "db", "grpc", "insert", "log", "mail", "make", "order", "received", "request", "set", "snapshot", "sql", "stub", "submit", "use"];
-  const missing = pinned.filter((k) => !(STEP_KINDS as readonly string[]).includes(k));
+  const have = STEP_KINDS as readonly string[];
+  const missing = pinned.filter((k) => !have.includes(k));
   expect(missing, `step kinds no longer accepted: ${missing.join(", ")}. Removing one is a breaking change (docs/stability.md).`).toEqual([]);
+  const added = have.filter((k) => !pinned.includes(k));
+  expect(added, `step kinds added: ${added.join(", ")}. List them here, in schema/scenario.schema.json, the README and the CHANGELOG.`).toEqual([]);
 });
 
-test("the MCP tools keep their names, arguments and required arguments", () => {
+test("the MCP tools are the pinned ones, with the pinned arguments", () => {
   const pinned: Record<string, { args: string[]; required: string[] }> = {
     session_start: { args: [], required: [] },
     session_request: { args: ["auth", "body", "form", "format", "headers", "json", "method", "path"], required: ["method", "path"] },
@@ -143,11 +157,13 @@ test("the MCP tools keep their names, arguments and required arguments", () => {
     session_status: { args: [], required: [] },
     session_stop: { args: [], required: [] },
   };
+  expect(TOOLS.map((t) => t.name).filter((n) => !(n in pinned)), "MCP tools added: list them here, with a CHANGELOG line").toEqual([]);
   for (const [name, { args, required }] of Object.entries(pinned)) {
     const tool = TOOLS.find((t) => t.name === name);
     expect(tool, `MCP tool ${name} is gone: agents that call it break (docs/stability.md)`).toBeDefined();
     const have = Object.keys(tool!.inputSchema.properties);
     expect(args.filter((a) => !have.includes(a)), `${name} lost arguments`).toEqual([]);
+    expect(have.filter((a) => !args.includes(a)), `${name} has new arguments: list them here, with a CHANGELOG line`).toEqual([]);
     // A newly required argument breaks callers that don't send it.
     expect((tool!.inputSchema.required ?? []).filter((a) => !required.includes(a)), `${name} has newly required arguments`).toEqual([]);
   }

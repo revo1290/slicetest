@@ -30,7 +30,7 @@ function adoValue(v: string) {
   return /[;'"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
-/** A database URL for messages: the password replaced, the rest as given. */
+// pg takes everything up to the last @ before the query as the password, so a password with a bare @ or / must not end the mask early.
 export function maskPassword(url: string) {
-  return url.replace(/\/\/([^:/@]*):[^@/]*@/, "//$1:***@");
+  return url.replace(/\/\/([^:/@?#]*):[^?#]*@/, "//$1:***@").replace(/([?&](?:password|pass|pwd|sslpassword)=)[^&#]*/gi, "$1***");
 }

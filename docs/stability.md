@@ -9,11 +9,11 @@ Changing one of these without saying so in [CHANGELOG.md](../CHANGELOG.md) is a 
 | Public | Where it is pinned |
 |---|---|
 | The values and types exported from `slicetest`, `slicetest/vitest` and `slicetest/yaml`, and the `exports` and `bin` entries of `package.json` | `test/repository/public-api.test.ts` compares the exports with a list, and `test/repository/package-types.test.ts` resolves the declarations without the optional peers |
-| The keys of `slicetest.config.yaml` / `slicetest()` options, and `schema/config.schema.json` | `public-api.test.ts` pins the keys; `config-schema.test.ts` keeps the schema and `config.ts` in step |
+| The keys of `slicetest.config.yaml` / `slicetest()` options (the top level and the app, db, stub, container, grpc and network sections), and `schema/config.schema.json` | `public-api.test.ts` pins those keys; `config-schema.test.ts` keeps the schema and `config.ts` in step |
 | The step kinds and keys of `*.scenario.yaml`, and `schema/scenario.schema.json` | `public-api.test.ts` pins the step kinds; `schema-parity.test.ts` and `step-validation.test.ts` pin the keys and messages |
-| The CLI's commands and flags, and its exit codes (`0` ok, `1` a failed run, check or command) | `public-api.test.ts` pins the flags; tests such as `test/integration/coverage-gates.test.ts` pin the codes |
+| The CLI's flags, its subcommands (`init`, `doctor`, `gen`, `list`, `import`, `record`, `session`, `mcp`) and its exit codes (`0` ok, `1` a failed run, check or command) | `public-api.test.ts` pins the flags; tests such as `test/integration/coverage-gates.test.ts` pin the codes; the subcommands are not pinned by a list |
 | The names, arguments and required arguments of the MCP tools (`session_start`, `session_request`, …) | `public-api.test.ts` |
-| The matchers and the `{{…}}` placeholders (`{{app.port}}`, `{{db.url}}`, `{{stub.<name>}}`, …) | the matcher and interpolation tests |
+| The matchers and the `{{…}}` placeholders (`{{app.port}}`, `{{db.url}}`, `{{stub.<name>}}`, …) | not pinned by a list; `test/unit/interpolate.test.ts` covers the placeholder syntax |
 
 ## What is not
 
@@ -39,7 +39,16 @@ A public name is not removed in the minor version that deprecates it. The deprec
 
 ## Adding to the public surface
 
-A new export, config key, step kind, flag or MCP tool makes `public-api.test.ts` fail until it is added to the list there, which is the reminder to also update the schema, the README and the changelog. A removal fails the same test with a message pointing here.
+A new export, type, config key, step kind, CLI flag or MCP tool (or a new argument of one) makes `public-api.test.ts` fail until it is added to the list there. That is the reminder to also update the schema, the README and the changelog. A removal fails the same test with a message pointing here.
+
+## What the guard does not catch
+
+`public-api.test.ts` compares names. It does not catch:
+
+- A changed shape: a type that gained a required property, a function whose parameters changed, a config value that now takes other values.
+- Nested config keys such as `db.migrate.*`, `app.ready.*`, `redact.*` and the keys of `openapi`, and the keys inside a step. The schema tests (`config-schema.test.ts`, `schema-parity.test.ts`) keep those in step with the code, but nothing pins them against removal.
+- A subcommand that is removed, or the flags a `session` subcommand takes.
+- A behavior change behind an unchanged name. Only the changelog, and review of it, covers that.
 
 ## When something does break
 

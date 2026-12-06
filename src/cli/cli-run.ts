@@ -42,7 +42,7 @@ export function runOptions(flags: RunFlags, cwd = process.cwd()) {
   };
 }
 
-const OPTIONS = {
+export const OPTIONS = {
   config: { type: "string", short: "c" },
   watch: { type: "boolean", short: "w" },
   name: { type: "string", short: "t" },

@@ -156,7 +156,7 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (positionals[0] === "gen") {
-    const config = configPath && existsSync(configPath) ? (parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath)) : undefined;
+    const config = configPath && existsSync(configPath) ? parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath) : undefined;
     const configOpenapi = config?.openapi;
     const spec = values.spec ?? (typeof configOpenapi === "object" ? configOpenapi.spec : configOpenapi);
     if (!spec) throw new Error("slicetest gen: no OpenAPI spec. Pass --spec openapi.yaml, or set `openapi` in the config.");
@@ -177,7 +177,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (positionals[0] === "import") {
     const har = positionals[1];
     if (!har) throw new Error("slicetest import: which HAR file? e.g. npx slicetest import session.har");
-    const config = configPath && existsSync(configPath) ? (parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath)) : undefined;
+    const config = configPath && existsSync(configPath) ? parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath) : undefined;
     const root = configPath && config ? path.dirname(configPath) : process.cwd();
     const declared = (config?.stubs ?? []).flatMap((s) => (typeof s === "object" && s.upstream ? [s] : []));
     let targets = declared.map((s) => ({ name: s.name, upstream: s.upstream!, file: path.resolve(root, s.recordings ?? `recordings/${s.name}.yaml`) }));
@@ -205,7 +205,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (positionals[0] === "list") {
     const root = configPath && existsSync(configPath) ? path.dirname(configPath) : process.cwd();
     const { listScenarios, formatList } = await import("./cli/list.js");
-    const config = configPath && existsSync(configPath) ? (parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath)) : undefined;
+    const config = configPath && existsSync(configPath) ? parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath) : undefined;
     const listed = await listScenarios(root, { filters: positionals.slice(1), name: values.name, tags: values.tag?.join(","), include: config?.include });
     process.stdout.write(values.json ? `${JSON.stringify(listed, null, 2)}\n` : formatList(listed));
     if (listed.errors.length) process.exitCode = 1;
