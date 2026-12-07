@@ -1,0 +1,907 @@
+// Exports
+
+// App
+class App {
+    #private;
+    readonly port: number;
+    readonly label: string;
+    readonly url: string;
+    private constructor();
+    static start(opts: ProcessOptions, root: string, vars: Record<string, string>, key?: string, fixedPort?: number): Promise<App>;
+    get exited(): Exit | undefined;
+    settle(ms?: number): Promise<Exit | undefined>;
+    logs(since?: number): string;
+    mark(): number;
+    scenarioLogs(): string;
+    beginScenario(): number;
+    waitForLog(pattern: string | RegExp, timeout?: number): Promise<string>;
+    stop(): Promise<void>;
+    killNow(): void;
+}
+
+// AuthOptions
+interface AuthOptions {
+    audience?: string;
+    claims?: Record<string, unknown>;
+}
+
+// Changes
+type Changes = Record<string, TableChanges>;
+
+// ChangesOptions
+interface ChangesOptions {
+    ignore?: string[];
+}
+
+// ChaosOptions
+interface ChaosOptions {
+    failFirst?: number;
+    errorRate?: number;
+    statuses?: number[];
+    networkErrorRate?: number;
+    latency?: number | [number, number];
+    seed?: number;
+}
+
+// ContainerOptions
+interface ContainerOptions {
+    image: string;
+    port: number;
+    env?: Record<string, string>;
+    command?: string[];
+    ready?: {
+        log: string;
+    };
+    reset?: string[];
+}
+
+// Db
+class Db {
+    #private;
+    readonly url: string;
+    private readonly opts;
+    private constructor();
+    static connect(driver: Driver, url: string, opts: {
+        schemas: string[];
+        keep: string[];
+        ignoreChanges?: string[];
+        seedFiles?: string[];
+    }): Promise<Db>;
+    query<T extends Row = Row>(sql: string, params?: unknown[]): Promise<T[]>;
+    readOnly<T extends Row = Row>(sql: string): Promise<T[]>;
+    rows<T extends Row = Row>(table: string, where?: Where, opts?: RowsOptions): Promise<T[]>;
+    one<T extends Row = Row>(table: string, where?: Where): Promise<T>;
+    sql<T extends Row = Row>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T[]>;
+    count(table: string, where?: Where): Promise<number>;
+    insert<T extends Row = Row>(table: string, rows: Row | Row[]): Promise<T[]>;
+    make<T extends Row = Row>(table: string, overrides?: Row): Promise<T>;
+    makeMany<T extends Row = Row>(table: string, count: number, overrides?: Row | ((i: number) => Row)): Promise<T[]>;
+    attachQueryLog(log: QueryLog): void;
+    queries(fn?: () => unknown): Promise<QueryList>;
+    reset(): Promise<void>;
+    changes(opts?: ChangesOptions): Promise<Changes>;
+    checkpoint(): Promise<void>;
+    changesSinceStart(): Promise<Changes>;
+    close(): Promise<void>;
+}
+
+// Dependency
+class Dependency {
+    readonly name: string;
+    private readonly container;
+    private readonly opts;
+    private constructor();
+    static start(name: string, opts: ContainerOptions): Promise<Dependency>;
+    get host(): string;
+    get port(): number;
+    get address(): string;
+    exec(command: string[]): Promise<string>;
+    reset(): Promise<void>;
+    stop(): Promise<void>;
+    removeNow(): void;
+}
+
+// GraphQLCall
+interface GraphQLCall {
+    operation?: string;
+    type: "query" | "mutation" | "subscription";
+    query: string;
+    variables: Record<string, unknown>;
+}
+
+// GraphQLRouteBuilder
+interface GraphQLRouteBuilder extends RouteBuilder {
+    times(n: number): GraphQLRouteBuilder;
+    once(): GraphQLRouteBuilder;
+    delay(ms: number): GraphQLRouteBuilder;
+    optional(): GraphQLRouteBuilder;
+    data(data: (call: RecordedCall) => unknown): Stub;
+    data(data: unknown): Stub;
+    errors(errors: (string | {
+        message: string;
+        [k: string]: unknown;
+    })[], data?: unknown): Stub;
+}
+
+// GrpcAnswer
+interface GrpcAnswer {
+    message?: unknown;
+    stream?: unknown[];
+    fail?: GrpcStatus | {
+        status: GrpcStatus;
+        message?: string;
+    };
+    metadata?: Record<string, string>;
+    trailers?: Record<string, string>;
+    interval?: number;
+}
+
+// GrpcAppOptions
+interface GrpcAppOptions extends ProtoOptions {
+    separatePort?: boolean;
+    minCoverage?: number;
+}
+
+// GrpcCall
+interface GrpcCall {
+    method: string;
+    messages: unknown[];
+    metadata: Record<string, string>;
+    status?: string;
+    statusMessage?: string;
+    replies?: unknown[];
+    serverStreaming?: boolean;
+    problems: string[];
+    replyProblems: string[];
+}
+
+// GrpcCallOptions
+interface GrpcCallOptions {
+    metadata?: Record<string, string>;
+    timeout?: number;
+}
+
+// GrpcChaosOptions
+interface GrpcChaosOptions extends Omit<ChaosOptions, "statuses"> {
+    statuses?: GrpcStatus[];
+}
+
+// GrpcClient
+class GrpcClient {
+    #private;
+    address: string;
+    readonly proto: ProtoSchema;
+    readonly calls: GrpcResponse[];
+    constructor(
+    address: string, proto: ProtoSchema);
+    onResponse(fn: (res: GrpcResponse) => void): void;
+    call(method: string, message?: unknown, opts?: GrpcCallOptions): Promise<GrpcResponse>;
+    reset(): void;
+    close(): void;
+}
+
+// GrpcMatchOptions
+interface GrpcMatchOptions {
+    json?: unknown;
+    metadata?: Record<string, Matcher>;
+}
+
+// GrpcResponder
+type GrpcResponder = GrpcAnswer | ((call: RecordedCall) => GrpcAnswer | Promise<GrpcAnswer>);
+
+// GrpcResponse
+interface GrpcResponse {
+    method: string;
+    request: unknown;
+    status: string;
+    code: number;
+    statusMessage: string;
+    message?: any;
+    messages: any[];
+    metadata: Record<string, string>;
+    trailers: Record<string, string>;
+    durationMs: number;
+    problems: string[];
+}
+
+// GrpcRouteBuilder
+interface GrpcRouteBuilder {
+    times(n: number): GrpcRouteBuilder;
+    once(): GrpcRouteBuilder;
+    delay(ms: number): GrpcRouteBuilder;
+    optional(): GrpcRouteBuilder;
+    reply(message: (call: RecordedCall) => unknown, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
+    reply(message: unknown, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
+    stream(messages: unknown[] | ((call: RecordedCall) => unknown[] | Promise<unknown[]>), opts?: Omit<GrpcAnswer, "message" | "stream">): Stub;
+    fail(status: GrpcStatus, message?: string, opts?: Pick<GrpcAnswer, "metadata" | "trailers">): Stub;
+    answer(answer: GrpcResponder): Stub;
+    replySequence(answers: GrpcAnswer[]): Stub;
+    networkError(): Stub;
+}
+
+// GrpcStatus
+type GrpcStatus = GrpcStatusName | number;
+
+// GrpcStatusName
+type GrpcStatusName = keyof typeof GRPC_STATUS;
+
+// HmacScheme
+interface HmacScheme {
+    header: string;
+    algorithm?: string;
+    encoding?: "hex" | "base64";
+    prefix?: string;
+}
+
+// HttpClient
+class HttpClient {
+    #private;
+    readonly baseUrl: string;
+    private readonly defaults;
+    constructor(baseUrl: string, defaults?: RequestOptions, session?: Session);
+    with(opts: RequestOptions): HttpClient;
+    form(fields: Record<string, unknown>): URLSearchParams;
+    get(path: string, opts?: RequestOptions): Promise<HttpResponse>;
+    head(path: string, opts?: RequestOptions): Promise<HttpResponse>;
+    delete(path: string, opts?: RequestOptions): Promise<HttpResponse>;
+    post(path: string, body?: unknown, opts?: RequestOptions): Promise<HttpResponse>;
+    put(path: string, body?: unknown, opts?: RequestOptions): Promise<HttpResponse>;
+    patch(path: string, body?: unknown, opts?: RequestOptions): Promise<HttpResponse>;
+    submit(page: HttpResponse, opts?: SubmitOptions & RequestOptions): Promise<HttpResponse>;
+    webhook(path: string, payload: unknown, opts: WebhookOptions): Promise<HttpResponse>;
+    graphql(query: string, variables?: Record<string, unknown>, opts?: RequestOptions & {
+        path?: string;
+        operationName?: string;
+    }): Promise<HttpResponse>;
+    concurrently(n: number, send: (i: number) => Promise<HttpResponse>): Promise<HttpResponse[]>;
+    request(method: string, path: string, body?: unknown, options?: RequestOptions): Promise<HttpResponse>;
+    onResponse(fn: (res: HttpResponse) => void): void;
+    intercept(host: string, stubUrl: string): void;
+    get cookies(): Map<string, string>;
+    clearCookies(): void;
+    get history(): readonly HttpResponse[];
+    get requests(): readonly HttpResponse[];
+    reset(): void;
+}
+
+// HttpResponse
+interface HttpResponse {
+    method: string;
+    url: string;
+    status: number;
+    headers: Headers;
+    text: string;
+    json: any;
+    durationMs: number;
+    events?: ServerEvent[];
+}
+
+// Issuer
+class Issuer {
+    #private;
+    private readonly server;
+    readonly url: string;
+    private readonly opts;
+    private constructor();
+    static start(opts?: AuthOptions): Promise<Issuer>;
+    get audience(): string;
+    get publicKeyPem(): string;
+    get jwks(): {
+        keys: Record<string, unknown>[];
+    };
+    get jwksUrl(): string;
+    token(claims?: Record<string, unknown>, opts?: TokenOptions): string;
+    header(claims?: Record<string, unknown>, opts?: TokenOptions): {
+        authorization: string;
+    };
+    rotate(): void;
+    reset(): void;
+    close(): Promise<void>;
+}
+
+// Mail
+interface Mail {
+    from: string;
+    to: string[];
+    subject: string;
+    text: string;
+    html?: string;
+    headers: Record<string, string>;
+    links: string[];
+    raw: string;
+}
+
+// Mailbox
+class Mailbox {
+    #private;
+    private readonly server;
+    private constructor();
+    static start(): Promise<Mailbox>;
+    get host(): string;
+    get port(): number;
+    get url(): string;
+    messages(filter?: MailFilter): Mail[];
+    last(filter?: MailFilter): Mail | undefined;
+    waitFor(filter?: MailFilter, { within: wanted }?: {
+        within?: number | undefined;
+    }): Promise<Mail>;
+    describe(): string;
+    reset(): void;
+    close(): Promise<void>;
+}
+
+// MailFilter
+interface MailFilter {
+    to?: string | RegExp;
+    from?: string | RegExp;
+    subject?: string | RegExp;
+    text?: string | RegExp;
+    html?: string | RegExp;
+}
+
+// mask
+function mask<T>(value: T, opts?: MaskOptions): T;
+
+// MaskOptions
+interface MaskOptions {
+    keys?: string[];
+    patterns?: RegExp[];
+}
+
+// MatchOptions
+interface MatchOptions {
+    query?: Record<string, Matcher | Matcher[]>;
+    headers?: Record<string, Matcher>;
+    json?: unknown;
+    form?: Record<string, unknown>;
+    body?: Matcher;
+    graphql?: {
+        operation?: string | RegExp;
+        variables?: unknown;
+    };
+}
+
+// normalizeSql
+function normalizeSql(sql: string): string;
+
+// OrderedCall
+type OrderedCall = [stub: string, method: string, path: string | RegExp, match?: MatchOptions] | [stub: string, grpcMethod: string, match?: GrpcMatchOptions];
+
+// ProtoOptions
+interface ProtoOptions {
+    proto: string | string[];
+    include?: string[];
+}
+
+// Query
+interface Query {
+    sql: string;
+    at: number;
+}
+
+// QueryList
+class QueryList extends Array<Query> {
+    shapes(): {
+        sql: string;
+        count: number;
+    }[];
+    withoutTransactions(): QueryList;
+    repeated(min?: number): {
+        sql: string;
+        count: number;
+    }[];
+}
+
+// RecordedCall
+interface RecordedCall {
+    method: string;
+    path: string;
+    query: URLSearchParams;
+    headers: http.IncomingHttpHeaders;
+    body: string;
+    json: any;
+    form?: Record<string, unknown>;
+    params: Record<string, string>;
+    matched: boolean;
+    response?: {
+        status: number;
+        headers: Record<string, string>;
+        body: string;
+    };
+    fallback?: boolean;
+    fault?: string;
+    graphql?: GraphQLCall;
+    grpc?: GrpcCall;
+}
+
+// RequestOptions
+interface RequestOptions {
+    headers?: Record<string, string>;
+    query?: Record<string, QueryValue | null | (QueryValue | null)[] | undefined>;
+    follow?: boolean;
+    timeout?: number;
+}
+
+// Responder
+type Responder = StubResponse | ((call: RecordedCall) => StubResponse | Promise<StubResponse>);
+
+// RouteBuilder
+interface RouteBuilder {
+    times(n: number): RouteBuilder;
+    once(): RouteBuilder;
+    delay(ms: number): RouteBuilder;
+    optional(): RouteBuilder;
+    reply(status: number, body?: unknown, headers?: Record<string, string>): Stub;
+    reply(response: Responder): Stub;
+    replySequence(responses: StubResponse[]): Stub;
+    networkError(): Stub;
+}
+
+// Row
+interface Row {
+    [column: string]: unknown;
+}
+
+// RowsOptions
+interface RowsOptions {
+    orderBy?: string | string[];
+    limit?: number;
+}
+
+// scenario
+const scenario: ((name: string, body: Body, options?: number | ScenarioOptions) => void) & {
+    only: (name: string, body: Body, options?: number | ScenarioOptions) => void;
+    skip: (name: string, body: Body, options?: number | ScenarioOptions) => void;
+    todo: (name: string) => void;
+    skipIf: (condition: unknown) => (name: string, body: Body, options?: number | ScenarioOptions) => void;
+    runIf: (condition: unknown) => (name: string, body: Body, options?: number | ScenarioOptions) => void;
+    each<T>(rows: readonly T[]): (name: string, body: (row: T, ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => void;
+};
+
+// ScenarioContext
+interface ScenarioContext {
+    http: HttpClient;
+    db: Db;
+    stub: (name: string) => Stub;
+    app: App;
+    service: (name: string) => App;
+    container: (name: string) => Dependency;
+    trace: (opts?: MaskOptions) => Promise<Trace>;
+    diagram: () => Promise<string>;
+    mail: Mailbox;
+    auth: Issuer;
+    grpc: GrpcClient;
+}
+
+// ScenarioOptions
+interface ScenarioOptions {
+    timeout?: number;
+    tags?: string[];
+}
+
+// ServerSentEvent
+type ServerSentEvent = [event: string, data: unknown] | {
+    event?: string;
+    data: unknown;
+    id?: string;
+};
+
+// signWebhook
+function signWebhook(body: string, opts: WebhookOptions): Record<string, string>;
+
+// SlicetestOptions
+interface SlicetestOptions {
+    app: AppOptions;
+    db?: DbOptions | false;
+    stubs?: (string | StubOptions)[];
+    openapi?: string | {
+        spec?: string;
+        fromApp?: string;
+        minCoverage?: number;
+    };
+    http?: RequestOptions;
+    grpc?: GrpcAppOptions;
+    services?: Record<string, ServiceOptions>;
+    containers?: Record<string, ContainerOptions>;
+    mail?: boolean;
+    offline?: boolean;
+    redact?: false | RedactOptions;
+    network?: NetworkOptions;
+    strictStubs?: boolean;
+    workers?: number;
+    timeout?: number;
+    auth?: boolean | AuthOptions;
+}
+
+// sse
+function sse(events: ServerSentEvent[], init?: Omit<StubResponse, "body">): StubResponse;
+
+// Stub
+class Stub {
+    #private;
+    readonly name: string;
+    readonly proto?: ProtoSchema | undefined;
+    url: string;
+    private constructor();
+    attach(socket: import("node:net").Socket): void;
+    get port(): number;
+    static start(name: string, opts?: {
+        proto?: ProtoSchema;
+    }): Promise<Stub>;
+    on(method: string, path: string | RegExp, match?: MatchOptions): RouteBuilder;
+    graphql(operation: string | RegExp, match?: Omit<MatchOptions, "graphql"> & {
+        variables?: unknown;
+        path?: string | RegExp;
+    }): GraphQLRouteBuilder;
+    grpc(method: string, match?: GrpcMatchOptions): GrpcRouteBuilder;
+    chaos(opts: ChaosOptions | GrpcChaosOptions): this;
+    faults(): RecordedCall[];
+    describeChaos(): string | undefined;
+    calls(method?: string, fullPath?: string | RegExp, fullMatch?: MatchOptions): RecordedCall[];
+    calls(grpcMethod: string, match?: GrpcMatchOptions): RecordedCall[];
+    handlerErrors(): {
+        call: RecordedCall;
+        error: unknown;
+    }[];
+    unmatched(): RecordedCall[];
+    unusedRoutes(): string[];
+    describeRoutes(): string[];
+    explain(call: RecordedCall): string | undefined;
+    reset(): void;
+    fallback(respond: ((call: RecordedCall) => StubResponse | undefined | Promise<StubResponse | undefined>) | undefined, hint?: string): this;
+    grpcFallback(respond: ((call: RecordedCall, method: GrpcMethod) => GrpcAnswer | undefined | Promise<GrpcAnswer | undefined>) | undefined, hint?: string): this;
+    close(): Promise<void>;
+}
+
+// StubResponse
+interface StubResponse {
+    status?: number;
+    headers?: Record<string, string>;
+    body?: unknown;
+}
+
+// SubmitOptions
+interface SubmitOptions {
+    button?: string;
+    form?: string | number;
+    fields?: Record<string, string | number | boolean | (string | number)[] | Blob>;
+}
+
+// TableChanges
+interface TableChanges<T extends Row = Row> {
+    inserted: T[];
+    updated: {
+        key: Row;
+        before: T;
+        after: T;
+        changed: string[];
+    }[];
+    deleted: T[];
+}
+
+// TokenOptions
+interface TokenOptions {
+    expiresIn?: number;
+    expired?: boolean;
+    wrongKey?: boolean;
+    audience?: string | string[];
+    issuer?: string;
+}
+
+// Trace
+interface Trace {
+    http: {
+        request: string;
+        status: number;
+        body?: unknown;
+    }[];
+    grpc?: {
+        call: string;
+        status: string;
+        message?: unknown;
+    }[];
+    stubs: Record<string, {
+        request: string;
+        body?: unknown;
+        status?: number;
+        grpcStatus?: string;
+    }[]>;
+    db: Changes;
+    mail?: {
+        from: string;
+        to: string[];
+        subject: string;
+        text: string;
+    }[];
+}
+
+// UploadedFile
+interface UploadedFile {
+    filename: string;
+    type: string;
+    size: number;
+    text?: string;
+}
+
+// WebhookOptions
+interface WebhookOptions {
+    provider: WebhookProvider;
+    secret: string;
+    event?: string;
+    timestamp?: number;
+    stale?: boolean;
+    invalidSignature?: boolean;
+    id?: string;
+    url?: string;
+    headers?: Record<string, string>;
+}
+
+// WebhookProvider
+type WebhookProvider = "stripe" | "github" | "slack" | "shopify" | "standard" | "line" | "paddle" | "linear" | "gitlab" | "zoom" | "twitch" | "twilio" | "typeform" | "notion" | "bitbucket" | "intercom" | HmacScheme;
+
+// Where
+type Where = Record<string, unknown>;
+
+// Declarations the exports refer to
+
+// config/config: AppOptions
+interface AppOptions {
+    command: string;
+    build?: string;
+    cwd?: string;
+    env?: Record<string, string>;
+    ready?: {
+        path: string;
+    } | {
+        log: string | RegExp;
+    } | {
+        grpc: true;
+    };
+    readyTimeout?: number;
+    scope?: "file" | "worker";
+    restart?: "never" | "scenario";
+    reset?: HookOptions;
+    idle?: HookOptions;
+}
+
+// config/config: DbOptions
+interface DbOptions {
+    engine?: "postgres" | "mysql" | "sqlite";
+    image?: string;
+    server?: "auto" | "container" | "local";
+    url?: string;
+    migrate?: MigrateOptions;
+    seed?: string | string[];
+    schemas?: string[];
+    keep?: string[];
+    ignoreChanges?: string[];
+    reuse?: boolean;
+    queries?: boolean;
+    neon?: boolean;
+}
+
+// config/config: HookOptions
+interface HookOptions {
+    path: string;
+    method?: string;
+    timeout?: number;
+}
+
+// config/config: MigrateOptions
+type MigrateOptions = {
+    atlas: {
+        dir: string;
+    };
+} | {
+    sql: string;
+} | {
+    command: string;
+    inputs?: string[];
+    env?: Record<string, string>;
+};
+
+// config/config: ResolvedProcess
+type ResolvedProcess = Omit<AppOptions, "ready" | "scope"> & {
+    ready?: ResolvedReady;
+    baseEnv?: Record<string, string>;
+};
+
+// config/config: ResolvedReady
+type ResolvedReady = {
+    path: string;
+} | {
+    log: string;
+    flags: string;
+} | {
+    grpc: true;
+};
+
+// config/config: ServiceOptions
+interface ServiceOptions extends Omit<AppOptions, "ready"> {
+    ready?: AppOptions["ready"];
+}
+
+// config/config: StubOptions
+interface StubOptions {
+    name: string;
+    grpc?: ProtoOptions;
+    openapi?: string;
+    autoReply?: boolean;
+    upstream?: string;
+    recordings?: string;
+    hosts?: string[];
+}
+
+// database/drivers/driver: Column
+interface Column {
+    name: string;
+    type: string;
+    nullable: boolean;
+    hasDefault: boolean;
+    maxLength?: number;
+    values?: string[];
+}
+
+// database/drivers/driver: Driver
+interface Driver {
+    query<T extends Row = Row>(sql: string, params?: unknown[]): Promise<T[]>;
+    readOnly<T extends Row = Row>(sql: string): Promise<T[]>;
+    queryAll(sqls: string[]): Promise<Row[][]>;
+    exec(script: string): Promise<void>;
+    ident(name: string): string;
+    column(name: string): string;
+    param(n: number): string;
+    inList(column: string, values: unknown[], params: unknown[]): string;
+    listTables(schemas: string[], keep: string[]): Promise<Table[]>;
+    truncate(tables: Table[]): Promise<void>;
+    insert(table: string, row: Row): Promise<Row[]>;
+    syncSequences?(table: string, columns?: string[]): Promise<void>;
+    describe(table: string): Promise<TableShape>;
+    close(): Promise<void>;
+}
+
+// database/drivers/driver: ForeignKey
+interface ForeignKey {
+    columns: string[];
+    table: string;
+    references: string[];
+}
+
+// database/drivers/driver: Table
+interface Table {
+    name: string;
+    quoted: string;
+    key: string[];
+}
+
+// database/drivers/driver: TableShape
+interface TableShape {
+    columns: Column[];
+    foreignKeys: ForeignKey[];
+    checks: string[];
+}
+
+// database/query-log: Engine
+type Engine = "postgres" | "mysql";
+
+// database/query-log: QueryLog
+class QueryLog {
+    #private;
+    private readonly server;
+    readonly port: number;
+    private constructor();
+    static start(engine: Engine, upstream: {
+        host: string;
+        port: number;
+    }): Promise<QueryLog>;
+    proxyUrl(url: string): string;
+    queries(since?: number): QueryList;
+    mark(): number;
+    reset(): void;
+    close(): Promise<void>;
+}
+
+// environment/app: Exit
+type Exit = {
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    error?: Error;
+};
+
+// environment/app: ProcessOptions
+type ProcessOptions = ResolvedProcess;
+
+// network/network: NetworkOptions
+interface NetworkOptions {
+    proxy?: string | false;
+    noProxy?: string[];
+    ca?: string[];
+}
+
+// protocols/grpc-types: MessageType
+interface MessageType {
+    readonly fullName: string;
+    readonly name: string;
+}
+
+// protocols/grpc: GRPC_STATUS
+const GRPC_STATUS: {
+    readonly OK: 0;
+    readonly CANCELLED: 1;
+    readonly UNKNOWN: 2;
+    readonly INVALID_ARGUMENT: 3;
+    readonly DEADLINE_EXCEEDED: 4;
+    readonly NOT_FOUND: 5;
+    readonly ALREADY_EXISTS: 6;
+    readonly PERMISSION_DENIED: 7;
+    readonly RESOURCE_EXHAUSTED: 8;
+    readonly FAILED_PRECONDITION: 9;
+    readonly ABORTED: 10;
+    readonly OUT_OF_RANGE: 11;
+    readonly UNIMPLEMENTED: 12;
+    readonly INTERNAL: 13;
+    readonly UNAVAILABLE: 14;
+    readonly DATA_LOSS: 15;
+    readonly UNAUTHENTICATED: 16;
+};
+
+// protocols/grpc: GrpcMethod
+interface GrpcMethod {
+    key: string;
+    service: string;
+    name: string;
+    input: MessageType;
+    output: MessageType;
+    clientStreaming: boolean;
+    serverStreaming: boolean;
+    deprecated: boolean;
+}
+
+// protocols/grpc: ProtoSchema
+class ProtoSchema {
+    readonly label: string;
+    readonly methods: Map<string, GrpcMethod>;
+    private constructor();
+    static load(files: string[], include: string[], root: string, where: string): Promise<ProtoSchema>;
+    method(key: string): GrpcMethod | undefined;
+    closest(key: string): string | undefined;
+    require(key: string, where: string): GrpcMethod;
+}
+
+// protocols/http: QueryValue
+type QueryValue = string | number | boolean;
+
+// protocols/http: ServerEvent
+interface ServerEvent {
+    event?: string;
+    data: any;
+    id?: string;
+}
+
+// protocols/http: Session
+class Session {
+    external: Map<string, string>;
+    cookies: Map<string, string>;
+    cookiePaths: Map<string, string>;
+    cookieExpiry: Map<string, number>;
+    history: HttpResponse[];
+    requests: HttpResponse[];
+    listeners: ((res: HttpResponse) => void)[];
+}
+
+// reporting/redact: RedactOptions
+interface RedactOptions {
+    keys?: string[];
+    headers?: string[];
+    columns?: string[];
+    patterns?: string[];
+    defaults?: boolean;
+}
+
+// runner/scenario: Body
+type Body = (ctx: ScenarioContext) => Promise<void> | void;
+
+// stubs/match: Matcher
+type Matcher = string | number | boolean | RegExp | ((value: any) => boolean) | {
+    asymmetricMatch(value: unknown): boolean;
+};

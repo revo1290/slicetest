@@ -77,6 +77,28 @@ describe("compatibility", () => {
     expect(runs(macos)).toContain("npm run test:dist");
   });
 
+  test("the supported PostgreSQL majors run the source tests through db.url", () => {
+    const postgres = workflow("ci.yml").jobs.postgres as Job & {
+      strategy: { matrix: { postgres: string[] } };
+      services: Record<string, { image: string; env: Record<string, string> }>;
+    };
+    expect(postgres.strategy.matrix.postgres).toEqual(["15", "16", "17", "18"]);
+    expect(postgres.services.postgres!.image).toBe("postgres:${{ matrix.postgres }}-alpine");
+    expect(postgres.env?.SLICETEST_DATABASE_URL).toBe(`postgres://postgres:${postgres.services.postgres!.env.POSTGRES_PASSWORD}@127.0.0.1:5432/postgres`);
+    expect(runs(postgres)).toContain("npm run test:source");
+  });
+
+  test("MariaDB's long-term series run the MySQL fixture through db.url", () => {
+    const mariadb = workflow("ci.yml").jobs.mariadb as Job & {
+      strategy: { matrix: { mariadb: string[] } };
+      services: Record<string, { image: string; env: Record<string, string> }>;
+    };
+    expect(mariadb.strategy.matrix.mariadb).toEqual(["10.11", "11.4"]);
+    expect(mariadb.services.mariadb!.image).toBe("mariadb:${{ matrix.mariadb }}");
+    expect(mariadb.env?.SLICETEST_DATABASE_URL).toBe(`mysql://root:${mariadb.services.mariadb!.env.MARIADB_ROOT_PASSWORD}@127.0.0.1:3306`);
+    expect(runs(mariadb)).toContain("npx vitest run --project mysql");
+  });
+
   test("the weekly workflow tests fresh dependencies and isolates issue write access", () => {
     const weekly = workflow("compatibility.yml");
     expect(weekly.on.schedule).toEqual([{ cron: "23 19 * * 1" }]);

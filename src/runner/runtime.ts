@@ -13,6 +13,7 @@ import { connectionVars } from "../database/connection.js";
 import { Db, formatChanges, noDatabase } from "../database/db.js";
 import { diagramPage, failureDiagram, sequenceDiagram } from "../reporting/diagram.js";
 import { appendSummary } from "../reporting/ci.js";
+import { buildEvents, clip, recordMail, writeRecord, type ScenarioRecord } from "../reporting/report.js";
 import { engineFor } from "../database/drivers/index.js";
 import { formatHistory, HttpClient, type HttpResponse } from "../protocols/http.js";
 import { Interceptor } from "../network/intercept.js";
@@ -484,6 +485,35 @@ export class Runtime {
       const out = path.resolve(this.opts.root, dir, `${rel.replace(/^(\.\.\/)+/, "")}.md`);
       await mkdir(path.dirname(out), { recursive: true });
       await writeFile(out, diagramPage(out, rel, scenario, diagram, failed)).catch(() => {});
+    }
+  }
+
+  /**
+   * After a scenario: its record goes to the `SLICETEST_REPORT` directory, for the HTML report. `t0` is
+   * `performance.now()` when the scenario began; `error` is the failure's message.
+   */
+  async reportScenario(scenario: { file: string; name: string; failed: boolean; startedAt: Date; t0: number; error?: string }, env = process.env) {
+    const dir = env.SLICETEST_REPORT;
+    if (!dir) return;
+    try {
+      const changes = this.opts.db.none ? {} : await this.db.changesSinceStart().catch(() => ({}));
+      const sources = { history: this.http.requests, stubs: this.stubs.values(), grpc: this.#grpc?.calls };
+      const logs = this.app.scenarioLogs();
+      const record: ScenarioRecord = {
+        file: path.relative(this.opts.root, scenario.file).replace(/\\/g, "/"),
+        name: scenario.name,
+        status: scenario.failed ? "failed" : "passed",
+        durationMs: Math.round(performance.now() - scenario.t0),
+        startedAt: scenario.startedAt.toISOString(),
+        events: buildEvents(sources, this.redactor, scenario.t0),
+        db: this.redactor.changes(changes),
+        mail: recordMail(this.mailbox, this.redactor),
+        ...(scenario.failed ? { error: this.redactor.text(scenario.error ?? "the scenario failed"), diagnostics: clip(await this.diagnostics(), 60_000) } : {}),
+        ...(logs ? { appOutput: clip(this.redactor.text(logs), 40_000) } : {}),
+      };
+      await writeRecord(path.resolve(this.opts.root, dir), record);
+    } catch {
+      // A report that can't be written must not fail the scenario it describes.
     }
   }
 

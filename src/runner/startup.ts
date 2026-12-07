@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { rename, rm, stat, writeFile } from "node:fs/promises";
 import type { Engine } from "../database/drivers/index.js";
 import { appSpecFile, OpenApiSpec } from "../protocols/openapi.js";
 import type { Recorder } from "../stubs/recording.js";
@@ -49,10 +49,12 @@ export async function fetchAppSpec(appUrl: string, route: string, coverageDir?: 
   if (coverageDir) {
     const file = appSpecFile(coverageDir);
     const pending = `${file}.${randomUUID()}`;
-    // Other workers can fetch the spec while this one publishes it for the coverage report.
+    // Not a plain rename: Windows refuses (EPERM/EBUSY) one onto a file another worker published or is reading.
     try {
       await writeFile(pending, text);
-      await rename(pending, file);
+      await rename(pending, file).catch(async (e) => {
+        if (!(await stat(file).then(() => true, () => false))) throw e;
+      });
     } finally {
       await rm(pending, { force: true }).catch(() => {});
     }

@@ -80,6 +80,7 @@ npx slicetest --failed     # or: run only what failed last time
 - **Record instead of write.** `npx slicetest record` puts a proxy in front of the app: click through a flow, press Enter, and get a replayable YAML scenario with the stubs' answers, the responses, captured ids and the database changes. Send requests to the printed proxy URL.
 - **Readable in CI.** On GitHub Actions, failing YAML steps are annotated in the pull request on the line that failed, and the job summary shows the OpenAPI coverage table and a sequence diagram of each failed scenario.
 - **Diagrams regenerated from each run.** `--diagrams docs/flows` writes a Mermaid sequence diagram of every scenario (app, stubs, mail, database), regenerated from what really happened on each run.
+- **A report to look back at.** `--report out/report` writes one HTML file: every scenario with its calls to the app and the stubs in time order, the bodies, the rows it changed and, for a failure, the message and the output slicetest printed. [Details](#html-report-of-a-run---report).
 - **Races on purpose.** `http.concurrently(10, ...)` and `toHaveStatuses({ 201: 1, 409: 9 })` turn "what if two people click at once" into a test against the real database.
 - **Mail as a fourth boundary.** `mail: true` catches the app's SMTP traffic in-process, decoded, with the links pulled out, so a sign-up test can follow the confirmation link.
 - **Real token verification, any user.** `auth: true` gives the app an OpenID issuer with a JWKS, so JWT checks stay on in tests, and scenarios mint tokens with any claims, including expired or foreign-signed ones.
@@ -119,6 +120,8 @@ npm i -D mysql2 @testcontainers/mysql   # the second is only needed without db.u
 ```
 
 `mysql2` 3.26 and later won't fetch the server's RSA key over plain TCP unless told to (see the [mysql2 advisory](https://github.com/sidorares/node-mysql2/security/advisories/GHSA-cc6q-ch5m-cffx)). slicetest allows it only for a `db.url` on this machine (`localhost`, `127.x.x.x`, `::1`), which is where the container it starts answers. For a MySQL server elsewhere, connect over TLS or add `?allowPublicKeyRetrieval=true` to `db.url` yourself; a URL that already sets `ssl`, `allowPublicKeyRetrieval` or `serverPublicKey` is left as it is.
+
+**MariaDB** answers the same protocol, and slicetest runs the MySQL scenarios against it through `db.url` (`mysql://root:pw@127.0.0.1:3306`, with `db.engine: mysql`); CI runs them on MariaDB 10.11 and 11.4. Through a container, `db.image: mariadb:11.4` starts the image with the same `MYSQL_*` variables the MySQL image reads; that route isn't covered by CI, so run `slicetest doctor` first. The driver tells the two apart by the version the server reports.
 
 Everything works the same: `mysql:9.7` in a container, a migrated template cloned per worker (tables, foreign keys, views and triggers; stored routines are not copied), a `TRUNCATE` reset that only touches tables that were written to, and `db.*` helpers whose rows look like Postgres's (`BOOLEAN` as `true`/`false`, `BIGINT` ids as numbers, `DATETIME` in UTC). Only the SQL you write yourself differs: `?` placeholders in `db.query` and YAML `sql` steps. `db.schemas` defaults to the database in the URL. `SLICETEST_DATABASE_URL` is only used by projects on the same engine as its scheme, so a CI job can provide one Postgres server while a MySQL project starts its own container.
 
@@ -840,6 +843,17 @@ sequenceDiagram
 - **Living documentation.** `npx slicetest --diagrams docs/flows` (or `SLICETEST_DIAGRAMS=docs/flows` with Vitest) writes one Markdown page per scenario file, with a diagram for each scenario. Commit them, and a pull request that changes how the app talks to the outside world shows it as a diagram diff.
 - **Failures on GitHub Actions.** A failing scenario's diagram goes to the job summary, collapsed under its name, next to the error.
 
+### HTML report of a run: `--report`
+
+`npx slicetest --report out/report` (or `SLICETEST_REPORT=out/report` with Vitest) writes `out/report/index.html` when the run ends: one self-contained file you can open from disk, attach to a CI run or send to a colleague.
+
+- **Every scenario, in order.** Failed ones are open, with the failure's message, and the filter at the top narrows the list by name, file or status. Each scenario shows its requests to the app and the calls the app made to stubs (and gRPC), laid out on one time line, so a stub call sits inside the request that caused it. Open a call for its headers and bodies.
+- **What it changed.** The tables and rows the scenario inserted, updated and deleted, the mail the app sent, the app's output, and for a failure the same text slicetest prints under it.
+- **Secrets stay hidden.** Everything in it has been through the run's [`redact`](#secrets-in-output-redact) settings, the same as the failure output. `docs/guarantees.md` lists what redaction can't hide; treat the page like a CI log.
+- **Nothing is fetched, nothing runs from the data.** The page has no external resources, text from the app is escaped, and a content security policy allows only the page's own script (which only adds the filter). Without JavaScript the page is still readable.
+
+The directory is emptied of the earlier run's records when a run starts, so the page holds that run's scenarios. A run that covers part of the suite (a file, `--name`, `--tag`, `--failed`) reports only what ran. Bodies over 20,000 characters are cut, and the cut says how much is missing.
+
 ### Scenarios
 
 ```ts
@@ -1086,6 +1100,7 @@ npx slicetest --shuffle       # scenarios in a random order (the seed is printed
 npx slicetest --shuffle --seed 1791208846  # that order again
 npx slicetest --retry 2       # run a failing scenario up to twice more (each attempt after a fresh reset)
 npx slicetest --repeats 5     # run every scenario five more times, each after a fresh reset, and fail if any run fails: finds the flaky one that --retry would hide
+npx slicetest --report out/report   # also write an HTML report of the run to out/report/index.html
 npx slicetest --bail 1        # stop after the first failed scenario,, for a fast red on CI
 npx slicetest --timeout 30000 # how long a scenario may run, 5000 ms by default; `timeout:` in the config sets it for every run, and a scenario's own `timeout` still wins
 npx slicetest --version       # the installed version; an unknown option names the nearest one
@@ -1362,15 +1377,15 @@ A combination is supported to the extent covered by [CI](.github/workflows/ci.ym
 |---|---|
 | Node.js and Vitest on Ubuntu | Node **22.22.0** with Vitest **4.1.12** and **5.0.3**, Node **24.7.0** with the lockfile's Vitest, and Node **26.0.0** with the latest Vitest **5.x**. Each job type-checks and builds slicetest using the lockfile, then runs the full Node/Python suite, built-package tests and CLI with its selected Vitest version. The npm ranges are Node `^22.22.0 \|\| ^24.7.0 \|\| ^26.0.0` and Vitest `^4.1.12 \|\| ^5.0.3`. |
 | macOS and Windows | Node **24.x** and the lockfile's Vitest. Both run type checking, the unit project and the built-package and CLI tests with `SLICETEST_DB_SERVER=local`. |
-| PostgreSQL | **19** (`postgres:19-alpine`) in Docker on Ubuntu. In local mode, **19** from Homebrew on macOS and the runner's installed PostgreSQL on Windows and in Ubuntu's local-server unit tests (runner major versions can change). |
-| MySQL and SQLite | **MySQL 9.7** in Docker on Ubuntu with the lockfile's `mysql2`. **SQLite** via the Node binary's `node:sqlite` in Ubuntu's full suite and in the isolation tests on macOS and Windows. |
+| PostgreSQL | **19** (`postgres:19-alpine`) in Docker on Ubuntu, and the source tests against a server of each of **15, 16, 17 and 18** through `db.url`. In local mode, **19** from Homebrew on macOS and the runner's installed PostgreSQL on Windows and in Ubuntu's local-server unit tests (runner major versions can change). |
+| MySQL, MariaDB and SQLite | **MySQL 9.7** in Docker on Ubuntu with the lockfile's `mysql2`, and the MySQL scenarios against **MariaDB 10.11** and **11.4** through `db.url`. **SQLite** via the Node binary's `node:sqlite` in Ubuntu's full suite and in the isolation tests on macOS and Windows. |
 | App stacks on Ubuntu | Node and Python examples above. Separate Node **24.x** jobs cover the Spring Boot example and JUnit comparison (Java 21, Maven), and test `slicetest init` through a passing run with the packed package on Express with SQL or Prisma, FastAPI with Alembic/PostgreSQL or SQLite, Flask with SQLite, Django with SQLite or PostgreSQL, Rails, Laravel, Go with pgx, and ASP.NET Core without a database. |
 
 The Node 24 minimum includes [the SQLite fix for numbered positional parameters](https://nodejs.org/en/blog/release/v24.7.0).
 
 Vitest 4 users of the TypeScript matchers need `skipLibCheck: true`. With declaration checking enabled, TypeScript reports TS2428 because Vitest 4 and 5 declare `Matchers` with different type parameters.
 
-Docker on Ubuntu is the container runtime covered by CI. Podman on macOS has been used by the maintainer. Container-based tests on macOS and Windows, Postgres.app, extra PostgreSQL and MySQL major versions, and MariaDB are outside this CI coverage. Track the [additional database matrix](https://github.com/revo1290/slicetest/issues/15) for other versions.
+Docker on Ubuntu is the container runtime covered by CI. Podman on macOS has been used by the maintainer. Container-based tests on macOS and Windows, Postgres.app, other MySQL major versions, and a MariaDB started from an image (as opposed to a server you give in `db.url`) are outside this CI coverage. Track the [additional database matrix](https://github.com/revo1290/slicetest/issues/15) for other versions.
 
 The [weekly compatibility workflow](.github/workflows/compatibility.yml) runs the Ubuntu Node/Python suite and built-package tests on the latest stable Node.js and the npm `latest` versions of direct runtime and development dependencies, including Vitest, with a freshly resolved dependency tree. It runs on Mondays at 19:23 UTC, on demand, and on pushes that change the workflow. If a scheduled run fails, it opens a GitHub issue linking to the run when no compatibility issue is already open. The weekly results are an early signal for dependency changes. The declared ranges and CI table define support.
 

@@ -8,12 +8,12 @@ Changing one of these without saying so in [CHANGELOG.md](../CHANGELOG.md) is a 
 
 | Public | Where it is pinned |
 |---|---|
-| The values and types exported from `slicetest`, `slicetest/vitest` and `slicetest/yaml`, and the `exports` and `bin` entries of `package.json` | `test/repository/public-api.test.ts` compares the exports with a list, and `test/repository/package-types.test.ts` resolves the declarations without the optional peers |
-| The keys of `slicetest.config.yaml` / `slicetest()` options (the top level and the app, db, stub, container, grpc and network sections), and `schema/config.schema.json` | `public-api.test.ts` pins those keys; `config-schema.test.ts` keeps the schema and `config.ts` in step |
-| The step kinds and keys of `*.scenario.yaml`, and `schema/scenario.schema.json` | `public-api.test.ts` pins the step kinds; `schema-parity.test.ts` and `step-validation.test.ts` pin the keys and messages |
-| The CLI's flags, its subcommands (`init`, `doctor`, `gen`, `list`, `import`, `record`, `session`, `mcp`) and its exit codes (`0` ok, `1` a failed run, check or command) | `public-api.test.ts` pins the flags; `test/package/cli-exit-dist.mjs` checks exit codes and output streams of built CLI invocations; `test/package/config-errors-dist.mjs` and `test/integration/coverage-gates.test.ts` cover other failures |
+| The values and types exported from `slicetest`, `slicetest/vitest` and `slicetest/yaml`, and the `exports` and `bin` entries of `package.json` | `test/repository/public-api.test.ts` compares the exports with a list, `test/repository/public-api-shape.test.ts` pins their declarations (shapes, not only names), and `test/repository/package-types.test.ts` resolves the declarations without the optional peers |
+| The keys of `slicetest.config.yaml` / `slicetest()` options, nested ones included (`db.migrate.*`, `app.ready.*`, `redact.*`), and `schema/config.schema.json` | `public-api.test.ts` pins the top-level and section keys; `public-api-shape.test.ts` pins every key path of the schema with what is required and the values an `enum` allows; `config-schema.test.ts` keeps the schema and `config.ts` in step |
+| The step kinds and keys of `*.scenario.yaml`, and `schema/scenario.schema.json` | `public-api.test.ts` pins the step kinds; `public-api-shape.test.ts` pins every key path of the schema, the keys inside a step included; `schema-parity.test.ts` and `step-validation.test.ts` pin the keys and messages |
+| The CLI's flags, its subcommands (`init`, `doctor`, `gen`, `list`, `import`, `record`, `session`, `mcp`), the commands and flags of `session`, and its exit codes (`0` ok, `1` a failed run, check or command) | `public-api.test.ts` pins the flags; `test/package/cli-exit-dist.mjs` checks exit codes and output streams of built CLI invocations, and the subcommands and `session` commands and flags `--help` lists; `test/package/config-errors-dist.mjs` and `test/integration/coverage-gates.test.ts` cover other failures |
 | The names, arguments and required arguments of the MCP tools (`session_start`, `session_request`, …) | `public-api.test.ts` |
-| The matchers and the `{{…}}` placeholders (`{{app.port}}`, `{{db.url}}`, `{{stub.<name>}}`, …) | not pinned by a list; `test/unit/interpolate.test.ts` covers the placeholder syntax |
+| The matchers and the `{{…}}` placeholders (`{{app.port}}`, `{{db.url}}`, `{{stub.<name>}}`, …) | the matchers are covered by the matcher tests and, as types, by `public-api-shape.test.ts`. `test/unit/placeholders.test.ts` pins the `db.*` names, the built-ins and `{{env.NAME}}`, and `interpolate.test.ts` the syntax; `app.*`, `stub.*`, `mail.*`, `auth.*`, `service.*` and `container.*` are set by the runtime and used by the integration fixtures, not listed |
 
 ### CLI exit codes
 
@@ -28,7 +28,7 @@ Changing one of these without saying so in [CHANGELOG.md](../CHANGELOG.md) is a 
 - The wording of messages, the layout of reports, diagrams and timelines, and the order of lines in them. A message that says what to fix keeps saying so; its text may be improved.
 - The exact shape of `trace()` output and of a saved recording, beyond what its [guarantees](guarantees.md) section says. Treat snapshot diffs after an upgrade as changes to review, not as breakage.
 - Defaults that follow the ecosystem: the database image (`postgres:19-alpine`, `mysql:9.7`), the peer ranges and the Node.js and Vitest versions in the CI table. They change in a minor version and the changelog says so.
-- Files slicetest writes under `node_modules/.cache/slicetest/` (the session file, the last-failed list).
+- Files slicetest writes under `node_modules/.cache/slicetest/` (the session file, the last-failed list), and the `data/` records under a `--report` directory. The HTML report is for people; read the page, not the files behind it.
 
 ## Versioning
 
@@ -48,14 +48,22 @@ A public name is not removed in the minor version that deprecates it. The deprec
 
 A new export, type, config key, step kind, CLI flag or MCP tool (or a new argument of one) makes `public-api.test.ts` fail until it is added to the list there. That is the reminder to also update the schema, the README and the changelog. A removal fails the same test with a message pointing here.
 
+### Changing a shape
+
+`public-api-shape.test.ts` keeps the declarations of the three entry points, and every key path of the two schemas, in `test/repository/api/`. A change to what a public type, class or function looks like, or to a key's `required` or `enum`, fails it with the lines that differ. Decide first whether it can break a project that upgrades: a property that became required, a parameter that was added without a default, a union that lost a member or a value an `enum` dropped can. Then keep the old shape, or deprecate it (see above). When the change is intended, regenerate the files and commit them with the change, so the diff is reviewed with it:
+
+```sh
+UPDATE_API=1 npx vitest run --project repository public-api-shape
+```
+
 ## What the guard does not catch
 
-`public-api.test.ts` compares names. It does not catch:
+Names and shapes are pinned; behavior is not. These are not caught:
 
-- A changed shape: a type that gained a required property, a function whose parameters changed, a config value that now takes other values.
-- Nested config keys such as `db.migrate.*`, `app.ready.*`, `redact.*` and the keys of `openapi`, and the keys inside a step. The schema tests (`config-schema.test.ts`, `schema-parity.test.ts`) keep those in step with the code, but nothing pins them against removal.
-- A subcommand that is removed, or the flags a `session` subcommand takes.
-- A behavior change behind an unchanged name. Only the changelog, and review of it, covers that.
+- A behavior change behind an unchanged name or shape: what a step does, what a matcher accepts, what a default value is. Only the changelog, and review of it, covers that.
+- The type of something a declaration leaves implicit, such as a function typed `any`, or a type that lives in a dependency (`vitest`, `mysql2`): the guard stops at the package's own declarations.
+- The runtime-set placeholders `app.*`, `stub.*`, `mail.*`, `auth.*`, `service.*` and `container.*`; the integration fixtures use them, and a rename fails those fixtures, but no list names them.
+- The flags a `slicetest <subcommand>` other than `session` takes: they are listed in `--help`, and only `session`'s are pinned.
 
 ## Upgrading
 

@@ -12,6 +12,8 @@ import { formatGrpcCoverage, formatGrpcUsage } from "../protocols/grpc-report.js
 import { machineNetwork, needsNetwork } from "../network/network.js";
 import { mergeRecordings, type Recording } from "../stubs/recording.js";
 import { Redactor } from "../reporting/redact.js";
+import { clearRecords, writeReport } from "../reporting/report.js";
+import { packageVersion } from "../cli/cli-run.js";
 import "./provided.js";
 import { markSetupFailed } from "./setup-state.js";
 import { updateLastFailed } from "./last-failed.js";
@@ -51,6 +53,9 @@ export default async function setup(project: TestProject) {
   const usageDir = Object.keys(opts.openapi.stubs).length || Object.keys(opts.grpc.stubs).length ? await mkdtemp(path.join(os.tmpdir(), "slicetest-usage-")) : undefined;
   // The app's gRPC methods (and statuses) the scenarios called.
   const grpcCoverageDir = opts.grpc.app ? await mkdtemp(path.join(os.tmpdir(), "slicetest-grpc-coverage-")) : undefined;
+  // Workers add a record per scenario here (SLICETEST_REPORT); the page is rendered from them when the run ends.
+  const reportDir = process.env.SLICETEST_REPORT ? path.resolve(opts.root, process.env.SLICETEST_REPORT) : undefined;
+  if (reportDir) await clearRecords(reportDir);
   project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir });
 
   return async () => {
@@ -65,9 +70,20 @@ export default async function setup(project: TestProject) {
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
+      if (reportDir) await renderReport(reportDir);
       await recordResults(project, opts.root);
     }
   };
+}
+
+/** The HTML report of the run. A page that can't be written is said so; it never fails the run. */
+async function renderReport(dir: string) {
+  try {
+    const count = await writeReport(dir, await packageVersion());
+    process.stdout.write(`\nslicetest: report of ${count} scenario${count === 1 ? "" : "s"} written to ${path.join(dir, "index.html")}\n`);
+  } catch (e) {
+    process.stderr.write(`slicetest: couldn't write the report to ${dir}: ${(e as Error).message}\n`);
+  }
 }
 
 /** Remembers which scenarios failed, for `npx slicetest --failed`, and says how to run only those. */

@@ -206,7 +206,10 @@ function decrypt(info: Tlv, passwords: string[]): Buffer {
   for (const password of passwords) {
     try {
       const plain = attempt(password);
-      readTlv(plain);
+      // Not just "the first TLV parses": one wrong key in 256 leaves valid padding, and its garbage began like DER often enough.
+      const top = readTlv(plain);
+      if (top.tag !== 0x30 || top.end !== plain.length) continue;
+      children(top.content);
       return plain;
     } catch (e) {
       if (e instanceof KeystoreError) throw e;

@@ -49,13 +49,28 @@ function rowsOf(result: unknown): Row[] {
   return Array.isArray(result) ? (result as Row[]) : [];
 }
 
+/** MariaDB answers the MySQL protocol and calls itself that in `VERSION()` (`10.11.14-MariaDB-…`). */
+export function isMariaDb(version: string) {
+  return /mariadb/i.test(version);
+}
+
 export class MysqlDriver implements Driver {
   #keys = new Map<string, string[]>();
 
-  private constructor(private readonly conn: Connection) {}
+  private constructor(
+    private readonly conn: Connection,
+    private readonly maria: boolean,
+  ) {}
 
   static async connect(url: string) {
-    return new MysqlDriver(await connect(url));
+    const conn = await connect(url);
+    try {
+      const [rows] = await conn.query("SELECT VERSION() AS v");
+      return new MysqlDriver(conn, isMariaDb(String(rowsOf(rows)[0]?.v ?? "")));
+    } catch (e) {
+      await conn.end().catch(() => {});
+      throw e;
+    }
   }
 
   async query<T extends Row = Row>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -143,13 +158,13 @@ export class MysqlDriver implements Driver {
    */
   async truncate(tables: Table[]) {
     if (tables.length === 0) return;
-    const [, , counters, ...filled] = await this.queryAll([
-      // Otherwise information_schema serves AUTO_INCREMENT from a cache that can be a day old.
-      "SET SESSION information_schema_stats_expiry = 0",
-      "SELECT 1",
+    // MySQL 8 caches information_schema, so AUTO_INCREMENT can be a day old without this; MariaDB has no such variable.
+    const fresh = this.maria ? [] : ["SET SESSION information_schema_stats_expiry = 0", "SELECT 1"];
+    const [counters, ...filled] = (await this.queryAll([
+      ...fresh,
       `SELECT CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) AS t, AUTO_INCREMENT AS n FROM information_schema.TABLES WHERE AUTO_INCREMENT > 1`,
       ...tables.map((t) => `SELECT 1 AS x FROM ${t.quoted} LIMIT 1`),
-    ]);
+    ])).slice(fresh.length);
     const used = new Set(counters!.map((r) => this.ident(String(r.t))));
     const dirty = tables.filter((t, i) => filled[i]!.length > 0 || used.has(t.quoted));
     if (dirty.length === 0) return;

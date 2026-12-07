@@ -1,0 +1,171 @@
+// Exports
+
+// loadConfigFile
+function loadConfigFile(root: string, file?: string): SlicetestOptions;
+
+// slicetest
+function slicetest(options?: SlicetestOptions | string): Plugin;
+
+// SlicetestOptions
+interface SlicetestOptions {
+    app: AppOptions;
+    db?: DbOptions | false;
+    stubs?: (string | StubOptions)[];
+    openapi?: string | {
+        spec?: string;
+        fromApp?: string;
+        minCoverage?: number;
+    };
+    http?: RequestOptions;
+    grpc?: GrpcAppOptions;
+    services?: Record<string, ServiceOptions>;
+    containers?: Record<string, ContainerOptions>;
+    mail?: boolean;
+    offline?: boolean;
+    redact?: false | RedactOptions;
+    network?: NetworkOptions;
+    strictStubs?: boolean;
+    workers?: number;
+    timeout?: number;
+    auth?: boolean | AuthOptions;
+}
+
+// slicetestPlugin
+function slicetestPlugin(options?: SlicetestOptions | string, cli?: {
+    include?: string[];
+    configFile?: string;
+}): Plugin;
+
+// YAML_SCENARIOS
+const YAML_SCENARIOS = "**/*.scenario.{yaml,yml}";
+
+// Declarations the exports refer to
+
+// config/config: AppOptions
+interface AppOptions {
+    command: string;
+    build?: string;
+    cwd?: string;
+    env?: Record<string, string>;
+    ready?: {
+        path: string;
+    } | {
+        log: string | RegExp;
+    } | {
+        grpc: true;
+    };
+    readyTimeout?: number;
+    scope?: "file" | "worker";
+    restart?: "never" | "scenario";
+    reset?: HookOptions;
+    idle?: HookOptions;
+}
+
+// config/config: ContainerOptions
+interface ContainerOptions {
+    image: string;
+    port: number;
+    env?: Record<string, string>;
+    command?: string[];
+    ready?: {
+        log: string;
+    };
+    reset?: string[];
+}
+
+// config/config: DbOptions
+interface DbOptions {
+    engine?: "postgres" | "mysql" | "sqlite";
+    image?: string;
+    server?: "auto" | "container" | "local";
+    url?: string;
+    migrate?: MigrateOptions;
+    seed?: string | string[];
+    schemas?: string[];
+    keep?: string[];
+    ignoreChanges?: string[];
+    reuse?: boolean;
+    queries?: boolean;
+    neon?: boolean;
+}
+
+// config/config: GrpcAppOptions
+interface GrpcAppOptions extends ProtoOptions {
+    separatePort?: boolean;
+    minCoverage?: number;
+}
+
+// config/config: HookOptions
+interface HookOptions {
+    path: string;
+    method?: string;
+    timeout?: number;
+}
+
+// config/config: MigrateOptions
+type MigrateOptions = {
+    atlas: {
+        dir: string;
+    };
+} | {
+    sql: string;
+} | {
+    command: string;
+    inputs?: string[];
+    env?: Record<string, string>;
+};
+
+// config/config: ProtoOptions
+interface ProtoOptions {
+    proto: string | string[];
+    include?: string[];
+}
+
+// config/config: ServiceOptions
+interface ServiceOptions extends Omit<AppOptions, "ready"> {
+    ready?: AppOptions["ready"];
+}
+
+// config/config: StubOptions
+interface StubOptions {
+    name: string;
+    grpc?: ProtoOptions;
+    openapi?: string;
+    autoReply?: boolean;
+    upstream?: string;
+    recordings?: string;
+    hosts?: string[];
+}
+
+// network/network: NetworkOptions
+interface NetworkOptions {
+    proxy?: string | false;
+    noProxy?: string[];
+    ca?: string[];
+}
+
+// protocols/http: QueryValue
+type QueryValue = string | number | boolean;
+
+// protocols/http: RequestOptions
+interface RequestOptions {
+    headers?: Record<string, string>;
+    query?: Record<string, QueryValue | null | (QueryValue | null)[] | undefined>;
+    follow?: boolean;
+    timeout?: number;
+}
+
+// reporting/redact: RedactOptions
+interface RedactOptions {
+    keys?: string[];
+    headers?: string[];
+    columns?: string[];
+    patterns?: string[];
+    defaults?: boolean;
+}
+
+// stubs/auth: AuthOptions
+interface AuthOptions {
+    audience?: string;
+    claims?: Record<string, unknown>;
+}

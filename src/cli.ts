@@ -74,6 +74,8 @@ Options:
       --timeout <ms>   How long a scenario may run (default 5000), unless it sets its own
       --diagrams <dir> Write a Mermaid sequence diagram of every scenario to <dir>,
                        one Markdown page per scenario file
+      --report <dir>   Write an HTML report to <dir>/index.html: every scenario's calls to the
+                       app and the stubs in time order, with bodies and database changes
   -v, --version        Show the version
   -h, --help           Show this help
 
@@ -235,6 +237,7 @@ async function runScenarios(configPath: string, values: ReturnType<typeof parseC
   // Workers inherit the environment; a relative directory is taken from where the command runs.
   process.env.SLICETEST_CLI = "1";
   if (values.diagrams) process.env.SLICETEST_DIAGRAMS = path.resolve(values.diagrams);
+  if (values.report) process.env.SLICETEST_REPORT = path.resolve(values.report);
   if (values.tag?.length) process.env.SLICETEST_TAGS = values.tag.join(",");
   const vitestNode = await import("vitest/node");
   const { version } = vitestNode;

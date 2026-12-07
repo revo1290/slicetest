@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+An HTML report of a run, MariaDB that works, and more of the public surface checked against accidental changes.
+
+- `npx slicetest --report <dir>` (or `SLICETEST_REPORT=<dir>` with Vitest) writes `<dir>/index.html` when the run ends: one self-contained file with every scenario, its calls to the app, stubs and gRPC in time order with headers and bodies, the rows and mail it produced, the app's output and, for a failure, its message and the output slicetest prints. Everything has been through `redact`; the page loads nothing from outside, escapes what the app sent, and carries a content security policy that allows only its own script. The directory holds only the latest run, and a run that covers part of the suite reports what ran. README, "HTML report of a run".
+- **Fixes MariaDB.** Every scenario against a MariaDB server failed at the reset with `Unknown system variable 'information_schema_stats_expiry'`, a MySQL 8 setting the MySQL driver sent unconditionally. The driver now asks the server for its version and leaves it out for MariaDB, whose `information_schema` isn't cached. The MySQL fixture (database helpers, reset, `keep`, `db.make`, `db.queries`, `db.readOnly`, YAML scenarios) passes on MariaDB 10.11 through `db.url`. A MariaDB started from an image with `db.image` isn't covered by CI yet.
+- CI runs the source tests against PostgreSQL 15, 16, 17 and 18 (a service container and `SLICETEST_DATABASE_URL`) and the MySQL fixture against MariaDB 10.11 and 11.4. `test/repository/workflows.test.ts` pins both jobs. The default image stays `postgres:19-alpine`.
+- The pinned declaration files under `test/repository/api/` are compared with their line endings normalised and `.gitattributes` keeps them LF, so a Windows checkout (`core.autocrlf`) doesn't fail `public-api-shape.test.ts`.
+- **Fixes reading a password-protected PKCS#12 trust store.** A wrong password decrypts to garbage, and about one garbage in 256 still ends in valid padding; the reader took it for the plaintext because its first TLV parsed, stopped trying the other passwords, and failed later with `length too long` or `truncated`. It now accepts a password only when the plaintext is one DER SEQUENCE that fills it, and goes on to the next password otherwise. This showed up as a failure of `keystore.test.ts` in one CI job, and `test/unit/keystore-wrong-password.test.ts` builds twenty such ciphertexts to reproduce it.
+- **Fixes `openapi.fromApp` failing on Windows with several workers.** Each worker publishes the spec it fetched with a rename, and Windows refuses a rename onto a file another worker already published (EPERM); the worker now accepts the published copy, and a rename that fails with nothing published is still an error.
+- `test/integration/local-postgres.test.ts` no longer fails when `SLICETEST_DATABASE_URL` is set: the run it starts to kill now clears the variable, which takes precedence over `db.server: local` and so replaced the server the test meant to start. AGENTS.md says the suite runs against such a server, and it now does.
+
+More of the public surface is pinned. Nothing here changes how a valid config or scenario behaves.
+
+- `test/repository/public-api-shape.test.ts` pins the declarations the three entry points expose, not only their names: every exported type, class and function with its full shape, and the declarations they refer to (`test/repository/api/index.txt`, `vitest.txt`, `yaml.txt`). A property that became required, a parameter that changed or a type that narrowed fails with the lines that differ; an intended change is committed with `UPDATE_API=1 npx vitest run --project repository public-api-shape`. It reads the `.d.ts` files `tsc` emits, as TypeScript 7 has no compiler API.
+- The same test pins every key path the two JSON Schemas accept, with what is required and the values an `enum` allows (`config-keys.txt`, `scenario-keys.txt`): the nested keys (`db.migrate.*`, `app.ready.*`, `redact.*`, the keys inside a step) that `public-api.test.ts` didn't cover.
+- `test/package/cli-exit-dist.mjs` also checks the subcommands `slicetest --help` lists, the commands and flags of `slicetest session --help`, and that every `session` command is dispatched.
+- `test/unit/placeholders.test.ts` pins the `db.*` placeholders, the `{{$uuid}}` / `{{$seq}}` / `{{$now}}` family and `{{env.NAME}}`.
+- `docs/stability.md` says what each of these catches and what is still only covered by the changelog.
+
 Test-runner basics that were missing.
 
 - **Tightens an existing check:** OpenAPI and gRPC enforce their coverage minimum on full runs even with zero covered responses or methods, and compare the ratio before rounding. Full runs with a positive minimum fail if coverage cannot be measured, for example when all scenarios are skipped and no `openapi.fromApp` spec is collected.

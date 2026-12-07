@@ -110,7 +110,8 @@ local("with reuse, keeps the cluster and its databases running for the next run"
 local("a server isn't left running when the run is killed without running its handlers", async () => {
   const log = path.join(fixtures, "local-db-kill/server.log");
   await rm(log, { force: true });
-  await runFailingFixture("local-db-kill");
+  // This run starts its own server, which SLICETEST_DATABASE_URL (a CI job's, or a developer's) would replace.
+  await runFailingFixture("local-db-kill", { SLICETEST_DATABASE_URL: "" });
   const [pid, dir] = (await readFile(log, "utf8")).trim().split(/\r?\n/);
   expect(await gone(Number(pid)), `postgres ${pid} still running after the run was killed`).toBe(true);
   for (let i = 0; i < 50 && existsSync(dir!); i++) await new Promise((r) => setTimeout(r, 100));
