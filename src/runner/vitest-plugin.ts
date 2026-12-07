@@ -160,7 +160,7 @@ class AppWatch {
       {
         isTest: (f) => vitest.projects.some((p) => p.matchesTestGlob(f)),
         isIgnored: this.#ignored,
-        outputs: [...(process.env.SLICETEST_DIAGRAMS ? [process.env.SLICETEST_DIAGRAMS] : []), ...reportFiles(vitest)],
+        outputs: [...(process.env.SLICETEST_DIAGRAMS ? [process.env.SLICETEST_DIAGRAMS] : []), ...(process.env.SLICETEST_REPORT ? [process.env.SLICETEST_REPORT] : []), ...reportFiles(vitest)],
       },
       this.configFiles,
     );

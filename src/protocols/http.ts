@@ -1,6 +1,6 @@
 import { encodeForm, formRequest, type SubmitOptions } from "./form.js";
 import { lookupHost } from "../network/host-routing.js";
-import { timeline } from "../reporting/timeline.js";
+import { describePayload, sent, timeline } from "../reporting/timeline.js";
 import { signWebhook, webhookBody, type WebhookOptions } from "./webhook.js";
 
 export interface HttpResponse {
@@ -263,6 +263,7 @@ export class HttpClient {
     }
 
     const started = performance.now();
+    const request = { headers: Object.fromEntries(headers), body: describePayload(payload) };
     let res: Response;
     try {
       res = await fetch(target, { method, headers, body: payload, redirect: "manual", signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined });
@@ -270,6 +271,7 @@ export class HttpClient {
       const cause = (e as { cause?: { code?: string } }).cause?.code;
       const failed: HttpResponse = { method, url: url.pathname + url.search, status: 0, headers: new Headers(), text: `${e}${cause ? ` (${cause})` : ""}`, json: undefined, durationMs: Math.round(performance.now() - started) };
       timeline.set(failed, { start: started, end: performance.now() });
+      sent.set(failed, request);
       this.#record(failed);
       throw new Error(`slicetest: ${method} ${failed.url}: ${requestFailure(e, cause, opts.timeout)}`, { cause: e });
     }
@@ -282,6 +284,7 @@ export class HttpClient {
       const type = res.headers.get("content-type");
       const failed: HttpResponse = { method, url: stub ? url.href : url.pathname + url.search, status: res.status, headers: res.headers, text: "", json: undefined, durationMs: Math.round(performance.now() - started) };
       timeline.set(failed, { start: started, end: performance.now() });
+      sent.set(failed, request);
       this.#record(failed);
       const why =
         (e as Error).name === "TimeoutError"
@@ -304,6 +307,7 @@ export class HttpClient {
       ...(/^text\/event-stream\b/i.test(res.headers.get("content-type") ?? "") ? { events: parseEvents(text) } : {}),
     };
     timeline.set(out, { start: started, end: performance.now() });
+    sent.set(out, request);
     this.#record(out);
     // Listeners (contract checks, coverage) are about the app's responses only.
     if (!stub) for (const listener of this.#session.listeners) listener(out);

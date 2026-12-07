@@ -1,0 +1,110 @@
+$schema
+app (required)
+app.build
+app.command (required)
+app.cwd
+app.env
+app.idle
+app.idle.method enum: GET|POST|PUT|PATCH|DELETE|HEAD|get|post|put|patch|delete|head
+app.idle.path (required)
+app.idle.timeout
+app.ready
+app.ready.grpc (required)
+app.ready.log (required)
+app.ready.path (required)
+app.readyTimeout
+app.reset
+app.reset.method enum: GET|POST|PUT|PATCH|DELETE|HEAD|get|post|put|patch|delete|head
+app.reset.path (required)
+app.reset.timeout
+app.restart enum: never|scenario
+app.scope enum: file|worker
+auth
+auth.audience
+auth.claims
+containers
+containers.*.command
+containers.*.env
+containers.*.image (required)
+containers.*.port (required)
+containers.*.ready
+containers.*.ready.log (required)
+containers.*.reset
+db
+db.engine enum: postgres|mysql|sqlite
+db.ignoreChanges
+db.image
+db.keep
+db.migrate
+db.migrate.atlas (required)
+db.migrate.atlas.dir (required)
+db.migrate.command (required)
+db.migrate.env
+db.migrate.inputs
+db.migrate.sql (required)
+db.neon
+db.queries
+db.reuse
+db.schemas
+db.seed
+db.server enum: auto|container|local
+db.url
+grpc
+grpc.include
+grpc.minCoverage
+grpc.proto (required)
+grpc.separatePort
+http
+http.follow
+http.headers
+http.query
+http.timeout
+include
+mail
+network
+network.ca
+network.noProxy
+network.proxy
+offline
+openapi
+openapi.fromApp
+openapi.minCoverage
+openapi.spec
+redact
+redact.columns
+redact.defaults
+redact.headers
+redact.keys
+redact.patterns
+services
+services.*.build
+services.*.command (required)
+services.*.cwd
+services.*.env
+services.*.idle
+services.*.idle.method enum: GET|POST|PUT|PATCH|DELETE|HEAD|get|post|put|patch|delete|head
+services.*.idle.path (required)
+services.*.idle.timeout
+services.*.ready
+services.*.ready.grpc (required)
+services.*.ready.log (required)
+services.*.ready.path (required)
+services.*.readyTimeout
+services.*.reset
+services.*.reset.method enum: GET|POST|PUT|PATCH|DELETE|HEAD|get|post|put|patch|delete|head
+services.*.reset.path (required)
+services.*.reset.timeout
+services.*.restart enum: never|scenario
+strictStubs
+stubs
+stubs[].autoReply
+stubs[].grpc
+stubs[].grpc.include
+stubs[].grpc.proto (required)
+stubs[].hosts
+stubs[].name (required)
+stubs[].openapi
+stubs[].recordings
+stubs[].upstream
+timeout
+workers

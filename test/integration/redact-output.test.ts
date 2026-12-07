@@ -8,13 +8,16 @@ let dir = "";
 let output = "";
 let summary = "";
 let diagrams = "";
+let report = "";
 
 beforeAll(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-redact-"));
   const summaryFile = path.join(dir, "summary.md");
-  output = await runFailingFixture("redact", { GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: summaryFile, GITHUB_WORKSPACE: path.resolve("."), SLICETEST_DIAGRAMS: path.join(dir, "diagrams") });
+  output = await runFailingFixture("redact", { GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: summaryFile, GITHUB_WORKSPACE: path.resolve("."), SLICETEST_DIAGRAMS: path.join(dir, "diagrams"), SLICETEST_REPORT: path.join(dir, "report") });
   summary = await readFile(summaryFile, "utf8");
   for (const f of await readdir(path.join(dir, "diagrams"), { recursive: true })) if (String(f).endsWith(".md")) diagrams += await readFile(path.join(dir, "diagrams", String(f)), "utf8");
+  // The page, and the per-scenario files it is built from.
+  for (const f of await readdir(path.join(dir, "report"), { recursive: true })) if (/\.(html|json)$/.test(String(f))) report += await readFile(path.join(dir, "report", String(f)), "utf8");
 }, 120_000);
 
 afterAll(() => rm(dir, { recursive: true, force: true }));
@@ -32,6 +35,12 @@ test("neither the job summary nor the diagrams hold one", () => {
   expect(diagrams).toContain("sequenceDiagram");
   expect(leaks(summary)).toEqual([]);
   expect(leaks(diagrams)).toEqual([]);
+});
+
+test("nor does the HTML report, or the records it is built from", () => {
+  expect(report).toContain("slicetest report");
+  expect(report).toContain("[redacted]");
+  expect(leaks(report)).toEqual([]);
 });
 
 test("what failed is still readable: the key, the row, the column and the log line", () => {

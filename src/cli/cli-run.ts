@@ -55,6 +55,7 @@ export const OPTIONS = {
   uncovered: { type: "boolean" },
   port: { type: "string" },
   diagrams: { type: "string" },
+  report: { type: "string" },
   stub: { type: "string" },
   upstream: { type: "string" },
   sql: { type: "string" },

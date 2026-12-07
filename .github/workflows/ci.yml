@@ -97,6 +97,63 @@ jobs:
       - run: npm ci
       - run: npm run test:stacks -- ${{ matrix.stack }}
 
+  postgres:
+    # The default image is the newest PostgreSQL; a project on an older server (db.url, or db.image) gets the same
+    # checks. The source tests and the Node example run against a server of each supported major version.
+    runs-on: ubuntu-latest
+    name: PostgreSQL ${{ matrix.postgres }}
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["15", "16", "17", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      SLICETEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
+      - run: npm ci
+      - run: npm run test:source
+
+  mariadb:
+    # MariaDB answers the MySQL protocol with other system variables and catalog tables; this runs the MySQL
+    # fixture against a server of each long-term series, through `db.url`, so no container runtime is involved.
+    runs-on: ubuntu-latest
+    name: MariaDB ${{ matrix.mariadb }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mariadb: ["10.11", "11.4"]
+    services:
+      mariadb:
+        image: mariadb:${{ matrix.mariadb }}
+        env:
+          MARIADB_ROOT_PASSWORD: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      SLICETEST_DATABASE_URL: mysql://root:test@127.0.0.1:3306
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx vitest run --project mysql
+
   macos:
     runs-on: macos-latest
     env:

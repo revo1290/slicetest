@@ -53,9 +53,12 @@ function define(register: typeof test | typeof test.only | typeof test.skip) {
           );
         }
         const file = task.file?.filepath ?? task.file?.name ?? "";
+        const startedAt = new Date();
+        const t0 = performance.now();
         onTestFailed(async () => {
           console.error(`--- slicetest ---\n${await runtime.diagnostics()}\n-----------------`);
           await runtime.reportDiagram(file, task.name, true);
+          await runtime.reportScenario({ file, name: task.name, failed: true, startedAt, t0, error: task.result?.errors?.[0]?.message });
         });
         const started = Date.now();
         try {
@@ -74,6 +77,7 @@ function define(register: typeof test | typeof test.only | typeof test.skip) {
           throw e;
         }
         await runtime.reportDiagram(file, task.name, false);
+        await runtime.reportScenario({ file, name: task.name, failed: false, startedAt, t0 });
       },
       timeout,
     );

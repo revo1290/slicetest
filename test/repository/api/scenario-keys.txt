@@ -1,0 +1,766 @@
+define
+define.*.params
+define.*.steps (required)
+define.*.steps[].auth
+define.*.steps[].body
+define.*.steps[].call
+define.*.steps[].capture
+define.*.steps[].changes (required)
+define.*.steps[].changes.*.deleted
+define.*.steps[].changes.*.inserted
+define.*.steps[].changes.*.updated
+define.*.steps[].chaos (required)
+define.*.steps[].checkpoint (required)
+define.*.steps[].concurrency
+define.*.steps[].count
+define.*.steps[].db (required)
+define.*.steps[].delay
+define.*.steps[].errorRate
+define.*.steps[].every
+define.*.steps[].expect
+define.*.steps[].expect.cookies
+define.*.steps[].expect.count
+define.*.steps[].expect.duration
+define.*.steps[].expect.events
+define.*.steps[].expect.headers
+define.*.steps[].expect.json
+define.*.steps[].expect.message
+define.*.steps[].expect.messages
+define.*.steps[].expect.metadata
+define.*.steps[].expect.queries
+define.*.steps[].expect.rows
+define.*.steps[].expect.schema
+define.*.steps[].expect.status
+define.*.steps[].expect.statusMessage
+define.*.steps[].expect.statuses
+define.*.steps[].expect.text
+define.*.steps[].expect.trailers
+define.*.steps[].fail
+define.*.steps[].fail.message
+define.*.steps[].fail.metadata
+define.*.steps[].fail.status (required)
+define.*.steps[].fail.trailers
+define.*.steps[].failFirst
+define.*.steps[].fields
+define.*.steps[].fields.*.content
+define.*.steps[].fields.*.file
+define.*.steps[].fields.*.filename
+define.*.steps[].fields.*.type
+define.*.steps[].follow
+define.*.steps[].form
+define.*.steps[].from
+define.*.steps[].graphql
+define.*.steps[].graphql.operationName
+define.*.steps[].graphql.query (required)
+define.*.steps[].graphql.variables
+define.*.steps[].grpc
+define.*.steps[].grpc (required)
+define.*.steps[].headers
+define.*.steps[].ignore
+define.*.steps[].insert (required)
+define.*.steps[].json
+define.*.steps[].latency
+define.*.steps[].log (required)
+define.*.steps[].mail (required)
+define.*.steps[].mail.from
+define.*.steps[].mail.from.$options
+define.*.steps[].mail.from.$regex (required)
+define.*.steps[].mail.html
+define.*.steps[].mail.html.$options
+define.*.steps[].mail.html.$regex (required)
+define.*.steps[].mail.subject
+define.*.steps[].mail.subject.$options
+define.*.steps[].mail.subject.$regex (required)
+define.*.steps[].mail.text
+define.*.steps[].mail.text.$options
+define.*.steps[].mail.text.$regex (required)
+define.*.steps[].mail.to
+define.*.steps[].mail.to.$options
+define.*.steps[].mail.to.$regex (required)
+define.*.steps[].make (required)
+define.*.steps[].mask
+define.*.steps[].message
+define.*.steps[].metadata
+define.*.steps[].multipart
+define.*.steps[].multipart.*.content
+define.*.steps[].multipart.*.file
+define.*.steps[].multipart.*.filename
+define.*.steps[].multipart.*.type
+define.*.steps[].multipart.*[].content
+define.*.steps[].multipart.*[].file
+define.*.steps[].multipart.*[].filename
+define.*.steps[].multipart.*[].type
+define.*.steps[].name
+define.*.steps[].networkError
+define.*.steps[].networkErrorRate
+define.*.steps[].on
+define.*.steps[].optional
+define.*.steps[].order (required)
+define.*.steps[].orderBy
+define.*.steps[].order[].call
+define.*.steps[].order[].grpc
+define.*.steps[].order[].stub (required)
+define.*.steps[].order[].when
+define.*.steps[].order[].when.body
+define.*.steps[].order[].when.form
+define.*.steps[].order[].when.headers
+define.*.steps[].order[].when.json
+define.*.steps[].order[].when.metadata
+define.*.steps[].order[].when.query
+define.*.steps[].order[].when.variables
+define.*.steps[].params
+define.*.steps[].query
+define.*.steps[].received (required)
+define.*.steps[].reply
+define.*.steps[].reply.body
+define.*.steps[].reply.data
+define.*.steps[].reply.errors
+define.*.steps[].reply.fail
+define.*.steps[].reply.fail.message
+define.*.steps[].reply.fail.metadata
+define.*.steps[].reply.fail.status (required)
+define.*.steps[].reply.fail.trailers
+define.*.steps[].reply.file
+define.*.steps[].reply.headers
+define.*.steps[].reply.interval
+define.*.steps[].reply.message
+define.*.steps[].reply.metadata
+define.*.steps[].reply.sse
+define.*.steps[].reply.sse[].data (required)
+define.*.steps[].reply.sse[].event
+define.*.steps[].reply.sse[].id
+define.*.steps[].reply.status
+define.*.steps[].reply.stream
+define.*.steps[].reply.trailers
+define.*.steps[].request (required)
+define.*.steps[].rows
+define.*.steps[].rows (required)
+define.*.steps[].seed
+define.*.steps[].sequence
+define.*.steps[].sequence[].body
+define.*.steps[].sequence[].data
+define.*.steps[].sequence[].errors
+define.*.steps[].sequence[].fail
+define.*.steps[].sequence[].fail.message
+define.*.steps[].sequence[].fail.metadata
+define.*.steps[].sequence[].fail.status (required)
+define.*.steps[].sequence[].fail.trailers
+define.*.steps[].sequence[].file
+define.*.steps[].sequence[].headers
+define.*.steps[].sequence[].interval
+define.*.steps[].sequence[].message
+define.*.steps[].sequence[].metadata
+define.*.steps[].sequence[].sse
+define.*.steps[].sequence[].sse[].data (required)
+define.*.steps[].sequence[].sse[].event
+define.*.steps[].sequence[].sse[].id
+define.*.steps[].sequence[].status
+define.*.steps[].sequence[].stream
+define.*.steps[].sequence[].trailers
+define.*.steps[].set (required)
+define.*.steps[].snapshot (required)
+define.*.steps[].sql (required)
+define.*.steps[].statuses
+define.*.steps[].stub (required)
+define.*.steps[].submit (required)
+define.*.steps[].timeout
+define.*.steps[].times
+define.*.steps[].use (required)
+define.*.steps[].webhook
+define.*.steps[].webhook.event
+define.*.steps[].webhook.invalidSignature
+define.*.steps[].webhook.provider (required)
+define.*.steps[].webhook.provider.algorithm
+define.*.steps[].webhook.provider.encoding enum: hex|base64
+define.*.steps[].webhook.provider.header (required)
+define.*.steps[].webhook.provider.prefix
+define.*.steps[].webhook.secret (required)
+define.*.steps[].webhook.stale
+define.*.steps[].webhook.url
+define.*.steps[].when
+define.*.steps[].when.body
+define.*.steps[].when.form
+define.*.steps[].when.headers
+define.*.steps[].when.json
+define.*.steps[].when.metadata
+define.*.steps[].when.query
+define.*.steps[].when.variables
+define.*.steps[].where
+define.*.steps[].with
+define.*.steps[].within
+define.*[].auth
+define.*[].body
+define.*[].call
+define.*[].capture
+define.*[].changes (required)
+define.*[].changes.*.deleted
+define.*[].changes.*.inserted
+define.*[].changes.*.updated
+define.*[].chaos (required)
+define.*[].checkpoint (required)
+define.*[].concurrency
+define.*[].count
+define.*[].db (required)
+define.*[].delay
+define.*[].errorRate
+define.*[].every
+define.*[].expect
+define.*[].expect.cookies
+define.*[].expect.count
+define.*[].expect.duration
+define.*[].expect.events
+define.*[].expect.headers
+define.*[].expect.json
+define.*[].expect.message
+define.*[].expect.messages
+define.*[].expect.metadata
+define.*[].expect.queries
+define.*[].expect.rows
+define.*[].expect.schema
+define.*[].expect.status
+define.*[].expect.statusMessage
+define.*[].expect.statuses
+define.*[].expect.text
+define.*[].expect.trailers
+define.*[].fail
+define.*[].fail.message
+define.*[].fail.metadata
+define.*[].fail.status (required)
+define.*[].fail.trailers
+define.*[].failFirst
+define.*[].fields
+define.*[].fields.*.content
+define.*[].fields.*.file
+define.*[].fields.*.filename
+define.*[].fields.*.type
+define.*[].follow
+define.*[].form
+define.*[].from
+define.*[].graphql
+define.*[].graphql.operationName
+define.*[].graphql.query (required)
+define.*[].graphql.variables
+define.*[].grpc
+define.*[].grpc (required)
+define.*[].headers
+define.*[].ignore
+define.*[].insert (required)
+define.*[].json
+define.*[].latency
+define.*[].log (required)
+define.*[].mail (required)
+define.*[].mail.from
+define.*[].mail.from.$options
+define.*[].mail.from.$regex (required)
+define.*[].mail.html
+define.*[].mail.html.$options
+define.*[].mail.html.$regex (required)
+define.*[].mail.subject
+define.*[].mail.subject.$options
+define.*[].mail.subject.$regex (required)
+define.*[].mail.text
+define.*[].mail.text.$options
+define.*[].mail.text.$regex (required)
+define.*[].mail.to
+define.*[].mail.to.$options
+define.*[].mail.to.$regex (required)
+define.*[].make (required)
+define.*[].mask
+define.*[].message
+define.*[].metadata
+define.*[].multipart
+define.*[].multipart.*.content
+define.*[].multipart.*.file
+define.*[].multipart.*.filename
+define.*[].multipart.*.type
+define.*[].multipart.*[].content
+define.*[].multipart.*[].file
+define.*[].multipart.*[].filename
+define.*[].multipart.*[].type
+define.*[].name
+define.*[].networkError
+define.*[].networkErrorRate
+define.*[].on
+define.*[].optional
+define.*[].order (required)
+define.*[].orderBy
+define.*[].order[].call
+define.*[].order[].grpc
+define.*[].order[].stub (required)
+define.*[].order[].when
+define.*[].order[].when.body
+define.*[].order[].when.form
+define.*[].order[].when.headers
+define.*[].order[].when.json
+define.*[].order[].when.metadata
+define.*[].order[].when.query
+define.*[].order[].when.variables
+define.*[].params
+define.*[].query
+define.*[].received (required)
+define.*[].reply
+define.*[].reply.body
+define.*[].reply.data
+define.*[].reply.errors
+define.*[].reply.fail
+define.*[].reply.fail.message
+define.*[].reply.fail.metadata
+define.*[].reply.fail.status (required)
+define.*[].reply.fail.trailers
+define.*[].reply.file
+define.*[].reply.headers
+define.*[].reply.interval
+define.*[].reply.message
+define.*[].reply.metadata
+define.*[].reply.sse
+define.*[].reply.sse[].data (required)
+define.*[].reply.sse[].event
+define.*[].reply.sse[].id
+define.*[].reply.status
+define.*[].reply.stream
+define.*[].reply.trailers
+define.*[].request (required)
+define.*[].rows
+define.*[].rows (required)
+define.*[].seed
+define.*[].sequence
+define.*[].sequence[].body
+define.*[].sequence[].data
+define.*[].sequence[].errors
+define.*[].sequence[].fail
+define.*[].sequence[].fail.message
+define.*[].sequence[].fail.metadata
+define.*[].sequence[].fail.status (required)
+define.*[].sequence[].fail.trailers
+define.*[].sequence[].file
+define.*[].sequence[].headers
+define.*[].sequence[].interval
+define.*[].sequence[].message
+define.*[].sequence[].metadata
+define.*[].sequence[].sse
+define.*[].sequence[].sse[].data (required)
+define.*[].sequence[].sse[].event
+define.*[].sequence[].sse[].id
+define.*[].sequence[].status
+define.*[].sequence[].stream
+define.*[].sequence[].trailers
+define.*[].set (required)
+define.*[].snapshot (required)
+define.*[].sql (required)
+define.*[].statuses
+define.*[].stub (required)
+define.*[].submit (required)
+define.*[].timeout
+define.*[].times
+define.*[].use (required)
+define.*[].webhook
+define.*[].webhook.event
+define.*[].webhook.invalidSignature
+define.*[].webhook.provider (required)
+define.*[].webhook.provider.algorithm
+define.*[].webhook.provider.encoding enum: hex|base64
+define.*[].webhook.provider.header (required)
+define.*[].webhook.provider.prefix
+define.*[].webhook.secret (required)
+define.*[].webhook.stale
+define.*[].webhook.url
+define.*[].when
+define.*[].when.body
+define.*[].when.form
+define.*[].when.headers
+define.*[].when.json
+define.*[].when.metadata
+define.*[].when.query
+define.*[].when.variables
+define.*[].where
+define.*[].with
+define.*[].within
+scenarios (required)
+scenarios[].each
+scenarios[].name (required)
+scenarios[].only
+scenarios[].runIf
+scenarios[].runIf.env (required)
+scenarios[].runIf.equals
+scenarios[].skip
+scenarios[].skipIf
+scenarios[].skipIf.env (required)
+scenarios[].skipIf.equals
+scenarios[].steps (required)
+scenarios[].steps[].auth
+scenarios[].steps[].body
+scenarios[].steps[].call
+scenarios[].steps[].capture
+scenarios[].steps[].changes (required)
+scenarios[].steps[].changes.*.deleted
+scenarios[].steps[].changes.*.inserted
+scenarios[].steps[].changes.*.updated
+scenarios[].steps[].chaos (required)
+scenarios[].steps[].checkpoint (required)
+scenarios[].steps[].concurrency
+scenarios[].steps[].count
+scenarios[].steps[].db (required)
+scenarios[].steps[].delay
+scenarios[].steps[].errorRate
+scenarios[].steps[].every
+scenarios[].steps[].expect
+scenarios[].steps[].expect.cookies
+scenarios[].steps[].expect.count
+scenarios[].steps[].expect.duration
+scenarios[].steps[].expect.events
+scenarios[].steps[].expect.headers
+scenarios[].steps[].expect.json
+scenarios[].steps[].expect.message
+scenarios[].steps[].expect.messages
+scenarios[].steps[].expect.metadata
+scenarios[].steps[].expect.queries
+scenarios[].steps[].expect.rows
+scenarios[].steps[].expect.schema
+scenarios[].steps[].expect.status
+scenarios[].steps[].expect.statusMessage
+scenarios[].steps[].expect.statuses
+scenarios[].steps[].expect.text
+scenarios[].steps[].expect.trailers
+scenarios[].steps[].fail
+scenarios[].steps[].fail.message
+scenarios[].steps[].fail.metadata
+scenarios[].steps[].fail.status (required)
+scenarios[].steps[].fail.trailers
+scenarios[].steps[].failFirst
+scenarios[].steps[].fields
+scenarios[].steps[].fields.*.content
+scenarios[].steps[].fields.*.file
+scenarios[].steps[].fields.*.filename
+scenarios[].steps[].fields.*.type
+scenarios[].steps[].follow
+scenarios[].steps[].form
+scenarios[].steps[].from
+scenarios[].steps[].graphql
+scenarios[].steps[].graphql.operationName
+scenarios[].steps[].graphql.query (required)
+scenarios[].steps[].graphql.variables
+scenarios[].steps[].grpc
+scenarios[].steps[].grpc (required)
+scenarios[].steps[].headers
+scenarios[].steps[].ignore
+scenarios[].steps[].insert (required)
+scenarios[].steps[].json
+scenarios[].steps[].latency
+scenarios[].steps[].log (required)
+scenarios[].steps[].mail (required)
+scenarios[].steps[].mail.from
+scenarios[].steps[].mail.from.$options
+scenarios[].steps[].mail.from.$regex (required)
+scenarios[].steps[].mail.html
+scenarios[].steps[].mail.html.$options
+scenarios[].steps[].mail.html.$regex (required)
+scenarios[].steps[].mail.subject
+scenarios[].steps[].mail.subject.$options
+scenarios[].steps[].mail.subject.$regex (required)
+scenarios[].steps[].mail.text
+scenarios[].steps[].mail.text.$options
+scenarios[].steps[].mail.text.$regex (required)
+scenarios[].steps[].mail.to
+scenarios[].steps[].mail.to.$options
+scenarios[].steps[].mail.to.$regex (required)
+scenarios[].steps[].make (required)
+scenarios[].steps[].mask
+scenarios[].steps[].message
+scenarios[].steps[].metadata
+scenarios[].steps[].multipart
+scenarios[].steps[].multipart.*.content
+scenarios[].steps[].multipart.*.file
+scenarios[].steps[].multipart.*.filename
+scenarios[].steps[].multipart.*.type
+scenarios[].steps[].multipart.*[].content
+scenarios[].steps[].multipart.*[].file
+scenarios[].steps[].multipart.*[].filename
+scenarios[].steps[].multipart.*[].type
+scenarios[].steps[].name
+scenarios[].steps[].networkError
+scenarios[].steps[].networkErrorRate
+scenarios[].steps[].on
+scenarios[].steps[].optional
+scenarios[].steps[].order (required)
+scenarios[].steps[].orderBy
+scenarios[].steps[].order[].call
+scenarios[].steps[].order[].grpc
+scenarios[].steps[].order[].stub (required)
+scenarios[].steps[].order[].when
+scenarios[].steps[].order[].when.body
+scenarios[].steps[].order[].when.form
+scenarios[].steps[].order[].when.headers
+scenarios[].steps[].order[].when.json
+scenarios[].steps[].order[].when.metadata
+scenarios[].steps[].order[].when.query
+scenarios[].steps[].order[].when.variables
+scenarios[].steps[].params
+scenarios[].steps[].query
+scenarios[].steps[].received (required)
+scenarios[].steps[].reply
+scenarios[].steps[].reply.body
+scenarios[].steps[].reply.data
+scenarios[].steps[].reply.errors
+scenarios[].steps[].reply.fail
+scenarios[].steps[].reply.fail.message
+scenarios[].steps[].reply.fail.metadata
+scenarios[].steps[].reply.fail.status (required)
+scenarios[].steps[].reply.fail.trailers
+scenarios[].steps[].reply.file
+scenarios[].steps[].reply.headers
+scenarios[].steps[].reply.interval
+scenarios[].steps[].reply.message
+scenarios[].steps[].reply.metadata
+scenarios[].steps[].reply.sse
+scenarios[].steps[].reply.sse[].data (required)
+scenarios[].steps[].reply.sse[].event
+scenarios[].steps[].reply.sse[].id
+scenarios[].steps[].reply.status
+scenarios[].steps[].reply.stream
+scenarios[].steps[].reply.trailers
+scenarios[].steps[].request (required)
+scenarios[].steps[].rows
+scenarios[].steps[].rows (required)
+scenarios[].steps[].seed
+scenarios[].steps[].sequence
+scenarios[].steps[].sequence[].body
+scenarios[].steps[].sequence[].data
+scenarios[].steps[].sequence[].errors
+scenarios[].steps[].sequence[].fail
+scenarios[].steps[].sequence[].fail.message
+scenarios[].steps[].sequence[].fail.metadata
+scenarios[].steps[].sequence[].fail.status (required)
+scenarios[].steps[].sequence[].fail.trailers
+scenarios[].steps[].sequence[].file
+scenarios[].steps[].sequence[].headers
+scenarios[].steps[].sequence[].interval
+scenarios[].steps[].sequence[].message
+scenarios[].steps[].sequence[].metadata
+scenarios[].steps[].sequence[].sse
+scenarios[].steps[].sequence[].sse[].data (required)
+scenarios[].steps[].sequence[].sse[].event
+scenarios[].steps[].sequence[].sse[].id
+scenarios[].steps[].sequence[].status
+scenarios[].steps[].sequence[].stream
+scenarios[].steps[].sequence[].trailers
+scenarios[].steps[].set (required)
+scenarios[].steps[].snapshot (required)
+scenarios[].steps[].sql (required)
+scenarios[].steps[].statuses
+scenarios[].steps[].stub (required)
+scenarios[].steps[].submit (required)
+scenarios[].steps[].timeout
+scenarios[].steps[].times
+scenarios[].steps[].use (required)
+scenarios[].steps[].webhook
+scenarios[].steps[].webhook.event
+scenarios[].steps[].webhook.invalidSignature
+scenarios[].steps[].webhook.provider (required)
+scenarios[].steps[].webhook.provider.algorithm
+scenarios[].steps[].webhook.provider.encoding enum: hex|base64
+scenarios[].steps[].webhook.provider.header (required)
+scenarios[].steps[].webhook.provider.prefix
+scenarios[].steps[].webhook.secret (required)
+scenarios[].steps[].webhook.stale
+scenarios[].steps[].webhook.url
+scenarios[].steps[].when
+scenarios[].steps[].when.body
+scenarios[].steps[].when.form
+scenarios[].steps[].when.headers
+scenarios[].steps[].when.json
+scenarios[].steps[].when.metadata
+scenarios[].steps[].when.query
+scenarios[].steps[].when.variables
+scenarios[].steps[].where
+scenarios[].steps[].with
+scenarios[].steps[].within
+scenarios[].tags
+scenarios[].timeout
+setup
+setup[].auth
+setup[].body
+setup[].call
+setup[].capture
+setup[].changes (required)
+setup[].changes.*.deleted
+setup[].changes.*.inserted
+setup[].changes.*.updated
+setup[].chaos (required)
+setup[].checkpoint (required)
+setup[].concurrency
+setup[].count
+setup[].db (required)
+setup[].delay
+setup[].errorRate
+setup[].every
+setup[].expect
+setup[].expect.cookies
+setup[].expect.count
+setup[].expect.duration
+setup[].expect.events
+setup[].expect.headers
+setup[].expect.json
+setup[].expect.message
+setup[].expect.messages
+setup[].expect.metadata
+setup[].expect.queries
+setup[].expect.rows
+setup[].expect.schema
+setup[].expect.status
+setup[].expect.statusMessage
+setup[].expect.statuses
+setup[].expect.text
+setup[].expect.trailers
+setup[].fail
+setup[].fail.message
+setup[].fail.metadata
+setup[].fail.status (required)
+setup[].fail.trailers
+setup[].failFirst
+setup[].fields
+setup[].fields.*.content
+setup[].fields.*.file
+setup[].fields.*.filename
+setup[].fields.*.type
+setup[].follow
+setup[].form
+setup[].from
+setup[].graphql
+setup[].graphql.operationName
+setup[].graphql.query (required)
+setup[].graphql.variables
+setup[].grpc
+setup[].grpc (required)
+setup[].headers
+setup[].ignore
+setup[].insert (required)
+setup[].json
+setup[].latency
+setup[].log (required)
+setup[].mail (required)
+setup[].mail.from
+setup[].mail.from.$options
+setup[].mail.from.$regex (required)
+setup[].mail.html
+setup[].mail.html.$options
+setup[].mail.html.$regex (required)
+setup[].mail.subject
+setup[].mail.subject.$options
+setup[].mail.subject.$regex (required)
+setup[].mail.text
+setup[].mail.text.$options
+setup[].mail.text.$regex (required)
+setup[].mail.to
+setup[].mail.to.$options
+setup[].mail.to.$regex (required)
+setup[].make (required)
+setup[].mask
+setup[].message
+setup[].metadata
+setup[].multipart
+setup[].multipart.*.content
+setup[].multipart.*.file
+setup[].multipart.*.filename
+setup[].multipart.*.type
+setup[].multipart.*[].content
+setup[].multipart.*[].file
+setup[].multipart.*[].filename
+setup[].multipart.*[].type
+setup[].name
+setup[].networkError
+setup[].networkErrorRate
+setup[].on
+setup[].optional
+setup[].order (required)
+setup[].orderBy
+setup[].order[].call
+setup[].order[].grpc
+setup[].order[].stub (required)
+setup[].order[].when
+setup[].order[].when.body
+setup[].order[].when.form
+setup[].order[].when.headers
+setup[].order[].when.json
+setup[].order[].when.metadata
+setup[].order[].when.query
+setup[].order[].when.variables
+setup[].params
+setup[].query
+setup[].received (required)
+setup[].reply
+setup[].reply.body
+setup[].reply.data
+setup[].reply.errors
+setup[].reply.fail
+setup[].reply.fail.message
+setup[].reply.fail.metadata
+setup[].reply.fail.status (required)
+setup[].reply.fail.trailers
+setup[].reply.file
+setup[].reply.headers
+setup[].reply.interval
+setup[].reply.message
+setup[].reply.metadata
+setup[].reply.sse
+setup[].reply.sse[].data (required)
+setup[].reply.sse[].event
+setup[].reply.sse[].id
+setup[].reply.status
+setup[].reply.stream
+setup[].reply.trailers
+setup[].request (required)
+setup[].rows
+setup[].rows (required)
+setup[].seed
+setup[].sequence
+setup[].sequence[].body
+setup[].sequence[].data
+setup[].sequence[].errors
+setup[].sequence[].fail
+setup[].sequence[].fail.message
+setup[].sequence[].fail.metadata
+setup[].sequence[].fail.status (required)
+setup[].sequence[].fail.trailers
+setup[].sequence[].file
+setup[].sequence[].headers
+setup[].sequence[].interval
+setup[].sequence[].message
+setup[].sequence[].metadata
+setup[].sequence[].sse
+setup[].sequence[].sse[].data (required)
+setup[].sequence[].sse[].event
+setup[].sequence[].sse[].id
+setup[].sequence[].status
+setup[].sequence[].stream
+setup[].sequence[].trailers
+setup[].set (required)
+setup[].snapshot (required)
+setup[].sql (required)
+setup[].statuses
+setup[].stub (required)
+setup[].submit (required)
+setup[].timeout
+setup[].times
+setup[].use (required)
+setup[].webhook
+setup[].webhook.event
+setup[].webhook.invalidSignature
+setup[].webhook.provider (required)
+setup[].webhook.provider.algorithm
+setup[].webhook.provider.encoding enum: hex|base64
+setup[].webhook.provider.header (required)
+setup[].webhook.provider.prefix
+setup[].webhook.secret (required)
+setup[].webhook.stale
+setup[].webhook.url
+setup[].when
+setup[].when.body
+setup[].when.form
+setup[].when.headers
+setup[].when.json
+setup[].when.metadata
+setup[].when.query
+setup[].when.variables
+setup[].where
+setup[].with
+setup[].within

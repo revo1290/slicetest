@@ -35,7 +35,7 @@ const TYPES = {
 // Every flag `slicetest --help` documents, with its short form where it has one.
 const CLI_FLAGS = [
   "--config", "-c", "--watch", "-w", "--name", "-t", "--failed", "--tag", "--spec", "--out", "--port", "--stub", "--upstream", "--uncovered", "--force", "--run",
-  "--update", "-u", "--reporter", "--output-file", "--shard", "--shuffle", "--seed", "--retry", "--repeats", "--bail", "--timeout", "--diagrams", "--sql", "--json",
+  "--update", "-u", "--reporter", "--output-file", "--shard", "--shuffle", "--seed", "--retry", "--repeats", "--bail", "--timeout", "--diagrams", "--report", "--sql", "--json",
   "--version", "-v", "--help", "-h",
 ] as const;
 const BOOLEAN_FLAGS = new Set(["--watch", "-w", "--failed", "--uncovered", "--force", "--run", "--update", "-u", "--shuffle", "--json", "--version", "-v", "--help", "-h"]);

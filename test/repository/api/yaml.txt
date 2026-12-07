@@ -1,0 +1,352 @@
+// Exports
+
+// ChangeSpec
+type ChangeSpec = {
+    inserted?: number | unknown[];
+    updated?: number | unknown[];
+    deleted?: number | unknown[];
+};
+
+// ChangesStep
+interface ChangesStep {
+    changes: Record<string, ChangeSpec>;
+    within?: number;
+    ignore?: string[];
+}
+
+// ChaosStep
+interface ChaosStep {
+    chaos: string;
+    failFirst?: number;
+    errorRate?: number;
+    statuses?: (number | string)[];
+    networkErrorRate?: number;
+    latency?: number | [number, number];
+    seed?: number;
+}
+
+// CheckpointStep
+interface CheckpointStep {
+    checkpoint: true;
+}
+
+// Conditions
+interface Conditions {
+    query?: Record<string, unknown>;
+    headers?: Record<string, unknown>;
+    json?: unknown;
+    form?: Record<string, unknown>;
+    body?: unknown;
+    variables?: unknown;
+    metadata?: Record<string, unknown>;
+}
+
+// conditionSkips
+function conditionSkips(sc: Pick<YamlScenario, "skipIf" | "runIf">, env?: Record<string, string | undefined>): boolean;
+
+// DbStep
+interface DbStep {
+    db: string;
+    where?: Record<string, unknown>;
+    orderBy?: string | string[];
+    expect?: {
+        rows?: unknown[];
+        count?: number;
+    };
+    capture?: Record<string, string>;
+    within?: number;
+}
+
+// EnvCondition
+interface EnvCondition {
+    env: string;
+    equals?: string | number | boolean;
+}
+
+// FilePart
+interface FilePart {
+    file?: string;
+    content?: unknown;
+    filename?: string;
+    type?: string;
+}
+
+// GrpcStep
+interface GrpcStep {
+    grpc: string;
+    message?: unknown;
+    metadata?: Record<string, string>;
+    timeout?: number;
+    expect?: {
+        status?: string | number;
+        statusMessage?: unknown;
+        message?: unknown;
+        messages?: unknown[];
+        metadata?: Record<string, unknown>;
+        trailers?: Record<string, unknown>;
+        duration?: number | Record<string, unknown>;
+    };
+    capture?: Record<string, string>;
+    within?: number;
+    every?: number;
+}
+
+// InsertStep
+interface InsertStep {
+    insert: string;
+    rows: Record<string, unknown> | Record<string, unknown>[];
+    capture?: Record<string, string>;
+}
+
+// LogStep
+interface LogStep {
+    log: string;
+    from?: string;
+    within?: number;
+}
+
+// lookup
+function lookup(obj: unknown, path: string): unknown;
+
+// MailStep
+interface MailStep {
+    mail: {
+        to?: unknown;
+        from?: unknown;
+        subject?: unknown;
+        text?: unknown;
+        html?: unknown;
+    };
+    times?: number;
+    within?: number;
+    capture?: Record<string, string>;
+}
+
+// MakeStep
+interface MakeStep {
+    make: string;
+    rows?: Record<string, unknown> | Record<string, unknown>[];
+    count?: number;
+    capture?: Record<string, string>;
+}
+
+// OrderStep
+interface OrderStep {
+    order: (string | {
+        stub: string;
+        call?: string;
+        grpc?: string;
+        when?: Conditions;
+    })[];
+    within?: number;
+}
+
+// parseScenarioFile
+function parseScenarioFile(text: string, file: string): YamlFile;
+
+// ReceivedStep
+interface ReceivedStep {
+    received: string;
+    call?: string;
+    graphql?: string;
+    grpc?: string;
+    when?: Conditions;
+    times?: number;
+    within?: number;
+}
+
+// RequestStep
+interface RequestStep {
+    request: string;
+    headers?: Record<string, string>;
+    query?: Record<string, unknown>;
+    json?: unknown;
+    form?: Record<string, unknown>;
+    multipart?: Record<string, unknown>;
+    body?: string;
+    graphql?: string | {
+        query: string;
+        variables?: Record<string, unknown>;
+        operationName?: string;
+    };
+    follow?: boolean;
+    auth?: true | Record<string, unknown>;
+    webhook?: {
+        provider: string | {
+            header: string;
+            algorithm?: string;
+            encoding?: "hex" | "base64";
+            prefix?: string;
+        };
+        secret: string;
+        event?: string;
+        stale?: boolean;
+        invalidSignature?: boolean;
+    };
+    concurrency?: number;
+    within?: number;
+    every?: number;
+    timeout?: number;
+    expect?: {
+        events?: Record<string, unknown>[];
+        cookies?: Record<string, Record<string, unknown> | null>;
+        duration?: number | Record<string, unknown>;
+        status?: number | string | (number | string)[];
+        statuses?: Record<string, number>;
+        headers?: Record<string, unknown>;
+        json?: unknown;
+        text?: unknown;
+        queries?: number;
+        schema?: string | object;
+    };
+    capture?: Record<string, string>;
+}
+
+// scenarioTitle
+function scenarioTitle(name: string, row: Record<string, unknown>, index: number): string;
+
+// SetStep
+interface SetStep {
+    set: Record<string, unknown>;
+}
+
+// SnapshotStep
+interface SnapshotStep {
+    snapshot: true;
+    mask?: string[];
+}
+
+// SqlStep
+interface SqlStep {
+    sql: string;
+    params?: unknown[];
+    expect?: {
+        rows?: unknown[];
+        count?: number;
+    };
+    capture?: Record<string, string>;
+    within?: number;
+}
+
+// Step
+type Step = (StubStep | RequestStep | GrpcStep | SubmitStep | InsertStep | MakeStep | ChaosStep | SqlStep | DbStep | ReceivedStep | ChangesStep | CheckpointStep | SetStep | OrderStep | LogStep | SnapshotStep | MailStep | UseStep) & {
+    line: number;
+    name?: string;
+};
+
+// StubStep
+interface StubStep {
+    stub: string;
+    on?: string;
+    graphql?: string;
+    grpc?: string;
+    fail?: string | number | {
+        status: string | number;
+        message?: string;
+        metadata?: Record<string, string>;
+        trailers?: Record<string, string>;
+    };
+    when?: Conditions;
+    reply?: {
+        status?: number;
+        headers?: Record<string, string>;
+        body?: unknown;
+        file?: string;
+        sse?: {
+            event?: string;
+            data: unknown;
+            id?: string;
+        }[];
+    } & GraphQLReply & GrpcReply;
+    sequence?: ({
+        status?: number;
+        headers?: Record<string, string>;
+        body?: unknown;
+        file?: string;
+        sse?: {
+            event?: string;
+            data: unknown;
+            id?: string;
+        }[];
+    } & GraphQLReply & GrpcReply)[];
+    networkError?: boolean;
+    times?: number;
+    delay?: number;
+    optional?: boolean;
+}
+
+// SubmitStep
+interface SubmitStep {
+    submit: string | true;
+    form?: string | number;
+    fields?: Record<string, string | number | boolean | (string | number)[] | FilePart>;
+    headers?: Record<string, string>;
+    follow?: boolean;
+    expect?: {
+        events?: Record<string, unknown>[];
+        cookies?: Record<string, Record<string, unknown> | null>;
+        duration?: number | Record<string, unknown>;
+        status?: number | string | (number | string)[];
+        headers?: Record<string, unknown>;
+        json?: unknown;
+        text?: unknown;
+        schema?: string | object;
+    };
+    capture?: Record<string, string>;
+}
+
+// UseStep
+interface UseStep {
+    use: string;
+    with?: Record<string, unknown>;
+}
+
+// YamlFile
+interface YamlFile {
+    file: string;
+    path?: string;
+    setup: Step[];
+    define: Record<string, {
+        params: string[];
+        steps: Step[];
+    }>;
+    scenarios: YamlScenario[];
+}
+
+// YamlScenario
+interface YamlScenario {
+    name: string;
+    line: number;
+    each?: Record<string, unknown>[];
+    skip?: boolean;
+    only?: boolean;
+    skipIf?: EnvCondition;
+    runIf?: EnvCondition;
+    timeout?: number;
+    tags?: string[];
+    steps: Step[];
+}
+
+// YamlScenarioError
+class YamlScenarioError extends Error {
+}
+
+// Declarations the exports refer to
+
+// scenario-yaml/step: GraphQLReply
+type GraphQLReply = {
+    data?: unknown;
+    errors?: (string | {
+        message: string;
+    })[];
+};
+
+// scenario-yaml/step: GrpcReply
+type GrpcReply = {
+    message?: unknown;
+    stream?: unknown[];
+    metadata?: Record<string, string>;
+    trailers?: Record<string, string>;
+    interval?: number;
+    fail?: StubStep["fail"];
+};
