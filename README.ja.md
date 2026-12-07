@@ -151,7 +151,9 @@ redact:
 - **Postgres / MySQL / SQLite** で同じシナリオと同じヘルパー。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。
 - **GitHub Actions**: 失敗した YAML の手順を PR の該当行に注釈し、ジョブサマリーに失敗の一覧と OpenAPI カバレッジを出します。設定は不要です。
 
-各機能の書き方は [英語版 README](README.md) を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。
+`openapi.minCoverage` と `grpc.minCoverage` は全件実行に適用されます。対象の呼び出しがゼロなら 0% として扱い、丸め前の割合で判定します。正の閾値を指定した全件実行で仕様を取得できないなど、カバレッジを計算できない場合も失敗します。
+
+各機能の書き方は [英語版 README](README.md) を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。公開 API の範囲、CLI の終了コード、非推奨の扱いは [docs/stability.md](docs/stability.md)（英語）にあります。
 
 ## TypeScript で書く場合
 
@@ -205,7 +207,7 @@ JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "
 | macOS・Windows | Node 24.x とロックファイルの Vitest でユニットテストとビルド済みパッケージ・CLI を検証。PostgreSQL はローカル起動。macOS は Homebrew の PostgreSQL 19、Windows はランナーに付属する版を使用。 |
 | Linux の DB | Docker の PostgreSQL 19 と MySQL 9.7（ロックファイルの `mysql2` を使用）、Node 組み込みの SQLite。 |
 
-週次 CI では最新の安定版 Node.js と最新の npm 依存関係を組み合わせて検証します。定期実行が失敗すると、同じ障害を追跡する Issue が開いていない場合に新規 Issue を作成します。対応方針と組み合わせの詳細は[英語版の互換性表](README.md#compatibility-and-releases)を参照してください。公開 API の範囲（エクスポート名、設定・シナリオのキー、コマンドラインと終了コード、MCP ツール）、告知なく変わり得るもの、破壊的変更の表記は[英語版の安定性ガイド](docs/stability.md)にまとめています。
+週次 CI では最新の安定版 Node.js と最新の npm 依存関係を組み合わせて検証します。定期実行が失敗すると、同じ障害を追跡する Issue が開いていない場合に新規 Issue を作成します。対応方針と組み合わせの詳細は[英語版の互換性表](README.md#compatibility-and-releases)を参照してください。
 
 ## フィードバック
 

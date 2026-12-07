@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { ResolvedOptions } from "../config/config.js";
 import { interpolate } from "../environment/app.js";
-import { connectionVars } from "./connection.js";
+import { connectionVars, maskPassword } from "./connection.js";
 import { startServer } from "./db-server.js";
 import { engineFor, type Admin, type Engine } from "./drivers/index.js";
 import { applySqlFiles, sqlMigrationFiles } from "./sql-migrations.js";
@@ -35,7 +35,10 @@ export async function startDatabase(opts: ResolvedOptions, ready: Promise<void>)
   let admin: Admin | undefined;
   let template: string;
   try {
-    admin = await engine.admin(adminUrl);
+    admin = await engine.admin(adminUrl).catch((e: Error) => {
+      if (!opts.db.url) throw e;
+      throw new Error(`slicetest: cannot connect to ${maskPassword(adminUrl)}, the database server in db.url (or SLICETEST_DATABASE_URL): ${reason(e)}`);
+    });
     if (!stopContainer) await dropStale(admin);
     const key = opts.db.reuse ? await migrationKey(opts) : undefined;
     template = key ? await cachedTemplate(admin, engine, opts, key) : await freshTemplate(admin, engine, opts, prefix);
@@ -193,4 +196,10 @@ async function run(cmd: string, args: string[], cwd: string, env: Record<string,
     const err = e as { stdout?: string; stderr?: string; message: string };
     throw new Error(`slicetest: migration failed: ${cmd} ${args.join(" ")}\n${err.stderr || err.stdout || err.message}`);
   }
+}
+
+/** An AggregateError (a host that resolves to several addresses) has no message of its own. */
+function reason(e: Error) {
+  const inner = (e as Error & { errors?: Error[] }).errors;
+  return e.message || inner?.map((i) => i.message).filter(Boolean).join("; ") || String(e);
 }

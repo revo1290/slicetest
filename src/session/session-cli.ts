@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { parse } from "yaml";
+import { parseConfigText } from "../config/config-file.js";
 import { killProcessTree } from "../environment/app.js";
 import { compatStart } from "../cli/cli-run.js";
 import { CONFIG_NAMES, type SlicetestOptions } from "../config/config.js";
@@ -277,7 +277,7 @@ export async function serveSession(configPath: string, options: SlicetestOptions
 async function serveFromEnv(configPath: string) {
   const setup = JSON.parse(process.env[SESSION_ENV] ?? "null") as SessionSetup | null;
   if (!setup) throw new Error("slicetest session: serve is run by `npx slicetest session start`");
-  const { include: _, ...options } = (parse(await readFile(configPath, "utf8")) ?? {}) as SlicetestOptions & { include?: unknown };
+  const { include: _, ...options } = parseConfigText<SlicetestOptions & { include?: unknown }>(await readFile(configPath, "utf8"), configPath);
   delete process.env[SESSION_ENV];
   await serveSession(configPath, options, setup);
 }

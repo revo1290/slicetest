@@ -257,3 +257,13 @@ test("network problems are reported: a proxy that refuses, an unreadable network
   const none = await doctor(direct, healthy, { PATH: path.dirname(process.execPath), HTTPS_PROXY: "http://proxy.corp:8080" });
   expect(none.find((c) => c.label === "no upstream proxy")).toMatchObject({ status: "ok", detail: "network.proxy is false: hosts no stub answers are reached directly" });
 });
+
+test("a config that isn't valid YAML fails the config check with the file's path", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-doctor-"));
+  const config = path.join(dir, "slicetest.config.yaml");
+  await writeFile(config, "app: { command: node app.mjs\n");
+  const checks = await doctor(config, healthy, { PATH: path.dirname(process.execPath) });
+  const failed = checks.find((c) => c.status === "fail");
+  expect(failed?.label).toContain("config");
+  expect(failed?.detail).toContain(`${config} is not valid YAML`);
+});

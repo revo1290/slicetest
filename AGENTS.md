@@ -28,7 +28,7 @@ Put shared behavior with the module that owns it. The runner and commands compos
 | --- | --- |
 | `test/unit/` | Focused rules and data transformations, such as parsing, lookup and validation. Assert on returned values or errors. Temporary files are fine. |
 | `test/integration/` | Actual app processes, Vitest runs, sockets and database behavior. Use the entry point and check observed effects such as a response, whether another scenario starts clean, a saved file or a CLI exit code. |
-| `test/repository/` | Contracts for the published names, types and schemas, and promises made by the GitHub workflows. `public-api.test.ts` lists what the entry points export; read entry points from the package manifest when testing the declaration graph. |
+| `test/repository/` | Contracts for the published names, types and schemas, and promises made by the GitHub workflows. `public-api.test.ts` pins exports, config keys, step kinds, CLI flags and MCP tools. Read entry points from the package manifest when testing the declaration graph. |
 | `test/package/` | Consumer flows through the built JavaScript and CLI, including record, session, MCP, init and the exit codes of misused commands. |
 | `test/stacks/` | Install the packed package in real projects and take each stack from init to a passing run. |
 

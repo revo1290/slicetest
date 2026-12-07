@@ -2,19 +2,24 @@
 
 ## Unreleased
 
-What a user can rely on is written down and tested.
-
-- [docs/stability.md](docs/stability.md) says which surfaces are public API (the names exported by `slicetest`, `slicetest/vitest` and `slicetest/yaml`, the config and scenario keys, the command line and its exit codes, the MCP tools), which output can change in any release, the labels a changelog entry carries when it can break a passing suite, and how to upgrade.
-- `test/repository/public-api.test.ts` lists every name the three entry points export, as values and as types, and checks the values at runtime: an export that is added, removed or renamed without updating the list fails the test. `test/package/cli-exit-dist.mjs` runs on the built CLI (in `npm run test:dist`, so on macOS and Windows too) and pins the exit code and the stream of the usual misuses: an unknown or misspelt option, a missing config, `gen` without a spec, `import` without a file, a bad `--sql` mode.
-
 Test-runner basics that were missing.
 
+- **Tightens an existing check:** OpenAPI and gRPC enforce their coverage minimum on full runs even with zero covered responses or methods, and compare the ratio before rounding. Full runs with a positive minimum fail if coverage cannot be measured, for example when all scenarios are skipped and no `openapi.fromApp` spec is collected.
 - Parallel scenarios using `openapi.fromApp` validate responses against the spec each worker fetched. Coverage uses a complete copy of the spec even when workers fetch it at the same time.
 - `npx slicetest --repeats <n>` runs every scenario `n` more times, each after a fresh reset, and fails it if any run fails: a scenario that only passes some of the time shows up, where `--retry` would hide it.
 - `npx slicetest --bail <n>` stops the run after `n` failed scenarios. A run cut short that way is reported as partial, so `openapi.minCoverage` and `grpc.minCoverage` aren't enforced on it.
 - `timeout` in the config (and `npx slicetest --timeout <ms>`) sets how long a scenario may run. Before, only a scenario's own `timeout` or a Vitest config's `testTimeout` could, so a YAML-only project was stuck with Vitest's 5000 ms for `restart: scenario`, `within` and slow apps unless every scenario said otherwise. A `testTimeout` set in the project's own Vitest config, or by `--testTimeout`, still wins. `schema/config.schema.json` has the key.
 - A YAML scenario with both `skip: true` and `only: true` is skipped, as `slicetest list` already showed it. It used to run as the `only` one and so left every other scenario of its file skipped.
 - `scenario.skipIf(condition)` and `scenario.runIf(condition)` register a scenario that is skipped, and shown as skipped, by a condition such as a missing key or `process.env.CI`. In YAML the same is `skipIf: { env: CI }` and `runIf: { env: STRIPE_KEY }` on a scenario (`equals:` compares the value instead of checking that it is set); `schema/scenario.schema.json` has them, and `slicetest list` shows a scenario they leave out as skipped.
+
+Stability checks for a project that upgrades. Nothing here changes how a valid config or scenario behaves.
+
+- `docs/stability.md` says what counts as public (exports, config keys, scenario step kinds, CLI flags, MCP tools), what doesn't, how versions are labelled and how deprecation works.
+- `test/repository/public-api.test.ts` fails when an export, type, config key, step kind, CLI flag or MCP tool is removed, and when one is added without being listed.
+- `test/package/cli-exit-dist.mjs` checks exit codes and output streams for 12 built CLI invocations, including help, version, unknown options and missing arguments. It runs as part of `npm run test:dist`.
+- A config file that isn't valid YAML is reported with its path (`slicetest: <file> is not valid YAML: …`), and one that is a list or a string says it must be a mapping of options; it used to give the YAML parser's text without the file, or `unknown key 0; did you mean "db"?`. This holds for `npx slicetest`, `doctor`, `session`, `record`, `mcp`, `gen`, `list`, `import` and `slicetest({ … })` reading a config file.
+- A `db.url` (or `SLICETEST_DATABASE_URL`) that can't be reached is reported as `slicetest: cannot connect to postgres://user:***@host:port/db, the database server in db.url (or SLICETEST_DATABASE_URL): <reason>`, with the password masked. It used to be the driver's bare `connect ECONNREFUSED …`, which named neither the setting nor the server.
+- A `db.seed` file that doesn't exist fails with `slicetest: db.seed: cannot read <path>: file not found` instead of a bare `ENOENT … open '<path>'`.
 
 Security and dependency updates. `npm audit` reports 0 vulnerabilities (it reported 15, one critical).
 

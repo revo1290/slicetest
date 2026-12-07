@@ -5,7 +5,7 @@ import type { Plugin } from "vite";
 import { configDefaults } from "vitest/config";
 import { CONFIG_NAMES, resolveOptions, type ResolvedOptions, type SlicetestOptions } from "../config/config.js";
 import { buildAll } from "../environment/build.js";
-import { parse } from "yaml";
+import { parseConfigText } from "../config/config-file.js";
 import { parseScenarioFile } from "../scenario-yaml/parse.js";
 import { setupFailed } from "./setup-state.js";
 import { appDirs, classifyChange, gitIgnored } from "./watch.js";
@@ -21,7 +21,7 @@ export function loadConfigFile(root: string, file?: string): SlicetestOptions {
   if (!found || !existsSync(found)) {
     throw new Error(`slicetest: ${file ? `config file ${found} not found` : `no ${CONFIG_NAMES.join(" / ")} in ${root}; pass the options to slicetest({ ... }) or run "npx slicetest init"`}`);
   }
-  const { include: _, ...options } = (parse(readFileSync(found, "utf8")) ?? {}) as SlicetestOptions & { include?: unknown };
+  const { include: _, ...options } = parseConfigText<SlicetestOptions & { include?: unknown }>(readFileSync(found, "utf8"), found);
   return options;
 }
 
