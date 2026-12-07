@@ -45,7 +45,7 @@ test("text from the app and the stubs is escaped wherever it lands, so a respons
     NOW,
   );
   // The page's own script is the only one, and no tag or attribute came from the data.
-  expect(html.match(/<script/g)).toHaveLength(1);
+  expect(html.match(/<script/gi)).toHaveLength(1);
   expect(html).not.toContain("<img");
   expect(html).not.toContain("onerror=alert(1)>");
   expect(html).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
@@ -53,7 +53,9 @@ test("text from the app and the stubs is escaped wherever it lands, so a respons
 
 test("the policy allows exactly the page's own script", () => {
   const html = renderReport([record()], "0.0.0", NOW);
-  const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]!;
+  // Not a regex over HTML: the page writes its one script in lower case, and the test reads it as the page does.
+  const open = html.indexOf("<script>") + "<script>".length;
+  const script = html.slice(open, html.lastIndexOf("</script>"));
   const hash = createHash("sha256").update(script).digest("base64");
   expect(html).toContain(`script-src 'sha256-${hash}'`);
   expect(html).toContain("default-src 'none'");
