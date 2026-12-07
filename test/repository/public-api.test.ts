@@ -68,8 +68,10 @@ describe("type exports of the package entry points", () => {
 
   /** The names `export type { … }` and `export { …, type … }` lines of a declaration file give to the package. */
   const typeNames = async (file: string) => {
+    const declaration = await readFile(file, "utf8");
+    expect(declaration, `${path.basename(file)} must list its exports by name`).not.toMatch(/^export\s+(?:type\s+)?\*/m);
     const names: string[] = [];
-    for (const [, kind, list] of (await readFile(file, "utf8")).matchAll(/^export (type )?\{([^}]*)\}/gm)) {
+    for (const [, kind, list] of declaration.matchAll(/^export (type )?\{([^}]*)\}/gm)) {
       for (const item of list!.split(",").map((s) => s.trim()).filter(Boolean)) {
         const typeOnly = !!kind || item.startsWith("type ");
         if (typeOnly) names.push(item.replace(/^type /, "").split(/\s+as\s+/).pop()!);

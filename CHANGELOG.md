@@ -16,6 +16,7 @@ Stability checks for a project that upgrades. Nothing here changes how a valid c
 
 - `docs/stability.md` says what counts as public (exports, config keys, scenario step kinds, CLI flags, MCP tools), what doesn't, how versions are labelled and how deprecation works.
 - `test/repository/public-api.test.ts` fails when an export, type, config key, step kind, CLI flag or MCP tool is removed, and when one is added without being listed.
+- `test/package/cli-exit-dist.mjs` checks exit codes and output streams for 12 built CLI invocations, including help, version, unknown options and missing arguments. It runs as part of `npm run test:dist`.
 - A config file that isn't valid YAML is reported with its path (`slicetest: <file> is not valid YAML: …`), and one that is a list or a string says it must be a mapping of options; it used to give the YAML parser's text without the file, or `unknown key 0; did you mean "db"?`. This holds for `npx slicetest`, `doctor`, `session`, `record`, `mcp`, `gen`, `list`, `import` and `slicetest({ … })` reading a config file.
 - A `db.url` (or `SLICETEST_DATABASE_URL`) that can't be reached is reported as `slicetest: cannot connect to postgres://user:***@host:port/db, the database server in db.url (or SLICETEST_DATABASE_URL): <reason>`, with the password masked. It used to be the driver's bare `connect ECONNREFUSED …`, which named neither the setting nor the server.
 - A `db.seed` file that doesn't exist fails with `slicetest: db.seed: cannot read <path>: file not found` instead of a bare `ENOENT … open '<path>'`.

@@ -11,9 +11,16 @@ Changing one of these without saying so in [CHANGELOG.md](../CHANGELOG.md) is a 
 | The values and types exported from `slicetest`, `slicetest/vitest` and `slicetest/yaml`, and the `exports` and `bin` entries of `package.json` | `test/repository/public-api.test.ts` compares the exports with a list, and `test/repository/package-types.test.ts` resolves the declarations without the optional peers |
 | The keys of `slicetest.config.yaml` / `slicetest()` options (the top level and the app, db, stub, container, grpc and network sections), and `schema/config.schema.json` | `public-api.test.ts` pins those keys; `config-schema.test.ts` keeps the schema and `config.ts` in step |
 | The step kinds and keys of `*.scenario.yaml`, and `schema/scenario.schema.json` | `public-api.test.ts` pins the step kinds; `schema-parity.test.ts` and `step-validation.test.ts` pin the keys and messages |
-| The CLI's flags, its subcommands (`init`, `doctor`, `gen`, `list`, `import`, `record`, `session`, `mcp`) and its exit codes (`0` ok, `1` a failed run, check or command) | `public-api.test.ts` pins the flags; tests such as `test/integration/coverage-gates.test.ts` pin the codes; the subcommands are not pinned by a list |
+| The CLI's flags, its subcommands (`init`, `doctor`, `gen`, `list`, `import`, `record`, `session`, `mcp`) and its exit codes (`0` ok, `1` a failed run, check or command) | `public-api.test.ts` pins the flags; `test/package/cli-exit-dist.mjs` checks exit codes and output streams of built CLI invocations; `test/package/config-errors-dist.mjs` and `test/integration/coverage-gates.test.ts` cover other failures |
 | The names, arguments and required arguments of the MCP tools (`session_start`, `session_request`, …) | `public-api.test.ts` |
 | The matchers and the `{{…}}` placeholders (`{{app.port}}`, `{{db.url}}`, `{{stub.<name>}}`, …) | not pinned by a list; `test/unit/interpolate.test.ts` covers the placeholder syntax |
+
+### CLI exit codes
+
+| Code | When |
+|---|---|
+| `0` | The suite passed or the command completed successfully, for example `--help` or `--version`. |
+| `1` | A scenario or coverage check failed, or the command could not proceed, for example because an option is unknown or a required config or argument is missing. For the invalid invocations covered by `cli-exit-dist.mjs`, the diagnostic goes to stderr and stdout stays empty. |
 
 ## What is not
 
@@ -49,6 +56,12 @@ A new export, type, config key, step kind, CLI flag or MCP tool (or a new argume
 - Nested config keys such as `db.migrate.*`, `app.ready.*`, `redact.*` and the keys of `openapi`, and the keys inside a step. The schema tests (`config-schema.test.ts`, `schema-parity.test.ts`) keep those in step with the code, but nothing pins them against removal.
 - A subcommand that is removed, or the flags a `session` subcommand takes.
 - A behavior change behind an unchanged name. Only the changelog, and review of it, covers that.
+
+## Upgrading
+
+1. Read the changelog entries between your version and the new one.
+2. Run `npx slicetest doctor`.
+3. Run your suite and review any snapshot diffs before updating the snapshots.
 
 ## When something does break
 

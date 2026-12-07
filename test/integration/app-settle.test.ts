@@ -35,12 +35,12 @@ test("a process that stopped listening is waited for, so its exit is seen in the
   }
 });
 
-// Accepts and drops connections, then exits: a dying process whose port hasn't closed yet, as seen on Windows.
+// Accepts and drops connections after a lag, then exits: a dying process whose port hasn't closed yet, as seen on Windows.
 const DYING = `
 const server = require("node:http").createServer((req, res) => {
   if (req.url === "/die") {
     res.end("dying");
-    server.on("connection", (socket) => socket.destroy());
+    server.on("connection", (socket) => setTimeout(() => socket.destroy(), 100));
     setTimeout(() => process.exit(9), 1000);
     return;
   }
@@ -55,7 +55,8 @@ test("a process that drops the connections it accepts is waited for too", async 
   const app = await App.start({ command: "node dying.cjs", ready: { path: "/" } }, dir, {});
   try {
     await fetch(`${app.url}/die`);
-    expect(await app.settle()).toMatchObject({ code: 9 });
+    // Not the default window: 20 ms is a heuristic that a loaded runner outran, and this test is about the drop.
+    expect(await app.settle(500)).toMatchObject({ code: 9 });
   } finally {
     await app.stop();
   }
