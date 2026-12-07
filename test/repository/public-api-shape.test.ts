@@ -35,7 +35,8 @@ function pin(file: string, actual: string, what: string, consequence: string) {
     return;
   }
   expect(existsSync(pinned), `${path.relative(repoRoot, pinned)} is missing: run UPDATE_API=1 npx vitest run --project repository public-api-shape`).toBe(true);
-  const expected = readFileSync(pinned, "utf8");
+  // A Windows checkout may have turned the file's line feeds into CRLF.
+  const expected = readFileSync(pinned, "utf8").replace(/\r\n/g, "\n");
   expect(
     actual === expected,
     [
