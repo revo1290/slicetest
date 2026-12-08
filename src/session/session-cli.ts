@@ -9,6 +9,7 @@ import { parseConfigText } from "../config/config-file.js";
 import { killProcessTree } from "../environment/app.js";
 import { compatStart } from "../cli/cli-run.js";
 import { CONFIG_NAMES, type SlicetestOptions } from "../config/config.js";
+import { machineJson } from "../reporting/machine-output.js";
 import { formatReport, type RequestReport } from "../reporting/session-report.js";
 import { SESSION_ENV, type SessionSetup } from "./session.js";
 import { sleep } from "../util/sleep.js";
@@ -98,9 +99,9 @@ export type SessionAction =
   /** `confine`: only a `*.scenario.yaml` inside the project may be written. */
   | { command: "save"; name: string; out?: string; force?: boolean; confine?: boolean };
 
-/** What a command returns: `value` for `--format json` and tools, `text` as the CLI prints it, `ok` false for a request without a response. */
+/** What a command returns: `value` for `--format json` and tools (schema/session-output.schema.json), `text` as the CLI prints it, `ok` false for a request without a response. */
 export interface SessionResult {
-  value: unknown;
+  value: object;
   text: string;
   ok: boolean;
 }
@@ -108,7 +109,7 @@ export interface SessionResult {
 /** Run one session command for the config at `configPath`. Usage errors and a missing session throw. */
 export async function runSessionAction(configPath: string, action: SessionAction): Promise<SessionResult> {
   const root = path.dirname(configPath);
-  const done = (value: unknown, text: string, ok = true): SessionResult => ({ value, text, ok });
+  const done = (value: object, text: string, ok = true): SessionResult => ({ value, text, ok });
   if (action.command === "start") {
     const state = await startSession(configPath);
     const { token: _, ...shown } = state;
@@ -201,7 +202,7 @@ export async function sessionCommand(argv: string[]) {
   const configPath = sessionConfig(values.config);
   if (command === "serve") return serveFromEnv(configPath);
   const result = await runSessionAction(configPath, cliAction(command, args, values));
-  process.stdout.write(values.format === "json" ? `${JSON.stringify(result.value, null, 2)}\n` : result.text);
+  process.stdout.write(values.format === "json" ? `${machineJson(result.value)}\n` : result.text);
   if (!result.ok) process.exitCode = 1;
 }
 

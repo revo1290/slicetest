@@ -206,10 +206,10 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (positionals[0] === "list") {
     const root = configPath && existsSync(configPath) ? path.dirname(configPath) : process.cwd();
-    const { listScenarios, formatList } = await import("./cli/list.js");
+    const { listScenarios, formatList, listJson } = await import("./cli/list.js");
     const config = configPath && existsSync(configPath) ? parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath) : undefined;
     const listed = await listScenarios(root, { filters: positionals.slice(1), name: values.name, tags: values.tag?.join(","), include: config?.include });
-    process.stdout.write(values.json ? `${JSON.stringify(listed, null, 2)}\n` : formatList(listed));
+    process.stdout.write(values.json ? listJson(listed) : formatList(listed));
     if (listed.errors.length) process.exitCode = 1;
     return;
   }

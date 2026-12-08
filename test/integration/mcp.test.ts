@@ -1,14 +1,16 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, test } from "vitest";
 import { serveMcp } from "../../src/session/mcp.js";
 import { serveSession, sessionFile, waitForSession } from "../../src/session/session-cli.js";
 import { loadConfigFile } from "../../src/runner/vitest-plugin.js";
-import { fixtures } from "../support/paths.js";
+import { fixtures, repoRoot } from "../support/paths.js";
 
 const fixture = path.join(fixtures, "session");
 const config = path.join(fixture, "slicetest.config.yaml");
@@ -73,9 +75,50 @@ test("a tool runs the same command as the CLI: a request's report comes back as 
     expect((await call("session_db", { sql: "SELECT count(*) AS n FROM votes" })).text).toBe('{"n":1}\n');
     expect(await call("session_stop")).toEqual({ isError: false, text: "Session stopped.\n" });
   } finally {
+    // A failed expectation skips session_stop above; without this, `served` never settles and hides the failure.
+    await call("session_stop");
     await mcp.close();
     await served;
     await rm(sessionFile(fixture), { force: true });
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("format: json answers carry schemaVersion and match their command's entry in schema/session-output.schema.json", { timeout: 120_000 }, async () => {
+  const schema = JSON.parse(readFileSync(path.join(repoRoot, "schema/session-output.schema.json"), "utf8"));
+  const ajv = new Ajv2020({ strict: false, allErrors: true }).addSchema(schema);
+  const matches = (command: string, text: string) => {
+    const value = JSON.parse(text);
+    const validate = ajv.getSchema(`${schema.$id}#/$defs/${command}`)!;
+    expect(value.schemaVersion, command).toBe(1);
+    expect(validate(value), `${command}: ${JSON.stringify(validate.errors)}\n${text}`).toBe(true);
+  };
+  const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-mcp-json-"));
+  const setup = { stateFile: path.join(dir, "ready.json"), token: randomBytes(16).toString("hex"), configFile: config };
+  const served = serveSession(config, loadConfigFile(fixture, "slicetest.config.yaml"), setup);
+  const ready = await waitForSession(setup.stateFile, served);
+  await mkdir(path.dirname(sessionFile(fixture)), { recursive: true });
+  await writeFile(sessionFile(fixture), JSON.stringify({ ...ready, token: setup.token }));
+  const saved = path.join(fixture, "scenarios", `mcp-json-${process.pid}.scenario.yaml`);
+  const { mcp, call } = await connect();
+  const json = async (tool: string, args: Record<string, unknown> = {}) => (await call(tool, { ...args, format: "json" })).text;
+  try {
+    matches("status", await json("session_status"));
+    matches("stub", await json("session_stub", { name: "slack", method: "POST", path: "/hook", body: { ok: true } }));
+    matches("request", await json("session_request", { method: "POST", path: "/polls", json: { title: "Tea?" } }));
+    matches("request", await json("session_request", { method: "POST", path: "/polls/1/votes", json: { choice: "a" } }));
+    matches("make", await json("session_make", { table: "polls", rows: { title: "Coffee?" } }));
+    matches("db", await json("session_db", { table: "polls" }));
+    matches("save", await json("session_save", { name: "mcp-json", out: path.relative(fixture, saved) }));
+    matches("reset", await json("session_reset"));
+    matches("stop", await json("session_stop"));
+  } finally {
+    // A failed expectation skips session_stop above; without this, `served` never settles and hides the failure.
+    await call("session_stop");
+    await mcp.close();
+    await served;
+    await rm(sessionFile(fixture), { force: true });
+    await rm(dir, { recursive: true, force: true });
+    await rm(saved, { force: true });
   }
 });

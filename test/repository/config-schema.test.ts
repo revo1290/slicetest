@@ -5,6 +5,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, NETWORK_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../../src/config/config.js";
+import { RENAMED_KEYS } from "../../src/config/renamed-keys.js";
 import { REDACT_KEYS } from "../../src/reporting/redact.js";
 import { repoRoot } from "../support/paths.js";
 
@@ -13,19 +14,43 @@ const schema = JSON.parse(readFileSync(path.join(root, "schema/config.schema.jso
 const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
 const errors = (config: unknown) => (validate(config) ? [] : validate.errors!.map((e) => `${e.instancePath} ${e.message}`));
 
+type Node = { properties?: Record<string, Node>; items?: Node; additionalProperties?: Node | boolean; oneOf?: Node[]; anyOf?: Node[]; deprecated?: boolean };
+
+/** The schema node of a dotted config path (`*`: every entry of a list or a map), through oneOf / anyOf. */
+function schemaAt(path: string): Node | undefined {
+  const step = (node: Node | undefined, key: string): Node | undefined => {
+    if (!node) return undefined;
+    const direct = key === "*" ? (node.items ?? (typeof node.additionalProperties === "object" ? node.additionalProperties : undefined)) : node.properties?.[key];
+    return direct ?? [...(node.oneOf ?? []), ...(node.anyOf ?? [])].map((n) => step(n, key)).find(Boolean);
+  };
+  return path.split(".").reduce<Node | undefined>(step, schema);
+}
+
+/** The current keys of a section: a renamed key stays in the schema, marked deprecated, until it is removed. */
+const current = (props: Record<string, Node>) => Object.keys(props).filter((k) => !props[k]!.deprecated);
+
+test("a renamed key stays in the schema, marked deprecated, next to its new name", () => {
+  for (const r of RENAMED_KEYS) {
+    expect(schemaAt(r.from)?.deprecated, `${r.from} in schema/config.schema.json, with "deprecated": true`).toBe(true);
+    expect(schemaAt(r.to), r.to).toBeDefined();
+  }
+  expect(schemaAt("stubs.*.openapi")).toBeDefined();
+  expect(schemaAt("db.nope")).toBeUndefined();
+});
+
 test("the schema lists the keys config.ts accepts", () => {
   const p = schema.properties;
-  expect(Object.keys(p).filter((k) => k !== "$schema").sort()).toEqual([...TOP_LEVEL_KEYS].sort());
+  expect(current(p).filter((k) => k !== "$schema").sort()).toEqual([...TOP_LEVEL_KEYS].sort());
   // baseEnv is set by slicetest itself, not written in a config.
-  expect(Object.keys(p.app.properties).sort()).toEqual(APP_KEYS.filter((k) => k !== "baseEnv").sort());
-  expect(Object.keys(p.services.additionalProperties.properties).sort()).toEqual(APP_KEYS.filter((k) => k !== "baseEnv" && k !== "scope").sort());
-  expect(Object.keys(p.db.oneOf[1].properties).sort()).toEqual([...DB_KEYS].sort());
-  expect(Object.keys(p.stubs.items.oneOf[1].properties).sort()).toEqual([...STUB_KEYS].sort());
-  expect(Object.keys(p.containers.additionalProperties.properties).sort()).toEqual([...CONTAINER_KEYS].sort());
-  expect(Object.keys(p.stubs.items.oneOf[1].properties.grpc.properties).sort()).toEqual([...PROTO_KEYS].sort());
-  expect(Object.keys(p.grpc.properties).sort()).toEqual([...GRPC_KEYS].sort());
-  expect(Object.keys(p.network.properties).sort()).toEqual([...NETWORK_KEYS].sort());
-  expect(Object.keys(p.redact.oneOf[1].properties).sort()).toEqual([...REDACT_KEYS].sort());
+  expect(current(p.app.properties).sort()).toEqual(APP_KEYS.filter((k) => k !== "baseEnv").sort());
+  expect(current(p.services.additionalProperties.properties).sort()).toEqual(APP_KEYS.filter((k) => k !== "baseEnv" && k !== "scope").sort());
+  expect(current(p.db.oneOf[1].properties).sort()).toEqual([...DB_KEYS].sort());
+  expect(current(p.stubs.items.oneOf[1].properties).sort()).toEqual([...STUB_KEYS].sort());
+  expect(current(p.containers.additionalProperties.properties).sort()).toEqual([...CONTAINER_KEYS].sort());
+  expect(current(p.stubs.items.oneOf[1].properties.grpc.properties).sort()).toEqual([...PROTO_KEYS].sort());
+  expect(current(p.grpc.properties).sort()).toEqual([...GRPC_KEYS].sort());
+  expect(current(p.network.properties).sort()).toEqual([...NETWORK_KEYS].sort());
+  expect(current(p.redact.oneOf[1].properties).sort()).toEqual([...REDACT_KEYS].sort());
 });
 
 test.each(["examples/slicetest.config.yaml", "examples/slicetest.spring.config.yaml"])("%s matches the schema", (file) => {

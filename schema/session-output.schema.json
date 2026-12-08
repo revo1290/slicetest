@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unpkg.com/slicetest/schema/session-output.schema.json",
+  "title": "slicetest session --format json, and the MCP tools with format: json",
+  "description": "What each session command prints as JSON. schemaVersion goes up when a key is removed, renamed or changes type; an added key keeps it. Each command's answer is in $defs under the command's name.",
+  "anyOf": [
+    { "$ref": "#/$defs/start" },
+    { "$ref": "#/$defs/stop" },
+    { "$ref": "#/$defs/status" },
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/stub" },
+    { "$ref": "#/$defs/make" },
+    { "$ref": "#/$defs/db" },
+    { "$ref": "#/$defs/reset" },
+    { "$ref": "#/$defs/save" }
+  ],
+  "$defs": {
+    "schemaVersion": { "const": 1, "description": "The version of this output's shape." },
+    "row": { "type": "object", "description": "A row as the database returned it, credential columns redacted." },
+    "start": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "url", "app"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "url": { "type": "string", "description": "The session's control server." },
+        "app": { "type": "string", "description": "The app's base URL." },
+        "pid": { "type": "integer" },
+        "config": { "type": "string" },
+        "log": { "type": "string", "description": "The file the session writes its output to." }
+      }
+    },
+    "stop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "stopped"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "stopped": { "type": "boolean", "description": "false when no session was running." }
+      }
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "url", "app", "stubs", "steps"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "url": { "type": "string" },
+        "app": { "type": "string" },
+        "stubs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each stub's URL, by name." },
+        "steps": { "type": "integer", "description": "Steps since the start or the last reset." },
+        "pid": { "type": "integer" },
+        "log": { "type": "string" }
+      }
+    },
+    "changes": {
+      "type": "object",
+      "description": "Changed tables only, by table name (schema.table outside public).",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["inserted", "updated", "deleted"],
+        "properties": {
+          "inserted": { "type": "array", "items": { "$ref": "#/$defs/row" } },
+          "updated": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "before", "after", "changed"],
+              "properties": {
+                "key": { "$ref": "#/$defs/row" },
+                "before": { "$ref": "#/$defs/row" },
+                "after": { "$ref": "#/$defs/row" },
+                "changed": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "deleted": { "type": "array", "items": { "$ref": "#/$defs/row" } }
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "request", "notes", "changes", "stubCalls", "stubErrors", "contract", "mail", "unstubbedHosts", "blockedHosts", "exits", "output"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["method", "path"],
+          "properties": { "method": { "type": "string" }, "path": { "type": "string" } }
+        },
+        "response": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "durationMs", "headers", "text"],
+          "properties": {
+            "status": { "type": "integer" },
+            "durationMs": { "type": "number" },
+            "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "content-type, location and the names of cookies set." },
+            "text": { "type": "string" },
+            "json": { "description": "The body parsed as JSON, when it is JSON." }
+          }
+        },
+        "grpc": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "messages", "metadata", "durationMs"],
+          "properties": {
+            "status": { "type": "string" },
+            "statusMessage": { "type": "string" },
+            "messages": { "type": "array" },
+            "metadata": { "type": "object", "additionalProperties": { "type": "string" } },
+            "durationMs": { "type": "number" }
+          }
+        },
+        "error": { "type": "string", "description": "The request got no answer, or the app couldn't be rebuilt." },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "changes": { "$ref": "#/$defs/changes" },
+        "stubCalls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stub", "method", "path", "matched"],
+            "properties": {
+              "stub": { "type": "string" },
+              "method": { "type": "string", "description": "gRPC for a call to a gRPC stub." },
+              "path": { "type": "string" },
+              "query": { "type": "string" },
+              "status": { "type": "integer" },
+              "grpcStatus": { "type": "string" },
+              "grpcMessage": { "type": "string" },
+              "matched": { "type": "boolean" },
+              "fallback": { "type": "boolean" },
+              "fault": { "type": "string" },
+              "explain": { "type": "string" },
+              "body": { "type": "string" }
+            }
+          }
+        },
+        "stubErrors": { "type": "array", "items": { "type": "string" } },
+        "contract": { "type": "array", "items": { "type": "string" } },
+        "contractLabel": { "type": "string" },
+        "sql": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "shapes"],
+          "properties": {
+            "count": { "type": "integer" },
+            "shapes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sql", "count"],
+                "properties": { "sql": { "type": "string" }, "count": { "type": "integer" } }
+              }
+            }
+          }
+        },
+        "mail": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "subject"],
+            "properties": { "from": { "type": "string" }, "to": { "type": "array", "items": { "type": "string" } }, "subject": { "type": "string" } }
+          }
+        },
+        "unstubbedHosts": { "type": "array", "items": { "type": "string" } },
+        "blockedHosts": { "type": "array", "items": { "type": "string" } },
+        "exits": { "type": "array", "items": { "type": "string" } },
+        "busy": { "type": "string" },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["app", "services"],
+          "properties": { "app": { "type": "string" }, "services": { "type": "object", "additionalProperties": { "type": "string" } } }
+        }
+      }
+    },
+    "stub": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "stub", "routes"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "stub": { "type": "string" },
+        "routes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "make": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "rows"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/row" } }
+      }
+    },
+    "db": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "rows"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/row" } }
+      }
+    },
+    "reset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "reset"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "reset": { "const": true }
+      }
+    },
+    "save": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "file", "summary", "run"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "file": { "type": "string" },
+        "run": { "type": "string", "description": "The command that runs the saved scenario." },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requests", "skippedAssets", "stubs", "tables", "unanswered"],
+          "properties": {
+            "requests": { "type": "integer" },
+            "skippedAssets": { "type": "integer" },
+            "stubs": { "type": "integer" },
+            "tables": { "type": "array", "items": { "type": "string" } },
+            "unanswered": { "type": "array", "items": { "type": "string" } },
+            "secrets": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1092,7 +1092,7 @@ npx slicetest                 # every *.scenario.yaml under the config's directo
 npx slicetest polls -t voting # filter by file and scenario name
 npx slicetest --watch         # re-run on changes to scenarios and to the app's own source (any language)
 npx slicetest --failed        # only the scenarios that failed the last time they ran
-npx slicetest list --tag smoke # what would run: file, line, tags, steps (--json for tools)
+npx slicetest list --tag smoke # what would run: file, line, tags, steps (--json for tools: schema/list-output.schema.json)
 npx slicetest -u              # rewrite `snapshot: true` snapshots that no longer match
 npx slicetest --reporter junit --output-file reports/slicetest.xml   # GitLab, Jenkins, CircleCI test reports
 npx slicetest --shard 2/4     # the second of four parts, for parallel CI jobs
@@ -1183,7 +1183,7 @@ SQL (4 statements, most frequent first):
 app output: (none)
 ```
 
-Here the stray `votes` row and the second Slack call are visible before any test exists. The report has the response, and for that request only: database changes, stub calls (one no route answered comes with the closest route and the first difference), OpenAPI mismatches, the SQL with `db.queries`, mail, calls to hosts no stub intercepts, the app's and services' output, and a process that exited. With `app.idle` it waits for the app's background work first. `--format json` gives the same as JSON.
+Here the stray `votes` row and the second Slack call are visible before any test exists. The report has the response, and for that request only: database changes, stub calls (one no route answered comes with the closest route and the first difference), OpenAPI mismatches, the SQL with `db.queries`, mail, calls to hosts no stub intercepts, the app's and services' output, and a process that exited. With `app.idle` it waits for the app's background work first. `--format json` gives the same as JSON, with `"schemaVersion": 1` first; [schema/session-output.schema.json](schema/session-output.schema.json) describes each command's answer.
 
 ```sh
 npx slicetest session request GET /polls/2 -H 'Accept-Language: ja'   # also --form, --body, --auth [--claims '{"sub":"u1"}']
@@ -1339,7 +1339,7 @@ The checks come from outside the app, so an agent can't pass them by mocking the
 
 **Skill.** [`.claude/skills/slicetest-write-tests`](.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) the session loop and how to write scenarios. Copy it into your project's `.claude/skills/`. A CLI and a skill cost an agent fewer tokens than an MCP server's tool definitions, so this is the main way in.
 
-**MCP.** `npx slicetest mcp` serves the same commands as MCP tools over stdio: `session_start`, `session_request`, `session_stub`, `session_make`, `session_db`, `session_reset`, `session_save`, `session_status` and `session_stop`. They run the same code as the CLI and return the same text (`format: "json"` for structured data). It needs the MCP SDK, an optional peer dependency:
+**MCP.** `npx slicetest mcp` serves the same commands as MCP tools over stdio: `session_start`, `session_request`, `session_stub`, `session_make`, `session_db`, `session_reset`, `session_save`, `session_status` and `session_stop`. They run the same code as the CLI and return the same text (`format: "json"` for structured data, the same JSON as `--format json`). It needs the MCP SDK, an optional peer dependency:
 
 ```sh
 npm i -D @modelcontextprotocol/sdk
@@ -1389,7 +1389,7 @@ Docker on Ubuntu is the container runtime covered by CI. Podman on macOS has bee
 
 The [weekly compatibility workflow](.github/workflows/compatibility.yml) runs the Ubuntu Node/Python suite and built-package tests on the latest stable Node.js and the npm `latest` versions of direct runtime and development dependencies, including Vitest, with a freshly resolved dependency tree. It runs on Mondays at 19:23 UTC, on demand, and on pushes that change the workflow. If a scheduled run fails, it opens a GitHub issue linking to the run when no compatibility issue is already open. The weekly results are an early signal for dependency changes. The declared ranges and CI table define support.
 
-**Releases.** Before 1.0, a minor version (`0.N.0`) may change behavior or configuration, and a patch version (`0.N.P`) only fixes bugs. [CHANGELOG.md](CHANGELOG.md) lists every change. [docs/stability.md](docs/stability.md) lists what counts as public (exports, config keys, step kinds, CLI flags and exit codes, MCP tools), what doesn't, the deprecation policy, and the tests that pin them. Pin the minor (`"slicetest": "~0.12.0"`) and upgrade on purpose: read the entries between your version and the new one, run `npx slicetest doctor`, and review snapshot diffs instead of running `-u`. A change that can make a passing suite fail (a check that got stricter, a key that was removed) is called out in that version's entry as it is released.
+**Releases.** Before 1.0, a minor version (`0.N.0`) may change behavior or configuration, and a patch version (`0.N.P`) only fixes bugs. [CHANGELOG.md](CHANGELOG.md) lists every change. [docs/stability.md](docs/stability.md) lists what counts as public (exports, config keys, step kinds, CLI flags and exit codes, MCP tools, and the versioned JSON of `session --format json` and `list --json`), what doesn't, the deprecation policy, and the tests that pin them. A renamed config key keeps working for at least one minor version and prints one warning naming the file and the new key. Pin the minor (`"slicetest": "~0.12.0"`) and upgrade on purpose: read the entries between your version and the new one, run `npx slicetest doctor`, and review snapshot diffs instead of running `-u`. A change that can make a passing suite fail (a check that got stricter, a key that was removed) is called out in that version's entry as it is released.
 
 **Verifying a release.** From the release after 0.11.0, each version is published by [`.github/workflows/release.yml`](.github/workflows/release.yml) when the maintainer pushes its tag: on Ubuntu it runs `npm ci`, the typecheck, `npm test` and `npm run test:dist`, packs the build it tested, and publishes that tarball with npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (no npm token is stored in the repository). A prerelease (`0.12.0-beta.1`) goes to the `next` dist-tag and is marked as a prerelease on GitHub, so `npm install slicetest` doesn't pick it; `npm install slicetest@next` does. 0.11.0 and earlier were published from the maintainer's machine and have neither of the following.
 

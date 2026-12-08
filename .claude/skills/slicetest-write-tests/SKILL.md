@@ -28,7 +28,7 @@ npx slicetest session request POST /polls --json '{"title":"Dogs or cats?","a":"
 2. Fix the code and send the request again. A source change restarts the app (after `app.build`) before the next request; a migration or config change needs `session stop` then `session start`. `session reset` starts again from a clean database.
 3. When the behaviour is right, `npx slicetest session reset`, replay the steps that matter, and `npx slicetest session save <name>`. Then open the file: its expectations are what the app answered. Replace them with what the requirement says (exact values, the stub call's `when:` body), split it by behaviour, and run `npx slicetest <name>`.
 4. Credentials show as `[redacted]` in reports. To send one the app issued, write `{{last.json.<path>}}` (`-H 'Authorization: Bearer {{last.json.access_token}}'`). Type test values only: `save` keeps what a request sends.
-5. `npx slicetest session stop` when done. `--format json` gives any command's result as JSON.
+5. `npx slicetest session stop` when done. `--format json` gives any command's result as JSON; check its `schemaVersion` (1) before reading it, and see `schema/session-output.schema.json` for each command's keys.
 
 ## TypeScript
 
