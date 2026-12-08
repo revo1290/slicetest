@@ -101,8 +101,37 @@ export class PostgresDriver implements Driver {
     }));
   }
 
+  /**
+   * Only tables that hold rows, own a sequence that was used, or are being written by another session
+   * (TRUNCATE then waits for that commit, as it would for every table). Emptying an empty table still
+   * costs a new file each time: about 0.4 ms a table, most of a reset once there are hundreds.
+   */
   async truncate(tables: Table[]) {
-    if (tables.length > 0) await this.client.query(`TRUNCATE ${tables.map((t) => t.quoted).join(", ")} RESTART IDENTITY CASCADE`);
+    if (tables.length === 0) return;
+    // One statement per table, not one UNION ALL: Postgres 19 took 350 ms to plan that for 500 tables.
+    const [touched, ...filled] = await this.queryAll([
+      // Quoted as listTables quotes, not quote_ident(), which leaves plain names bare.
+      `SELECT '"' || replace(n.nspname, '"', '""') || '"."' || replace(t.relname, '"', '""') || '"' AS quoted
+         FROM pg_class s
+         JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = s.oid AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
+         JOIN pg_class t ON t.oid = d.refobjid
+         JOIN pg_namespace n ON n.oid = t.relnamespace
+        -- In the CASE: AND may run pg_sequence_last_value() first, and it fails on a relation that isn't a sequence.
+        WHERE CASE WHEN s.relkind <> 'S' THEN false WHEN has_sequence_privilege(s.oid, 'SELECT,USAGE') THEN pg_sequence_last_value(s.oid) IS NOT NULL ELSE true END
+       UNION
+       SELECT '"' || replace(n.nspname, '"', '""') || '"."' || replace(t.relname, '"', '""') || '"'
+         FROM pg_locks l
+         -- A write straight into a partition locks the partition; only its root is in the list.
+         JOIN pg_class t ON t.oid = COALESCE(pg_partition_root(l.relation), l.relation)
+         JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE l.locktype = 'relation' AND l.pid <> pg_backend_pid()
+          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND l.mode IN ('RowExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')`,
+      ...tables.map((t) => `SELECT 1 FROM ${t.quoted} LIMIT 1`),
+    ]);
+    const quoted = new Set(touched!.map((r) => String(r.quoted)));
+    const dirty = tables.filter((t, i) => filled[i]!.length > 0 || quoted.has(t.quoted));
+    if (dirty.length > 0) await this.client.query(`TRUNCATE ${dirty.map((t) => t.quoted).join(", ")} RESTART IDENTITY CASCADE`);
   }
 
   async insert(table: string, row: Row) {
