@@ -1,0 +1,67 @@
+{
+  "environment": {
+    "date": "2026-12-08T15:45:37.992Z",
+    "os": "Linux 6.18.44-fc-v1362 (x64)",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores",
+    "memoryGiB": 16,
+    "loadAverageAtStart": [
+      2.6,
+      2.94,
+      2.9
+    ],
+    "node": "v22.23.5",
+    "engine": "postgres",
+    "scenariosPerFile": 20,
+    "writes": "leaf",
+    "database": "container (default image)",
+    "slicetest": "0.12.0",
+    "build": "build of a3754eb, the commit before the selective Postgres reset",
+    "runnerNote": "Other processes on the machine were not stopped. Wall time of the whole CLI process, startup and the database container included."
+  },
+  "runs": [
+    {
+      "tables": 100,
+      "workers": 4,
+      "scenarios": 1,
+      "ms": 4282,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 100,
+      "workers": 4,
+      "scenarios": 200,
+      "ms": 14680,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 100,
+      "workers": 4,
+      "perScenarioMs": 52.3,
+      "from": "(200 scenarios - 1) / 199"
+    },
+    {
+      "tables": 500,
+      "workers": 4,
+      "scenarios": 1,
+      "ms": 6878,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 500,
+      "workers": 4,
+      "scenarios": 200,
+      "ms": 43090,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 500,
+      "workers": 4,
+      "perScenarioMs": 182,
+      "from": "(200 scenarios - 1) / 199"
+    }
+  ]
+}

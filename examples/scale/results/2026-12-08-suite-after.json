@@ -1,0 +1,263 @@
+{
+  "environment": {
+    "date": "2026-12-08T15:18:50.993Z",
+    "os": "Linux 6.18.44-fc-v1362 (x64)",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores",
+    "memoryGiB": 16,
+    "loadAverageAtStart": [
+      0.52,
+      0.97,
+      0.97
+    ],
+    "node": "v22.23.5",
+    "engine": "postgres",
+    "scenariosPerFile": 20,
+    "database": "container (default image)",
+    "slicetest": "0.12.0",
+    "build": "build of this change",
+    "runnerNote": "Other processes on the machine were not stopped. Wall time of the whole CLI process, startup and the database container included."
+  },
+  "runs": [
+    {
+      "tables": 10,
+      "workers": 1,
+      "scenarios": 1,
+      "ms": 3573,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 10,
+      "workers": 1,
+      "scenarios": 200,
+      "ms": 14766,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 10,
+      "workers": 1,
+      "perScenarioMs": 56.2,
+      "from": "(200 scenarios - 1) / 199"
+    },
+    {
+      "tables": 10,
+      "workers": 4,
+      "scenarios": 1,
+      "ms": 3790,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 10,
+      "workers": 4,
+      "scenarios": 200,
+      "ms": 8116,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 10,
+      "workers": 4,
+      "perScenarioMs": 21.7,
+      "from": "(200 scenarios - 1) / 199"
+    },
+    {
+      "tables": 100,
+      "workers": 1,
+      "scenarios": 1,
+      "ms": 4812,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 100,
+      "workers": 1,
+      "scenarios": 200,
+      "ms": 30961,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 100,
+      "workers": 1,
+      "perScenarioMs": 131.4,
+      "from": "(200 scenarios - 1) / 199"
+    },
+    {
+      "tables": 100,
+      "workers": 4,
+      "scenarios": 1,
+      "ms": 4112,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 100,
+      "workers": 4,
+      "scenarios": 200,
+      "ms": 14770,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 100,
+      "workers": 4,
+      "perScenarioMs": 53.6,
+      "from": "(200 scenarios - 1) / 199"
+    },
+    {
+      "tables": 500,
+      "workers": 1,
+      "scenarios": 1,
+      "ms": 6327,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 500,
+      "workers": 1,
+      "scenarios": 200,
+      "ms": 103746,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 500,
+      "workers": 1,
+      "perScenarioMs": 489.5,
+      "from": "(200 scenarios - 1) / 199"
+    },
+    {
+      "tables": 500,
+      "workers": 4,
+      "scenarios": 1,
+      "ms": 6232,
+      "status": 0,
+      "passed": 1
+    },
+    {
+      "tables": 500,
+      "workers": 4,
+      "scenarios": 200,
+      "ms": 46149,
+      "status": 0,
+      "passed": 200
+    },
+    {
+      "tables": 500,
+      "workers": 4,
+      "perScenarioMs": 200.6,
+      "from": "(200 scenarios - 1) / 199"
+    }
+  ],
+  "shuffled": {
+    "tables": 500,
+    "scenarios": 200,
+    "workers": 4,
+    "runs": 20,
+    "failedRuns": 0,
+    "details": [
+      {
+        "ms": 45697,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 50543,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 56745,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 50413,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 50232,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 50170,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 57878,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 47094,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 56472,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 46173,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 53210,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 57222,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 54919,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 54382,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 57803,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 53852,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 53493,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 44383,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 58327,
+        "status": 0,
+        "passed": 200
+      },
+      {
+        "ms": 57127,
+        "status": 0,
+        "passed": 200
+      }
+    ]
+  }
+}
