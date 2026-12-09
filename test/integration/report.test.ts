@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import type { ScenarioRecord } from "../../src/reporting/report.js";
+import { writeReport, type ScenarioRecord } from "../../src/reporting/report.js";
 import { runFailingFixture, runFixture } from "../support/run-fixture.js";
 
 let dir = "";
@@ -97,3 +97,13 @@ test("a failed step includes its location and a masked error, and keeps its chan
   expect(JSON.stringify(yaml)).not.toContain("S3CRET");
   expect(yaml?.activity?.some((event) => event.kind === "log" && event.at > 0)).toBe(true);
 }, 120_000);
+
+test("retention keeps a failed run even when no scenario failed, and clears a later passing run", async () => {
+  const out = path.join(dir, "retained");
+  await writeReport(out, "0.0.0", new Date(), { retainOnFailure: true, failedRun: true });
+  expect(await page("retained")).toContain("<title>slicetest report: run failed</title>");
+  expect(JSON.parse(await readFile(path.join(out, "trace.json"), "utf8"))).toMatchObject({ schemaVersion: 1, failedRun: true });
+  await writeReport(out, "0.0.0", new Date(), { retainOnFailure: true, failedRun: false });
+  await expect(page("retained")).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(readFile(path.join(out, "trace.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+});

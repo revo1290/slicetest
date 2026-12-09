@@ -241,6 +241,7 @@ export async function writeReport(dir: string, version: string, now = new Date()
   flaky?: Set<string>;
   coverage?: ReportCoverage;
   retainOnFailure?: boolean;
+  failedRun?: boolean;
 } = {}): Promise<number> {
   const records = await readRecords(dir);
   for (const record of records) {
@@ -250,13 +251,16 @@ export async function writeReport(dir: string, version: string, now = new Date()
   await mkdir(dir, { recursive: true });
   const out = path.join(dir, "index.html");
   const json = path.join(dir, "trace.json");
-  if (extras.retainOnFailure && !records.some((r) => r.status === "failed")) {
+  const failedRun = extras.failedRun || records.some((r) => r.status === "failed");
+  if (extras.retainOnFailure && !failedRun) {
     await Promise.all([clearRecords(dir), rm(out, { force: true }), rm(json, { force: true })]);
     return 0;
   }
   const tmp = `${out}.${process.pid}.tmp`;
-  await writeFile(tmp, renderReport(records, version, now, extras.coverage));
-  await writeFile(json, JSON.stringify({ schemaVersion: 1, version, generatedAt: now.toISOString(), scenarios: records, openapi: extras.coverage }));
+  await writeFile(tmp, renderReport(records, version, now, extras.coverage, failedRun));
+  const jsonTmp = `${json}.${process.pid}.tmp`;
+  await writeFile(jsonTmp, JSON.stringify({ schemaVersion: 1, version, generatedAt: now.toISOString(), failedRun, scenarios: records, openapi: extras.coverage }));
+  await rename(jsonTmp, json);
   await rename(tmp, out);
   return records.length;
 }
@@ -357,7 +361,7 @@ details.event{border:1px solid var(--line);border-radius:6px;margin-bottom:4px;b
 .ok .outcome{color:var(--ok)}.bad .outcome{color:var(--bad)}.time{color:var(--muted);font-size:12px;white-space:nowrap}
 .bar{grid-column:1/-1;display:block;height:3px;background:var(--line);border-radius:2px;position:relative}.bar i{position:absolute;top:0;bottom:0;background:var(--bar);border-radius:2px}.bad .bar i{background:var(--bad)}
 .parts{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:4px 10px 10px}.note{margin:4px 10px;color:var(--bad);font-size:12px}details.table{margin:4px 0}details.table>summary{cursor:pointer;padding:2px 0}.step{border-bottom:1px solid var(--line);padding:4px 0 8px}.step>summary span{margin-left:8px}
-@media(max-width:700px){details.event>summary{grid-template-columns:1fr auto}.kind,.target{display:none}.parts{grid-template-columns:1fr}}
+@media(max-width:700px){details.event>summary{grid-template-columns:1fr auto}.kind,.target{display:none}.parts{grid-template-columns:1fr}.toolbar{flex-wrap:wrap}.toolbar input{flex-basis:100%}}
 .empty{padding:24px;text-align:center;color:var(--muted)}[hidden]{display:none!important}
 `;
 
@@ -372,7 +376,7 @@ for(const b of buttons)b.addEventListener("click",()=>{mode=b.dataset.filter;for
 `;
 
 /** The page: a summary, a filter, and every scenario with its timeline. Works without JavaScript, which only adds the filter. */
-export function renderReport(records: readonly ScenarioRecord[], version: string, now: Date, coverage?: ReportCoverage): string {
+export function renderReport(records: readonly ScenarioRecord[], version: string, now: Date, coverage?: ReportCoverage, failedRun = false): string {
   const failed = records.filter((r) => r.status === "failed").length;
   const passed = records.filter((r) => r.status === "passed").length;
   const flaky = records.filter((r) => r.status === "flaky").length;
@@ -388,10 +392,11 @@ export function renderReport(records: readonly ScenarioRecord[], version: string
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${hash}'">
-<title>slicetest report: ${failed ? `${failed} failed` : "all passed"}</title><style>${STYLE}</style></head>
+<title>slicetest report: ${failed ? `${failed} failed` : failedRun ? "run failed" : "all passed"}</title><style>${STYLE}</style></head>
 <body><main>
 <h1>slicetest report</h1>
 <p class="muted">Generated ${esc(now.toISOString())} by slicetest ${esc(version)}. Secrets are hidden by the run's <code>redact</code> settings.</p>
+${failedRun && !failed ? '<p class="note" role="status">The run failed outside the scenarios. See the CLI output for details.</p>' : ""}
 <div class="summary"><div class="stat"><b>${records.length}</b><br>scenarios</div><div class="stat"><b style="color:var(--ok)">${passed}</b><br>passed</div><div class="stat"><b${failed ? ' style="color:var(--bad)"' : ""}>${failed}</b><br>failed</div><div class="stat"><b>${flaky}</b><br>flaky</div><div class="stat"><b>${skipped}</b><br>skipped</div><div class="stat"><b>${ms(total)}</b><br>in scenarios</div></div>
 <div class="toolbar"><input id="q" type="search" placeholder="Filter by scenario, file or tag" aria-label="Filter scenarios"><button data-filter="all" aria-pressed="true">All</button><button data-filter="failed" aria-pressed="false">Failed</button><button data-filter="passed" aria-pressed="false">Passed</button><button data-filter="flaky" aria-pressed="false">Flaky</button><button data-filter="skipped" aria-pressed="false">Skipped</button></div>
 ${coverage ? `<section><h2>OpenAPI coverage · ${coverage.covered}/${coverage.total} (${coverage.percent}%)</h2><pre>${esc(coverage.table)}</pre></section>` : ""}

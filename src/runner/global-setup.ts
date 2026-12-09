@@ -84,7 +84,8 @@ async function renderReport(dir: string, project: TestProject, opts: ResolvedOpt
     const skipped: ScenarioRecord[] = [];
     const redactor = Redactor.from(opts.redact);
     const now = new Date();
-    for (const module of project.vitest.state.getTestModules().filter((m) => m.project.name === project.name)) {
+    const modules = project.vitest.state.getTestModules().filter((m) => m.project.name === project.name);
+    for (const module of modules) {
       const file = path.relative(opts.root, module.moduleId).replace(/\\/g, "/");
       for (const task of module.children.allTests()) {
         if (task.result().state === "passed" && task.diagnostic()?.retryCount) flaky.add(task.id);
@@ -94,8 +95,9 @@ async function renderReport(dir: string, project: TestProject, opts: ResolvedOpt
       }
     }
     const retainOnFailure = process.env.SLICETEST_TRACE === "retain-on-failure";
-    const count = await writeReport(dir, await packageVersion(), now, { skipped, flaky, coverage, retainOnFailure });
-    if (!count && retainOnFailure) return;
+    const failedRun = Number(process.exitCode ?? 0) !== 0 || modules.some((module) => module.state() === "failed");
+    const count = await writeReport(dir, await packageVersion(), now, { skipped, flaky, coverage, retainOnFailure, failedRun });
+    if (!count && retainOnFailure && !failedRun) return;
     process.stdout.write(`\nslicetest: report of ${count} scenario${count === 1 ? "" : "s"} written to ${path.join(dir, "index.html")}\n`);
   } catch (e) {
     process.stderr.write(`slicetest: couldn't write the report to ${dir}: ${(e as Error).message}\n`);
