@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Changes existing output:** `slicetest session save` and `slicetest record` replace detected secret inputs with environment references. The YAML header lists the variables to set for replay. `{{envJson.NAME}}` reads a typed JSON value from an environment variable.
+
 An HTML report of a run, MariaDB that works, and more of the public surface checked against accidental changes.
 
 - `npx slicetest --report <dir>` (or `SLICETEST_REPORT=<dir>` with Vitest) writes `<dir>/index.html` when the run ends: one self-contained file with every scenario, its calls to the app, stubs and gRPC in time order with headers and bodies, the rows and mail it produced, the app's output and, for a failure, its message and the output slicetest prints. Everything has been through `redact`; the page loads nothing from outside, escapes what the app sent, and carries a content security policy that allows only its own script. The directory holds only the latest run, and a run that covers part of the suite reports what ran. README, "HTML report of a run".

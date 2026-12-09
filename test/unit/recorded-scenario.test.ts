@@ -32,7 +32,7 @@ test("a session becomes stubs, requests with loosened expectations, captures, re
     { orders: { inserted: [{ id }], updated: [{ key: { id }, before: {}, after: {}, changed: [] }], deleted: [] } },
     { name: "checkout", now: new Date("2026-10-01T00:00:00Z") },
   );
-  expect(summary).toEqual({ requests: 3, skippedAssets: 1, stubs: 1, tables: ["orders"], unanswered: [], secrets: ["step 3 (POST /orders/{{id}}/pay): json.token"] });
+  expect(summary).toEqual({ requests: 3, skippedAssets: 1, stubs: 1, tables: ["orders"], unanswered: [], secrets: ["step 3: json.token → SLICETEST_REPLAY_SECRET_1"] });
   expect(yaml).toMatch(/^# Recorded with `npx slicetest record` on 2026-10-01/);
   expect(parse(yaml).scenarios[0]).toEqual({
     name: "checkout",
@@ -44,7 +44,7 @@ test("a session becomes stubs, requests with loosened expectations, captures, re
         expect: { status: 201, json: { id: { $type: "string" }, createdAt: { $type: "string" }, total: 1200 } },
         capture: { id: "json.id" },
       },
-      { request: "POST /orders/{{id}}/pay", json: { token: "tok_visa" }, expect: { status: 200, text: "paid" } },
+      { request: "POST /orders/{{id}}/pay", json: { token: "{{env.SLICETEST_REPLAY_SECRET_1}}" }, expect: { status: 200, text: "paid" } },
       { request: "GET /orders/{{id}}", expect: { status: 200, json: { id: { $type: "string" }, status: "paid" } } },
       { received: "stripe", call: "POST /v1/charges", times: 2 },
       { changes: { orders: { inserted: 1, updated: 1 } } },
@@ -145,4 +145,22 @@ test("the scenario's $schema line points at the schema relative to where it is w
   const file = path.join(fixtures, "record", "recorded", "x.scenario.yaml");
   const { yaml } = buildScenario([], {}, {}, { file });
   expect(yaml).toContain("\n# yaml-language-server: $schema=../../../../schema/scenario.schema.json\n");
+});
+
+test("saved scenarios externalize credentials from routes, forms, headers and typed data", () => {
+  const entries: Parameters<typeof buildScenario>[0] = [
+    { ...x("POST", "/login?api_key=query-secret", 200, { token: 74891 }, { password: { secret: "nested-secret" } }), headers: { authorization: "Bearer example-secret" } },
+    { method: "POST", path: "/form", status: 204, response: "", contentType: "application/x-www-form-urlencoded", body: "password=form-secret&note=visible" },
+    { step: { grpc: "demo.Service/Call", message: { token: 39248 } } },
+  ];
+  const { yaml, summary } = buildScenario(entries, {}, {}, { tool: "session" });
+  expect(yaml).not.toMatch(/query-secret|example-secret|nested-secret|form-secret|39248|74891/);
+  expect(parse(yaml).scenarios[0].steps).toMatchObject([
+    { request: "POST {{env.SLICETEST_REPLAY_SECRET_1}}", headers: { authorization: "{{env.SLICETEST_REPLAY_SECRET_2}}" }, json: { password: "{{envJson.SLICETEST_REPLAY_SECRET_3}}" } },
+    { form: { password: "{{env.SLICETEST_REPLAY_SECRET_4}}", note: "visible" } },
+    { grpc: "demo.Service/Call", message: { token: "{{envJson.SLICETEST_REPLAY_SECRET_5}}" } },
+    { changes: {} },
+  ]);
+  expect(summary.secrets).toHaveLength(5);
+  expect(() => parseScenarioFile(yaml, "saved.scenario.yaml")).not.toThrow();
 });

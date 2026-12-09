@@ -68,7 +68,7 @@ export async function record(configPath: string, options: SlicetestOptions, { ou
     process.stdout.write(
       `\nWrote ${path.relative(process.cwd(), file)}: ${s.requests} request(s), ${s.stubs} stub route(s), changes in ${s.tables.length ? s.tables.join(", ") : "no tables"}.\n` +
         (s.skippedAssets ? `Left out ${s.skippedAssets} request(s) for static files.\n` : "") +
-        (s.secrets?.length ? `Written as typed, though they look secret: ${s.secrets!.join("; ")}\n` : "") +
+        (s.secrets?.length ? `Set these environment variables before replay: ${s.secrets!.join("; ")}\n` : "") +
         (s.unanswered.length ? `Calls no stub answered (see the file's header): ${s.unanswered.join(", ")}\n` : "") +
         `Replay it with: npx slicetest ${path.relative(root, file).replace(/\\/g, "/")}\n`,
     );

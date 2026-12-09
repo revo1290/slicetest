@@ -196,18 +196,6 @@ export class Redactor {
     return this.text(text);
   }
 
-  /** Where `value` (something a user typed) holds what would be hidden: `json.password`, `headers.authorization`. `{{…}}` references hold nothing. */
-  findings(value: unknown, at: string): string[] {
-    if (!this.enabled) return [];
-    if (typeof value === "string") return value.includes("{{") || this.body(value) === value ? [] : [at];
-    if (!value || typeof value !== "object") return [];
-    return Object.entries(value).flatMap(([k, v]) => {
-      const where = `${at}.${k}`;
-      if ((this.key(k) || this.header(k)) && hideable(v) && !String(v).includes("{{") && !isMatcher(v)) return [where];
-      return this.findings(v, where);
-    });
-  }
-
   /** An expectation to write into a scenario: a hidden value is expected by its type, which a replay can meet. */
   expectation(value: unknown): unknown {
     if (!this.enabled) return value;
@@ -317,7 +305,7 @@ export class Redactor {
   }
 }
 
-/** A `{ $type: … }` or other `$` matcher in a YAML expectation: it describes a value rather than hold one. */
+/** A YAML matcher describes a value. */
 function isMatcher(v: unknown) {
   return !!v && typeof v === "object" && Object.keys(v).some((k) => k.startsWith("$"));
 }

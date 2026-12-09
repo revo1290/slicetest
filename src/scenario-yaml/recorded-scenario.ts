@@ -3,7 +3,7 @@ import { stringify } from "yaml";
 import { schemaLine } from "../config/schema-ref.js";
 import type { Changes } from "../database/db.js";
 import { parseForm } from "../protocols/form.js";
-import { activeRedactor } from "../reporting/redact.js";
+import { activeRedactor, type Redactor } from "../reporting/redact.js";
 import { mask } from "../reporting/trace.js";
 import type { RecordedCall } from "../stubs/stub.js";
 
@@ -42,7 +42,7 @@ export interface Summary {
   stubs: number;
   tables: string[];
   unanswered: string[];
-  /** Typed values written into the scenario that look secret, e.g. `step 1 (POST /login): json.password`. */
+  /** Detected secrets replaced with environment references, described by location and variable name. */
   secrets?: string[];
 }
 
@@ -70,7 +70,7 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     const groups = new Map<string, RecordedCall[]>();
     for (const c of list) {
       if (!answered(c)) {
-        unanswered.push(`${stub}: ${c.grpc ? `gRPC ${c.grpc.method}` : `${c.method} ${c.path}`}`);
+        unanswered.push(redactor.text(`${stub}: ${c.grpc ? `gRPC ${c.grpc.method}` : `${c.method} ${c.path}`}`));
         continue;
       }
       if (c.matched && !c.fallback) continue;
@@ -114,14 +114,10 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     for (const [value, variable] of captured) text = text.split(value).join(`{{${variable}}}`);
     return text;
   };
-  const secrets: string[] = [];
   kept.forEach((x, i) => {
-    const typed = (what: string, found: string[]) => secrets.push(...found.map((f) => `step ${steps.length + 1} (${what}): ${f}`));
     if (arranged(x)) {
       const step = JSON.parse(substitute(JSON.stringify(x.step))) as Record<string, unknown>;
       const capture = offerCaptures(i, Object.entries(x.values ?? {}).map(([from, value]) => [from, from.split(".").pop()!, value]));
-      if (typeof step.make === "string") typed(`make ${step.make}`, [step.rows].flat().flatMap((r) => (r && typeof r === "object" ? Object.keys(redactor.row(step.make as string, r as Record<string, unknown>)).filter((k) => redactor.column(step.make as string, k) || redactor.findings({ [k]: (r as Record<string, unknown>)[k] }, "rows").length).map((k) => `rows.${k}`) : [])));
-      else typed(`stub ${String(step.stub)}`, redactor.findings(step.reply, "reply"));
       steps.push(capture ? { ...step, capture } : step);
       return;
     }
@@ -136,7 +132,6 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
       else if (/x-www-form-urlencoded/i.test(x.contentType ?? "")) step.form = parseForm(reqBody);
       else step.body = reqBody;
     }
-    typed(`${x.method} ${redactor.url(reqPath)}`, [...(redactor.url(reqPath) !== reqPath ? ["query"] : []), ...redactor.findings(step.headers, "headers"), ...redactor.findings(step.json, "json"), ...redactor.findings(step.form, "form"), ...redactor.findings(step.body, "body")]);
     const expectation: Record<string, unknown> = { status: x.status };
     const json = /json/i.test(x.responseType ?? "") ? parse(x.response, "application/json") : undefined;
     if (json !== undefined && typeof json === "object") expectation.json = redactor.expectation(loosen(json));
@@ -173,7 +168,8 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
   const skipped = exchanges.length - requests;
   if (skipped) notes.push(`${skipped} request(s) for static files (scripts, styles, images) were left out.`);
   if (requests === 0) notes.push(tool === "record" ? "No requests to the app were recorded; send them to the proxy URL printed when recording started." : "No requests were sent since the session started or was last reset.");
-  if (secrets.length) notes.push(`these look secret and were written as typed, because the replay sends them (use test values): ${secrets.join("; ")}`);
+  const { steps: replay, secrets } = externalizeSecrets(steps, redactor);
+  if (secrets.length) notes.push(`Set these environment variables before running. envJson variables take JSON: ${secrets.join("; ")}`);
   const header = [
     tool === "record"
       ? `# Recorded with \`npx slicetest record\` on ${now.toISOString().slice(0, 10)}. Review it before committing:`
@@ -186,9 +182,46 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     schemaLine("scenario", file),
     "",
   ].join("\n");
-  const yaml = header + stringify({ scenarios: [{ name, steps }] }, { lineWidth: 0 });
+  const yaml = header + stringify({ scenarios: [{ name: redactor.text(name), steps: replay }] }, { lineWidth: 0 });
   const summary: Summary = { requests, skippedAssets: skipped, stubs: stubRoutes, tables, unanswered, ...(secrets.length ? { secrets } : {}) };
   return { yaml, summary };
+}
+
+function externalizeSecrets(steps: Record<string, unknown>[], redactor: Redactor) {
+  const secrets: string[] = [];
+  if (!redactor.enabled) return { steps, secrets };
+  const reference = (value: unknown, index: number, location: string) => {
+    const variable = `SLICETEST_REPLAY_SECRET_${secrets.length + 1}`;
+    secrets.push(`step ${index + 1}: ${location} → ${variable}`);
+    return `{{${typeof value === "string" ? "env" : "envJson"}.${variable}}}`;
+  };
+  const isReference = (value: unknown) => typeof value === "string" && /^(?:(?:Bearer|Basic) )?\{\{[^{}]+\}\}$/i.test(value);
+  return {
+    secrets,
+    steps: steps.map((step, index) => {
+      const visit = (value: unknown, location: string, key = ""): unknown => {
+        if (isReference(value) || value == null || value === "" || value === "[redacted]") return value;
+        const column = typeof step.make === "string" && location.startsWith("rows.") && redactor.column(step.make, key);
+        if (column || redactor.key(key)) return reference(value, index, location);
+        if (typeof value === "string") {
+          if ((key === "request" || key === "on" || key === "call") && location === key) {
+            const space = value.indexOf(" ");
+            const route = value.slice(space + 1);
+            const literal = route.replace(/\{\{[^{}]+\}\}/g, "");
+            if (space !== -1 && redactor.url(literal) !== literal) return value.slice(0, space + 1) + reference(route, index, location);
+            return value;
+          }
+          return redactor.body(value) === value ? value : reference(value, index, location);
+        }
+        if (Array.isArray(value)) return value.map((item, i) => visit(item, `${location}.${i}`));
+        if (typeof value === "object") {
+          return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v, `${location}.${k}`, k)]));
+        }
+        return value;
+      };
+      return Object.fromEntries(Object.entries(step).map(([key, value]) => [key, key === "expect" || key === "capture" || key === "changes" ? value : visit(value, key, key)]));
+    }),
+  };
 }
 
 /** A gRPC stub answers every call with HTTP 200: one no route matched is the UNIMPLEMENTED it sent instead. */
