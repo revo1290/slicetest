@@ -140,7 +140,8 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   }
 
   // Database: a server that's there already, or a container runtime to start one in.
-  const url = opts.db.engine === "sqlite" ? undefined : (opts.db.url ?? env.SLICETEST_DATABASE_URL);
+  // Resolved: SLICETEST_DATABASE_URL only when its scheme is this project's engine, as the run reads it.
+  const url = opts.db.url;
   if (opts.db.none) {
     add("ok", "no database (db: false)");
     if (Object.keys(opts.containers).length) await checkContainerRuntime(add, probes, Object.values(opts.containers).map((c) => c.image), true);
