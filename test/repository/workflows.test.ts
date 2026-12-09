@@ -28,7 +28,7 @@ const workflow = (file: string) => parse(read(`.github/workflows/${file}`)) as W
 const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
 
 test("the expected workflows exist", () => {
-  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "release.yml", "scorecard.yml"]);
+  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "performance.yml", "release.yml", "scorecard.yml"]);
 });
 
 describe.each(workflowFiles)("%s", (file) => {
@@ -324,4 +324,18 @@ test("README shows the CodeQL and Scorecard badges", () => {
   const readme = read("README.md");
   expect(readme).toContain("https://github.com/revo1290/slicetest/actions/workflows/codeql.yml/badge.svg");
   expect(readme).toContain("https://api.scorecard.dev/projects/github.com/revo1290/slicetest/badge");
+});
+
+test("scheduled scale checks measure a real PostgreSQL server on Linux and Windows and retain the results", () => {
+  const perf = workflow("performance.yml");
+  const job = perf.jobs.scale!;
+  expect(perf.on.schedule).toHaveLength(1);
+  expect(job.strategy?.matrix?.include).toEqual([
+    { os: "ubuntu-latest", server: "container", engine: "postgres-container" },
+    { os: "windows-latest", server: "local", engine: "postgres-local" },
+  ]);
+  expect(job.env?.SLICETEST_SCALE_CHECK).toBe("1");
+  expect(runs(job)).toContain("node examples/scale/reset.mjs");
+  expect(runs(job)).toContain("node examples/scale/suite.mjs");
+  expect(job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"))?.with?.path).toBe(".scale-results/*.json");
 });
