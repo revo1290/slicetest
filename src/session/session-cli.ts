@@ -169,7 +169,7 @@ export async function runSessionAction(configPath: string, action: SessionAction
         result,
         `Wrote ${path.relative(process.cwd(), result.file)}: ${s.requests} request(s), changes in ${s.tables.length ? s.tables.join(", ") : "no tables"}.\n` +
           (s.unanswered.length ? `Calls no stub answered (see the file's header): ${s.unanswered.join(", ")}\n` : "") +
-          (s.secrets?.length ? `Written as typed, though they look secret: ${s.secrets!.join("; ")}\n` : "") +
+          (s.secrets?.length ? `Set these environment variables before replay: ${s.secrets!.join("; ")}\n` : "") +
           "Its expectations are what the app answered: review them before committing.\n" +
           `Run it with: ${result.run}\n`,
       );

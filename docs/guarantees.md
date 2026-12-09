@@ -68,6 +68,8 @@ To keep recordings honest, re-record on a schedule (delete the entries, run once
 | The same values re-encoded as a JSON string inside JSON. | Transformed values (base64, hashes, reversed, split across lines). |
 | Assertion messages, stacks and diffs of a scenario. | The source lines a test runner quotes (a literal written in the test file), and what your own test code or the app writes elsewhere (`console.log` in a test, files). |
 
+Generated YAML from `record` and `session save` replaces detected secret inputs with environment references. This lets replay run with test credentials held outside the file. The detection limits above apply.
+
 ## `trace()` and snapshots
 
 `expect(await trace()).toMatchSnapshot()` pins the requests to the app and their responses, the calls to stubs with the replies' statuses, the mail, and the database changes, with dates and UUIDs masked (the exact fields are below).
