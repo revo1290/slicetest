@@ -1324,7 +1324,7 @@ node dist/cli.js --config examples/slicetest.python.config.yaml   # the YAML sce
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains; name the ones you have: `npm run test:stacks -- django-stock go`)
 ```
 
-Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow).
+Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow, with scheduled regression checks on Linux and Windows).
 
 ## Using a coding agent
 

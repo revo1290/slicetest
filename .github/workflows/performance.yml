@@ -1,0 +1,62 @@
+name: Scale benchmarks
+
+on:
+  schedule:
+    - cron: '43 19 * * 2'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/performance.yml'
+      - 'examples/scale/**'
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    name: Scale / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            server: container
+            engine: postgres-container
+          - os: windows-latest
+            server: local
+            engine: postgres-local
+    env:
+      SLICETEST_DB_SERVER: ${{ matrix.server }}
+      SLICETEST_SCALE_RESULTS: .scale-results
+      SLICETEST_SCALE_CHECK: '1'
+      ENGINES: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - name: Check selective reset on a 500-table schema
+        env:
+          TABLES: '500'
+          RESETS: '20'
+        run: node examples/scale/reset.mjs
+      - name: Run a generated suite in a fixed set of shuffled orders
+        if: success() || failure()
+        env:
+          TABLES: '100'
+          SCENARIOS: '100,200'
+          WORKERS: '4'
+          WRITES: leaf
+          SHUFFLED: '5'
+        run: node examples/scale/suite.mjs
+      - name: Retain raw measurements
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-${{ matrix.os }}
+          path: .scale-results/*.json
+          include-hidden-files: true
