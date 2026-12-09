@@ -82,7 +82,7 @@ describe("compatibility", () => {
       strategy: { matrix: { postgres: string[] } };
       services: Record<string, { image: string; env: Record<string, string> }>;
     };
-    expect(postgres.strategy.matrix.postgres).toEqual(["15", "16", "17", "18"]);
+    expect(postgres.strategy.matrix.postgres).toEqual(["14", "15", "16", "17", "18"]);
     expect(postgres.services.postgres!.image).toBe("postgres:${{ matrix.postgres }}-alpine");
     expect(postgres.env?.SLICETEST_DATABASE_URL).toBe(`postgres://postgres:${postgres.services.postgres!.env.POSTGRES_PASSWORD}@127.0.0.1:5432/postgres`);
     expect(runs(postgres)).toContain("npm run test:source");
@@ -324,6 +324,15 @@ test("README shows the CodeQL and Scorecard badges", () => {
   const readme = read("README.md");
   expect(readme).toContain("https://github.com/revo1290/slicetest/actions/workflows/codeql.yml/badge.svg");
   expect(readme).toContain("https://api.scorecard.dev/projects/github.com/revo1290/slicetest/badge");
+});
+
+test("CI exercises older MySQL releases and the SQL Server fixture on Windows", () => {
+  const { mysql, "sqlserver-windows": sqlserver } = workflow("ci.yml").jobs;
+  expect(mysql!.strategy?.matrix).toMatchObject({ mysql: ["8.0", "8.4"] });
+  expect(runs(mysql!)).toContain("npx vitest run --project mysql");
+  expect(sqlserver!["runs-on"]).toBe("windows-latest");
+  expect(runs(sqlserver!)).toContain("npx vitest run --project mssql");
+  expect(runs(sqlserver!)).toContain("test/integration/mssql-driver.test.ts");
 });
 
 test("scheduled scale checks measure a real PostgreSQL server on Linux and Windows and retain the results", () => {
