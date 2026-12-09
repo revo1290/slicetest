@@ -47,3 +47,63 @@ export async function loadContainers<T>(load: () => Promise<T>, version = proces
     );
   }
 }
+
+/** A container that didn't come up, with the lines of its log kept for the message. */
+export class ContainerStartError extends Error {
+  constructor(
+    message: string,
+    readonly logs: string[],
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+/**
+ * Starts a container. One that exits before it is ready (too little memory, a crash, emulation) leaves Testcontainers
+ * saying only that its log ended, so the error carries the container's log: its first lines, where a server says
+ * why it stopped, and its last, since a crash dump tool writes pages after that.
+ */
+export async function startWithLogs<T>(definition: { withLogConsumer(consumer: (stream: NodeJS.ReadableStream) => unknown): unknown; start(): Promise<T> }, label: string): Promise<T> {
+  const head: string[] = [];
+  const tail: string[] = [];
+  let dropped = false;
+  const keep = (line: string) => {
+    if (!line.trim()) return;
+    if (head.length < 40) return void head.push(line.trimEnd());
+    tail.push(line.trimEnd());
+    if (tail.length > 20) (tail.shift(), (dropped = true));
+  };
+  definition.withLogConsumer((stream) => {
+    let rest = "";
+    stream.on("data", (chunk: Buffer | string) => {
+      const parts = (rest + chunk.toString()).split(/\r?\n/);
+      rest = parts.pop() ?? "";
+      parts.forEach(keep);
+    });
+    stream.on("end", () => keep(rest));
+    stream.on("error", () => {});
+  });
+  try {
+    return await definition.start();
+  } catch (e) {
+    // The consumer's stream can lag the wait strategy's by a moment.
+    await new Promise((r) => setTimeout(r, 200));
+    const shown = [...head, ...(dropped ? ["…"] : []), ...tail];
+    const log = shown.length ? `\nIts log:\n${shown.map((l) => `  ${l}`).join("\n")}` : "";
+    throw new ContainerStartError(`slicetest: ${label} didn't start: ${(e as Error).message}${log}`, [...head, ...tail], { cause: e });
+  }
+}
+
+/** Starts again with a new container while `crashed` matches the last one's log, which a crash at start-up can be. */
+export async function startAgainAfterCrash<T>(start: () => Promise<T>, { attempts, crashed, note }: { attempts: number; crashed: RegExp; note: (text: string) => void }): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await start();
+    } catch (e) {
+      const logs = (e as { logs?: unknown }).logs;
+      if (attempt >= attempts || !Array.isArray(logs) || !logs.some((l) => crashed.test(String(l)))) throw e;
+      note(`crashed while starting (attempt ${attempt} of ${attempts}); starting a new one`);
+    }
+  }
+}

@@ -1,6 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
+export const ODBC_DRIVER = "ODBC Driver 18 for SQL Server";
+
 export function djangoDbEnv(engine: string): Record<string, string> {
   const base = { DJANGO_SETTINGS_MODULE: "slicetest_settings" };
   if (engine === "sqlite") return { ...base, SLICETEST_DB_NAME: "{{db.path}}" };
@@ -11,8 +13,9 @@ export function djangoDbEnv(engine: string): Record<string, string> {
 export function djangoSettingsModule(settingsFile: string, engine: string, settings: string) {
   const module = settingsFile.replace(/(\/__init__)?\.py$/, "").replace(/\//g, ".");
   const own = /["']ENGINE["']\s*:\s*["']([\w.]+)["']/.exec(settings)?.[1];
-  const family = engine === "sqlite" ? /sqlite|spatialite/ : engine === "mysql" ? /mysql/ : /postgres|postgis|psycopg/;
-  const backend = own && family.test(own) ? own : `django.db.backends.${engine === "sqlite" ? "sqlite3" : engine === "mysql" ? "mysql" : "postgresql"}`;
+  const family = engine === "sqlite" ? /sqlite|spatialite/ : engine === "mysql" ? /mysql/ : engine === "mssql" ? /mssql|sql_server/ : /postgres|postgis|psycopg/;
+  const fallback = engine === "mssql" ? "mssql" : `django.db.backends.${engine === "sqlite" ? "sqlite3" : engine === "mysql" ? "mysql" : "postgresql"}`;
+  const backend = own && family.test(own) ? own : fallback;
   const fields = engine === "sqlite" ? ["NAME"] : ["NAME", "USER", "PASSWORD", "HOST", "PORT"];
   return [
     "# Written by `npx slicetest init`: your settings, with the database slicetest makes for each run,",
@@ -26,6 +29,8 @@ export function djangoSettingsModule(settingsFile: string, engine: string, setti
     '    "default": {',
     `        "ENGINE": "${backend}",`,
     ...fields.map((f) => `        "${f}": os.environ["SLICETEST_DB_${f}"],`),
+    // mssql-django connects through ODBC, and the container's certificate is its own.
+    ...(engine === "mssql" ? [`        "OPTIONS": {"driver": "${ODBC_DRIVER}", "extra_params": "TrustServerCertificate=yes"},`] : []),
     "    }",
     "}",
     "",
@@ -38,6 +43,11 @@ export function sqlalchemyDriver(engine: string, python: string) {
     if (/\bpsycopg2/.test(python)) return undefined;
     if (/\bpsycopg\b/.test(python)) return "postgresql+psycopg";
     if (/\basyncpg\b/.test(python)) return "postgresql+asyncpg";
+  } else if (engine === "mssql") {
+    // The mssql dialect's default is pyodbc, but its URL has to name the ODBC driver.
+    if (/\bpymssql\b/.test(python)) return "mssql+pymssql";
+    if (/\baioodbc\b/.test(python)) return "mssql+aioodbc";
+    return "mssql+pyodbc";
   } else if (engine === "mysql") {
     if (/\bmysqlclient\b/.test(python)) return undefined;
     if (/\bpymysql\b/.test(python)) return "mysql+pymysql";

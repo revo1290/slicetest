@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -120,5 +120,6 @@ test("format: json answers carry schemaVersion and match their command's entry i
     await rm(sessionFile(fixture), { force: true });
     await rm(dir, { recursive: true, force: true });
     await rm(saved, { force: true });
+    await rmdir(path.dirname(saved)).catch(() => {});
   }
 });

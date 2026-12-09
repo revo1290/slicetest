@@ -67,6 +67,7 @@ jobs:
           - { stack: node-prisma }
           - { stack: fastapi-alembic, python: "3.15" }
           - { stack: fastapi-sqlite, python: "3.15" }
+          - { stack: fastapi-sqlserver, python: "3.15" }
           - { stack: flask-sqlite, python: "3.15" }
           - { stack: django-stock, python: "3.15" }
           - { stack: django-postgres, python: "3.15" }

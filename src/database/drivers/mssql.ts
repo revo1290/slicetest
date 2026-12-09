@@ -1,6 +1,6 @@
 import sql from "mssql";
 import type { Admin, Driver, Engine, ForeignKey, Row, Table, TableShape } from "./driver.js";
-import { loadContainers } from "../../environment/container-runtime.js";
+import { loadContainers, startAgainAfterCrash, startWithLogs } from "../../environment/container-runtime.js";
 import { mssqlDatabase } from "../connection.js";
 
 /** A connection config from `sqlserver://user:password@host:port?database=name` (or `mssql://`). */
@@ -50,12 +50,14 @@ function normalize(recordset: sql.IRecordSet<Row> | undefined): Row[] {
   });
 }
 
-/** Bind `params` as @p1, @p2, …; integers past 32 bits as BIGINT, objects as JSON. */
+/** Bind `params` as @p1, @p2, …; integers past 32 bits as BIGINT, dates as DATETIME2, objects as JSON. */
 function bind(request: sql.Request, params: unknown[]) {
   params.forEach((v, i) => {
     const name = `p${i + 1}`;
     if (typeof v === "number" && Number.isInteger(v) && (v > 2_147_483_647 || v < -2_147_483_648)) request.input(name, sql.BigInt, v);
     else if (typeof v === "bigint") request.input(name, sql.BigInt, v.toString());
+    // Not mssql's default DATETIME: it rounds to 1/300 s. A legacy DATETIME column compared to it can miss a row.
+    else if (v instanceof Date) request.input(name, sql.DateTime2, v);
     else if (v !== null && typeof v === "object" && !(v instanceof Date) && !Buffer.isBuffer(v)) request.input(name, sql.NVarChar(sql.MAX), JSON.stringify(v));
     else request.input(name, v);
   });
@@ -112,6 +114,8 @@ export class MssqlDriver implements Driver {
       }
       const xml = plan.recordsets.map((rs) => String(Object.values((rs as Row[])[0] ?? {})[0] ?? "")).join("\n");
       const kinds = [...xml.matchAll(/<StmtSimple\b[^>]*\bStatementType="([^"]+)"/g)].map((m) => m[1]);
+      // NEXT VALUE FOR plans as a SELECT, but a rollback doesn't give the number back.
+      if (/FunctionName="GetSequenceNext"/.test(xml)) throw new Error("slicetest: only a statement that reads runs here; NEXT VALUE FOR takes a number from a sequence");
       if (kinds.length !== 1 || !(kinds[0] === "SELECT" || kinds[0] === "SELECT WITHOUT QUERY")) {
         throw new Error(`slicetest: only one statement that reads runs here; SQL Server plans this as ${kinds.join(", ") || "nothing it can run"}`);
       }
@@ -178,39 +182,43 @@ export class MssqlDriver implements Driver {
       params,
     );
     return rows
+      .filter((r) => !keep.includes(r.name) && !keep.includes(`${r.schema}.${r.name}`))
       .map((r) => ({
         name: r.schema === current ? r.name : `${r.schema}.${r.name}`,
         quoted: `${quote(r.schema)}.${quote(r.name)}`,
         key: r.key ? r.key.split("\n") : [],
-        bare: r.name,
-      }))
-      .filter((t) => !keep.includes(t.bare) && !keep.includes(t.name))
-      .map(({ bare: _, ...t }) => t);
+      }));
   }
 
   /**
    * TRUNCATE refuses a table any foreign key references, so tables are emptied with DELETE, children first, and
    * identities whose values were used reseeded so the next row gets the seed again. Like Postgres's CASCADE,
-   * tables referencing an emptied one are emptied too, even when kept.
+   * tables referencing an emptied one are emptied too, even when kept. The app's triggers are switched off
+   * meanwhile, as TRUNCATE skips them: an AFTER DELETE trigger would write rows back, an INSTEAD OF one keep them.
    */
   async truncate(tables: Table[]) {
     if (tables.length === 0) return;
-    const [used, edges, ...filled] = await this.queryAll([
+    const [used, edges, triggers, ...filled] = await this.queryAll([
       `SELECT QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name) AS quoted,
               CAST(ic.seed_value AS bigint) - CAST(ic.increment_value AS bigint) AS reseed
          FROM sys.identity_columns ic JOIN sys.tables t ON t.object_id = ic.object_id
         WHERE ic.last_value IS NOT NULL AND CAST(ic.last_value AS bigint) <> CAST(ic.seed_value AS bigint) - CAST(ic.increment_value AS bigint)`,
       `SELECT QUOTENAME(SCHEMA_NAME(p.schema_id)) + '.' + QUOTENAME(p.name) AS parent,
               QUOTENAME(SCHEMA_NAME(c.schema_id)) + '.' + QUOTENAME(c.name) AS child,
-              QUOTENAME(fk.name) AS fk
+              QUOTENAME(fk.name) AS fk, fk.is_not_trusted AS untrusted
          FROM sys.foreign_keys fk
          JOIN sys.tables p ON p.object_id = fk.referenced_object_id
-         JOIN sys.tables c ON c.object_id = fk.parent_object_id`,
+         JOIN sys.tables c ON c.object_id = fk.parent_object_id
+        WHERE fk.is_disabled = 0`,
+      `SELECT QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name) AS parent,
+              QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(tr.name) AS name
+         FROM sys.triggers tr JOIN sys.tables t ON t.object_id = tr.parent_id
+        WHERE tr.is_disabled = 0`,
       // A locking read waits for another connection's uncommitted write, also with READ_COMMITTED_SNAPSHOT on.
       ...tables.map((t) => `SELECT TOP 1 1 AS x FROM ${t.quoted} WITH (READCOMMITTEDLOCK)`),
     ]);
     const reseed = new Map(used!.map((r) => [String(r.quoted), Number(r.reseed)]));
-    const fks = edges!.map((e) => ({ parent: String(e.parent), child: String(e.child), name: String(e.fk) }));
+    const fks = edges!.map((e) => ({ parent: String(e.parent), child: String(e.child), name: String(e.fk), untrusted: e.untrusted === true }));
     const dirty = new Set(tables.filter((t, i) => filled[i]!.length > 0 || reseed.has(t.quoted)).map((t) => t.quoted));
     if (dirty.size === 0) return;
     for (const queue = [...dirty]; queue.length; ) {
@@ -230,13 +238,22 @@ export class MssqlDriver implements Driver {
       }
     }
     const cycle = fks.filter((fk) => left.has(fk.parent) && left.has(fk.child) && fk.parent !== fk.child);
+    const off = triggers!.map((t) => ({ parent: String(t.parent), name: String(t.name) })).filter((t) => dirty.has(t.parent));
     const statements = [
+      ...off.map((t) => `DISABLE TRIGGER ${t.name} ON ${t.parent}`),
       ...cycle.map((fk) => `ALTER TABLE ${fk.child} NOCHECK CONSTRAINT ${fk.name}`),
       ...[...order, ...left].map((t) => `DELETE FROM ${t}`),
-      ...cycle.map((fk) => `ALTER TABLE ${fk.child} WITH CHECK CHECK CONSTRAINT ${fk.name}`),
+      // A key the schema left untrusted is switched back on unchecked, so it stays untrusted.
+      ...cycle.map((fk) => `ALTER TABLE ${fk.child} ${fk.untrusted ? "" : "WITH CHECK "}CHECK CONSTRAINT ${fk.name}`),
+      ...off.map((t) => `ENABLE TRIGGER ${t.name} ON ${t.parent}`),
       ...[...dirty].filter((t) => reseed.has(t)).map((t) => `DBCC CHECKIDENT ('${t.replace(/'/g, "''")}', RESEED, ${reseed.get(t)}) WITH NO_INFOMSGS`),
     ];
-    await this.pool.request().batch(`SET XACT_ABORT ON; BEGIN TRANSACTION; ${statements.join("; ")}; COMMIT`);
+    try {
+      await this.pool.request().batch(`SET XACT_ABORT ON; BEGIN TRANSACTION; ${statements.join("; ")}; COMMIT`);
+    } finally {
+      // The pool's one connection also runs the test's own queries, which expect a statement error to end only that statement.
+      await this.pool.request().batch("SET XACT_ABORT OFF");
+    }
   }
 
   /** OUTPUT INSERTED.* returns the stored row; a table with triggers refuses it, and is read back by its key. */
@@ -457,9 +474,16 @@ export const mssqlEngine: Engine = {
       if (/^slicetest: Node\.js/.test(e.message)) throw e;
       throw new Error("slicetest: starting a SQL Server container needs the @testcontainers/mssqlserver package: npm i -D @testcontainers/mssqlserver (or set db.url)");
     });
-    const definition = new MSSQLServerContainer(image).acceptLicense().withPassword("Slicetest_Passw0rd");
-    if (reuse) definition.withReuse();
-    const container = await definition.start();
+    // SQL Server on Linux sometimes stops with a fatal error while it starts on a busy machine (errno 11 in SQLPAL);
+    // a new container comes up. Other failures (license, timeout, a missing image) aren't tried again.
+    const container = await startAgainAfterCrash(
+      () => {
+        const definition = new MSSQLServerContainer(image).acceptLicense().withPassword("Slicetest_Passw0rd");
+        if (reuse) definition.withReuse();
+        return startWithLogs(definition, `the SQL Server container (${image})`);
+      },
+      { attempts: 3, crashed: /has encountered a fatal error and cannot continue running/, note: (n) => process.stderr.write(`slicetest: the SQL Server container ${n}\n`) },
+    );
     const url = `sqlserver://${container.getUsername()}:${encodeURIComponent(container.getPassword())}@${container.getHost()}:${container.getPort()}`;
     return { url, stop: () => container.stop() };
   },

@@ -48,7 +48,7 @@ npx slicetest init --run
 
 コンテナのデータベースには Docker か Podman が必要です。コンテナランタイムがない環境（コーディングエージェントのクラウド環境、Docker のない Windows など）では、マシンに入っている PostgreSQL のバイナリからサーバーを起動します。設定は要りません。いつもそうするなら `db.server: local`（CI のジョブ全体なら `SLICETEST_DB_SERVER=local`）を指定します。root で動いているときは既存の `postgres` ユーザー（なければ `nobody`）でサーバーを起動します。詳しくは英語版 README の [Without Docker](README.md#without-docker-postgresql-installed-on-the-machine) を見てください。SQLite なら何も要りません。既存の Postgres サーバーを使う場合は `SLICETEST_DATABASE_URL` を設定してください。
 
-`init` が認識するのは Node（npm / Bun / pnpm / Yarn）、Deno、Phoenix、Django、FastAPI、Flask、Rails、Laravel、Symfony、PHP、Spring Boot、ASP.NET Core、Go、Rust と、主要なマイグレーションツール（Atlas、Prisma、Alembic、Django、Rails、Laravel、Doctrine、EF Core、Ecto、Drizzle、Knex、SQL ファイル）です。compose の SQL Server イメージ、EF Core の `Microsoft.EntityFrameworkCore.SqlServer`、Spring の `mssql-jdbc` からは `db.engine: mssql` を設定します。`acceptEula: true` を書くのは、compose のサービスがすでに `ACCEPT_EULA=Y` を設定しているときだけです。実際に動かして確認しているスタックは [Compatibility](README.md#compatibility-and-releases) にあります。
+`init` が認識するのは Node（npm / Bun / pnpm / Yarn）、Deno、Phoenix、Django、FastAPI、Flask、Rails、Laravel、Symfony、PHP、Spring Boot、ASP.NET Core、Go、Rust と、主要なマイグレーションツール（Atlas、Prisma、Alembic、Django、Rails、Laravel、Doctrine、EF Core、Ecto、Drizzle、Knex、SQL ファイル）です。compose の SQL Server イメージ、EF Core の `Microsoft.EntityFrameworkCore.SqlServer`、Spring の `mssql-jdbc` からは `db.engine: mssql` を設定します。`pymssql`、`mssql-django`、Laravel の `DB_CONNECTION=sqlsrv` からも同じく設定します。`acceptEula: true` を書くのは、compose のサービスがすでに `ACCEPT_EULA=Y` を設定しているときだけです。接続設定はフレームワークごとに書きます。Laravel は `DB_CONNECTION=sqlsrv`、SQLAlchemy は `mssql+pymssql://` または `mssql+pyodbc://`、Django は mssql-django（ODBC Driver 18 経由）です。実際に動かして確認しているスタックは [Compatibility](README.md#compatibility-and-releases) にあります。
 
 ## 日々の流れ
 

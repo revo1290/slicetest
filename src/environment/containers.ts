@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import type { StartedTestContainer } from "testcontainers";
 import type { ContainerOptions } from "../config/config.js";
-import { configureContainerRuntime, loadContainers } from "./container-runtime.js";
+import { configureContainerRuntime, loadContainers, startWithLogs } from "./container-runtime.js";
 import { onProcessExit } from "./exit.js";
 import { reaper } from "./reaper.js";
 
@@ -23,14 +23,10 @@ export class Dependency {
     if (opts.env) definition = definition.withEnvironment(opts.env);
     if (opts.command) definition = definition.withCommand(opts.command);
     if (opts.ready) definition = definition.withWaitStrategy(Wait.forLogMessage(opts.ready.log));
-    try {
-      const dependency = new Dependency(name, await definition.start(), opts);
-      running.add(dependency);
-      reaper.add({ kind: "container", id: dependency.container.getId(), dockerHost: process.env.DOCKER_HOST });
-      return dependency;
-    } catch (e) {
-      throw new Error(`slicetest: container "${name}" (${opts.image}) didn't start: ${(e as Error).message}`);
-    }
+    const dependency = new Dependency(name, await startWithLogs(definition, `container "${name}" (${opts.image})`), opts);
+    running.add(dependency);
+    reaper.add({ kind: "container", id: dependency.container.getId(), dockerHost: process.env.DOCKER_HOST });
+    return dependency;
   }
 
   get host() {

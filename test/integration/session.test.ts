@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -107,11 +107,13 @@ test("a session reports what each request did, restarts the app when it exits or
   }
   try {
     const vitest = path.join(repoRoot, "node_modules/vitest/vitest.mjs");
-    await promisify(execFile)(process.execPath, [vitest, "run", "--config", path.join(fixture, "vitest.config.ts")], { cwd: fixture, timeout: 120_000 }).catch((e) => {
+    // Only this file: mcp.test.ts saves into the same scenarios/ while this runs.
+    await promisify(execFile)(process.execPath, [vitest, "run", "--config", path.join(fixture, "vitest.config.ts"), path.relative(fixture, saved)], { cwd: fixture, timeout: 120_000 }).catch((e) => {
       throw new Error(`the saved scenario failed:\n${e.stdout}\n${e.stderr}`);
     });
   } finally {
-    await rm(path.dirname(saved), { recursive: true, force: true });
+    await rm(saved, { force: true });
+    await rmdir(path.dirname(saved)).catch(() => {});
   }
 });
 
