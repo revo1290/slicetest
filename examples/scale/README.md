@@ -62,4 +62,10 @@ On one worker with the root written, 500 tables took 562 ms per added scenario b
 
 **Repeated in random order:** the 500-table, 200-scenario project with the root written ran 20 times on 4 workers with `--shuffle`, after the change. 20 of 20 runs passed all 200 scenarios, each checking that its ids start at 1 and that it sees no other scenario's rows. That is 4,000 scenario runs without a leak in this one setup; it says nothing about apps that keep state outside the database ([state between scenarios](../../docs/state-isolation.md)).
 
-Not measured yet: MySQL and SQLite whole runs, Windows and macOS, a schema with data, indexes and triggers, and suites of thousands of scenarios.
+Not measured by the runs above: MySQL and SQLite whole runs, macOS, a schema with data, indexes and triggers, and suites of thousands of scenarios. See the workflow runs below for the Windows measurements.
+
+## Scheduled regression check
+
+The [Scale benchmarks workflow](https://github.com/revo1290/slicetest/actions/workflows/performance.yml) runs weekly on Ubuntu with a PostgreSQL container and on Windows with the runner's local PostgreSQL. Its downloadable artifacts hold the raw reset and whole-run measurements for each OS. The job fails if a benchmark cannot run, a generated scenario fails in any of five fixed shuffled orders, or a 500-table selective reset exceeds half of the median full-cascade reset plus 25 ms on the same runner. Comparing the three workloads on one runner avoids applying a machine-specific absolute target.
+
+To reproduce the regression check on a machine with PostgreSQL installed, run `npm run build`, set `TABLES=500`, `RESETS=20`, `ENGINES=postgres-local` and `SLICETEST_SCALE_CHECK=1`, then run `node examples/scale/reset.mjs`. Use `SLICETEST_SCALE_RESULTS` to send the output to a separate directory.

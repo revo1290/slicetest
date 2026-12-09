@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Changes existing output:** `slicetest session save` and `slicetest record` replace detected secret inputs with environment references. The YAML header lists the variables to set for replay. `{{envJson.NAME}}` reads a typed JSON value from an environment variable.
+
 SQL Server, an HTML report of a run, MariaDB that works, and more of the public surface checked against accidental changes.
 
 - **SQL Server** (`db.engine: mssql`, or a `sqlserver://` / `mssql://` URL), with the same scenarios and helpers as the other engines. It needs the `mssql` package, and `@testcontainers/mssqlserver` to start `mcr.microsoft.com/mssql/server:2025-latest` in a container; both are optional peer dependencies. The container starts only with `db.acceptEula: true`, which accepts the Microsoft SQL Server EULA: slicetest doesn't accept it for you, and `doctor` and the run say so when it is missing. The migrated template is backed up once and restored per worker (about 0.3 s each); resets `DELETE` the tables that need it, children first, reseed used identities, wait for uncommitted writes and, like Postgres's `CASCADE`, empty tables that reference an emptied one. `{{db.adoNet}}` and `{{db.jdbcUrl}}` are in SQL Server's forms; SQL you write uses `@p1` placeholders, and `GO` lines split migration and seed files into batches. `db.readOnly` runs a statement only when SQL Server's plan of it is one `SELECT`. `db.queries`, `db.server: local` and `db.neon` aren't available for it, and are refused with a message. `schema/config.schema.json` has the new key and value. CI runs the SQL Server fixture in Docker and against SQL Server 2022 and 2025 through `db.url`. README, "SQL Server".

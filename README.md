@@ -1236,7 +1236,7 @@ npx slicetest session request POST /login --json '{"email":"a@example.com","pass
 npx slicetest session request GET /me -H 'Authorization: Bearer {{last.json.access_token}}'
 ```
 
-`save` writes the `stub` and `make` steps and the requests in the order they ran (gRPC ones as `grpc:` steps and gRPC stub steps), the status and body each request got as its expectation (dates and UUIDs loosened, as `record` does), a `capture` for any value a later request reuses, the calls the app made to stubs, and the rows written per table. Those expectations are what the app answered, not what it should answer: review them before committing. A credential in a response is expected by its type (`{ $type: string }`) and one in a stub's reply is written as `[redacted]`. Secrets you typed into a request stay, because the replay sends them: the file's header and the command's output list where they are, so use test values. `--out` names the file, `--force` overwrites it.
+`save` writes the `stub` and `make` steps and the requests in the order they ran (gRPC ones as `grpc:` steps and gRPC stub steps), the status and body each request got as its expectation (dates and UUIDs loosened, as `record` does), a `capture` for any value a later request reuses, the calls the app made to stubs, and the rows written per table. Those expectations are what the app answered, not what it should answer: review them before committing. A credential in a response is expected by its type (`{ $type: string }`) and one in a stub's reply is written as `[redacted]`. Detected secret inputs are replaced with environment references. The file header and command output list the variable names and their locations. Set them to test values before replaying: `{{env.NAME}}` takes text and `{{envJson.NAME}}` takes JSON for values such as a number or object. A reference in the request line takes a URL-encoded path and query. `--out` names the file, `--force` overwrites it.
 
 One session runs per project; its address is in `node_modules/.cache/slicetest/session.json` and its output in `session.log` next to it. The control URL listens on `127.0.0.1` only and takes a random token from that file; the file and the log are readable by their owner only (on Windows, by the directory's permissions).
 
@@ -1354,7 +1354,7 @@ node dist/cli.js --config examples/slicetest.python.config.yaml   # the YAML sce
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains; name the ones you have: `npm run test:stacks -- django-stock go`)
 ```
 
-Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow).
+Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow, with scheduled regression checks on Linux and Windows).
 
 ## Using a coding agent
 

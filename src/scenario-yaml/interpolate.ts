@@ -56,10 +56,17 @@ function builtin(name: string): unknown {
 
 function resolve(name: string, vars: Vars) {
   if (name.startsWith("$")) return builtin(name);
-  if (name.startsWith("env.") && !("env" in vars)) {
-    const v = process.env[name.slice(4)];
-    if (v === undefined) throw new Error(`{{${name}}}: the environment variable ${name.slice(4)} isn't set`);
-    return v;
+  const scope = name.split(".", 1)[0]!;
+  if ((scope === "env" || scope === "envJson") && name.startsWith(`${scope}.`) && !Object.hasOwn(vars, scope)) {
+    const key = name.slice(scope.length + 1);
+    const v = process.env[key];
+    if (v === undefined) throw new Error(`{{${name}}}: the environment variable ${key} isn't set`);
+    if (scope === "env") return v;
+    try {
+      return JSON.parse(v) as unknown;
+    } catch {
+      throw new Error(`{{${name}}}: the environment variable ${key} must contain valid JSON`);
+    }
   }
   const v = lookup(vars, name);
   if (v === undefined) {

@@ -28,7 +28,7 @@ const workflow = (file: string) => parse(read(`.github/workflows/${file}`)) as W
 const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
 
 test("the expected workflows exist", () => {
-  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "release.yml", "scorecard.yml"]);
+  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "performance.yml", "release.yml", "scorecard.yml"]);
 });
 
 describe.each(workflowFiles)("%s", (file) => {
@@ -333,4 +333,18 @@ test("CI exercises older MySQL releases and the SQL Server fixture on Windows", 
   expect(sqlserver!["runs-on"]).toBe("windows-latest");
   expect(runs(sqlserver!)).toContain("npx vitest run --project mssql");
   expect(runs(sqlserver!)).toContain("test/integration/mssql-driver.test.ts");
+});
+
+test("scheduled scale checks measure a real PostgreSQL server on Linux and Windows and retain the results", () => {
+  const perf = workflow("performance.yml");
+  const job = perf.jobs.scale!;
+  expect(perf.on.schedule).toHaveLength(1);
+  expect(job.strategy?.matrix?.include).toEqual([
+    { os: "ubuntu-latest", server: "container", engine: "postgres-container" },
+    { os: "windows-latest", server: "local", engine: "postgres-local" },
+  ]);
+  expect(job.env?.SLICETEST_SCALE_CHECK).toBe("1");
+  expect(runs(job)).toContain("node examples/scale/reset.mjs");
+  expect(runs(job)).toContain("node examples/scale/suite.mjs");
+  expect(job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"))?.with?.path).toBe(".scale-results/*.json");
 });

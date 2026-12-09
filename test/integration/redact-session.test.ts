@@ -54,15 +54,21 @@ test("a session never answers with a secret, uses one without showing it, and sa
 
   const result = await control<{ summary: { secrets?: string[] } }>(state, "save", { name: "login", out: path.relative(fixture, saved) });
   const yaml = await readFile(saved, "utf8");
-  // The issued token is captured and reused by name; what was typed stays, and the file says so.
+  // The app-issued value is captured. Typed values come from the replay environment.
   expect(yaml).not.toContain("S3CRET-issued");
   expect(yaml).not.toContain("S3CRET-client");
   expect(yaml).toContain("Bearer {{access_token}}");
   expect(yaml).toMatch(/access_token:\s+\$type: string/);
-  expect(yaml).toContain("password: pw-typed");
-  expect(result.summary.secrets).toContain("step 2 (POST /login): json.password");
-  expect(yaml).toMatch(/# - these look secret and were written as typed[^\n]*json\.password/);
+  expect(yaml).not.toMatch(/pw-typed|S3CRET-made/);
+  expect(yaml).toMatch(/password: ['"]?\{\{env\.SLICETEST_REPLAY_SECRET_1\}\}/);
+  expect(result.summary.secrets).toEqual([
+    "step 2: json.password → SLICETEST_REPLAY_SECRET_1",
+    "step 4: rows.ssn → SLICETEST_REPLAY_SECRET_2",
+  ]);
 
-  const run = await runFixture("redact/saved-run", { args: ["saved/"] });
+  const run = await runFixture("redact/saved-run", {
+    args: ["saved/"],
+    env: { SLICETEST_REPLAY_SECRET_1: "pw-typed", SLICETEST_REPLAY_SECRET_2: "S3CRET-made" },
+  });
   expect([...run.tests.values()].map((t) => t.status)).toEqual(["passed"]);
 });

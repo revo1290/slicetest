@@ -239,13 +239,18 @@ jobs:
           if ($extract.ExitCode -ne 0) { throw "SQL Server media extraction exited $($extract.ExitCode)" }
           $password = 'Slicetest_Aa1_' + [guid]::NewGuid().ToString('N')
           Write-Output "::add-mask::$password"
-          $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
           $install = Start-Process (Join-Path $setup 'setup.exe') -ArgumentList @(
             '/Q', '/ACTION=Install', '/FEATURES=SQLEngine', '/INSTANCENAME=MSSQLSERVER',
-            '/TCPENABLED=1', '/SECURITYMODE=SQL', "/SAPWD=$password", "/SQLSYSADMINACCOUNTS=\`"$account\`"",
+            '/TCPENABLED=1', '/SECURITYMODE=SQL', "/SAPWD=$password", '/SQLSYSADMINACCOUNTS=BUILTIN\Administrators',
             '/IACCEPTSQLSERVERLICENSETERMS', '/UpdateEnabled=False'
           ) -Wait -PassThru
-          if ($install.ExitCode -notin 0, 3010) { throw "SQL Server setup exited $($install.ExitCode)" }
+          if ($install.ExitCode -notin 0, 3010) {
+            $summary = Join-Path $env:ProgramFiles "Microsoft SQL Server/160/Setup Bootstrap/Log/Summary.txt"
+            if (Test-Path $summary) {
+              Select-String -Path $summary -Pattern 'Exit message|Error description|Error code' | ForEach-Object { $_.Line }
+            }
+            throw "SQL Server setup exited $($install.ExitCode)"
+          }
           Start-Service MSSQLSERVER
           "SLICETEST_DATABASE_URL=sqlserver://sa:${password}@127.0.0.1:1433" >> $env:GITHUB_ENV
       - run: npx vitest run --project mssql

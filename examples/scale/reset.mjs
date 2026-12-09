@@ -15,6 +15,8 @@ const { findPostgres, startLocalPostgres } = await load("database/drivers/local-
 const { postgres } = await load("database/drivers/postgres.js");
 const TABLES = (process.env.TABLES ?? "10,100,500").split(",").map(Number);
 const RESETS = Number(process.env.RESETS ?? 30);
+const resultsDir = path.resolve(process.env.SLICETEST_SCALE_RESULTS ?? path.join(here, "results"));
+const check = process.env.SLICETEST_SCALE_CHECK === "1";
 const ENGINES = (process.env.ENGINES ?? "postgres-container,postgres-local,mysql,sqlite").split(",");
 
 /**
@@ -45,10 +47,10 @@ async function server(kind) {
     return { engine: postgres, family: "postgres", url: s.url, stop: s.stop, version: `local ${install.major} (${install.bin})` };
   }
   if (kind === "mysql") {
-    const { mysqlEngine } = await import("../../dist/database/drivers/mysql.js");
+    const { mysqlEngine } = await load("database/drivers/mysql.js");
     return { engine: mysqlEngine, family: "mysql", ...(await mysqlEngine.startContainer(mysqlEngine.defaultImage, false)), version: mysqlEngine.defaultImage };
   }
-  const { sqliteEngine } = await import("../../dist/database/drivers/sqlite.js");
+  const { sqliteEngine } = await load("database/drivers/sqlite.js");
   const s = await sqliteEngine.startContainer("", false);
   return { engine: sqliteEngine, family: "sqlite", url: `${s.url.replace(/\/?$/, "")}/bench.db`, stop: s.stop, version: `node:sqlite (Node ${process.versions.node})` };
 }
@@ -115,7 +117,25 @@ for (const kind of ENGINES) {
     console.log(`${kind}: skipped: ${e.message}`);
   }
 }
-mkdirSync(path.join(here, "results"), { recursive: true });
-const file = path.join(here, "results", `${results.environment.date.slice(0, 10)}-reset${process.env.LABEL ? `-${process.env.LABEL}` : ""}.json`);
+mkdirSync(resultsDir, { recursive: true });
+const file = path.join(resultsDir, `${results.environment.date.slice(0, 10)}-reset${process.env.LABEL ? `-${process.env.LABEL}` : ""}.json`);
 writeFileSync(file, `${JSON.stringify(results, null, 2)}\n`);
 console.log(`wrote ${path.relative(process.cwd(), file)}`);
+
+if (check) {
+  for (const [kind, result] of Object.entries(results.engines)) {
+    if (!kind.startsWith("postgres")) continue;
+    const medians = Object.fromEntries((result.rows ?? []).filter((r) => r.tables === 500).map((r) => [r.written, r.ms.median]));
+    const { none, leaf, root } = medians;
+    if (![none, leaf, root].every(Number.isFinite)) {
+      console.error(`${kind}: missing 500-table measurements (${result.skipped ?? "expected none, leaf and root writes"})`);
+      process.exitCode = 1;
+      continue;
+    }
+    const limit = root * 0.5 + 25;
+    if (Math.max(none, leaf) > limit) {
+      console.error(`${kind}: selective reset median exceeds ${limit.toFixed(1)} ms (none ${none}, leaf ${leaf}, root ${root})`);
+      process.exitCode = 1;
+    }
+  }
+}
