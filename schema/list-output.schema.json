@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unpkg.com/slicetest/schema/list-output.schema.json",
+  "title": "slicetest list --json",
+  "description": "The YAML scenarios a run would find, without starting anything. schemaVersion goes up when a key is removed, renamed or changes type; an added key keeps it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "scenarios", "errors"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "name", "tags", "status", "rows", "steps"],
+        "properties": {
+          "file": { "type": "string", "description": "Relative to the config's directory, with / between folders." },
+          "line": { "type": "integer" },
+          "name": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "status": { "enum": ["run", "skip", "only", "filtered"], "description": "skip and only as the file says; filtered: left out by --tag, -t or another only." },
+          "rows": { "type": "integer", "description": "Runs of the scenario: the rows of each, or 1." },
+          "steps": { "type": "integer", "description": "Steps of the file's setup and the scenario." }
+        }
+      }
+    },
+    "errors": { "type": "array", "items": { "type": "string" }, "description": "Files that don't parse, with the line, as a run reports them." }
+  }
+}

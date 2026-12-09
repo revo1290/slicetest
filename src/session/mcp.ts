@@ -6,6 +6,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { ValidateFunction } from "ajv";
 import { Ajv } from "ajv";
 import { packageVersion } from "../cli/cli-run.js";
+import { machineJson } from "../reporting/machine-output.js";
 import { runSessionAction, sessionConfig, type SessionAction } from "./session-cli.js";
 
 export interface McpOptions {
@@ -226,7 +227,7 @@ export async function callTool(name: string, args: Record<string, unknown> = {},
     const action = Object.fromEntries(Object.entries(tool.action(input)).filter(([, v]) => v !== undefined)) as SessionAction;
     if (action.command === "db" && options.sql !== "write") action.readOnly = true;
     const done = await runSessionAction(sessionConfig(configFile), action);
-    return result(input.format === "json" ? JSON.stringify(done.value, null, 2) : done.text, !done.ok);
+    return result(input.format === "json" ? machineJson(done.value) : done.text, !done.ok);
   } catch (e) {
     return result((e as Error).message, true);
   }

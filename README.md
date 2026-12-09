@@ -53,7 +53,7 @@ Whether it's worth adopting depends on what you have:
 
 Not measured yet: whether it is faster than other setups, cheaper to maintain, or stable over long use on real projects. The one comparison made so far (the same nine checks on a Spring Boot app, written with JUnit + Testcontainers + WireMock and with slicetest; run times, flaky runs, injected faults, and what each failure shows) is in [examples/comparison](examples/comparison/README.md), with its limits: one machine, one small app, both suites by one author. The speeds quoted below are narrow measurements, with their conditions.
 
-The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASCADE` over every table, and the app keeps its connections, so this works with any driver or ORM. In the spike that chose this (one table, 20 runs, median, a Postgres container on a laptop) the reset took 1.5 ms; dropping and re-creating the database took about 130 ms and crashed some apps when their pooled connections were cut. That is the reset step alone, not a test run's time; with the table list read at every reset (three small tables, 300 resets) it took 2.0 ms. **Of the app's own state, only what is in the database is reset by default**: whatever the app keeps in memory or does in the background survives into the next scenario unless you say otherwise ([state between scenarios](docs/state-isolation.md)).
+The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASCADE` over the tables that hold rows or used their ids, and the app keeps its connections, so this works with any driver or ORM. In the spike that chose this (one table, 20 runs, median, a Postgres container on a laptop) the reset took 1.5 ms; dropping and re-creating the database took about 130 ms and crashed some apps when their pooled connections were cut. That is the reset step alone, not a test run's time; with the table list read at every reset (three small tables, 300 resets) it took 2.0 ms. On a generated schema of 500 tables, a reset after a scenario that wrote one table that nothing references took 21 ms in a `postgres:19-alpine` container, and a run of 200 such scenarios on 4 workers 10 s; a scenario that writes a table every other table references empties them all, about 300 ms with 500 tables ([examples/scale](examples/scale/README.md), one machine, with its limits). **Of the app's own state, only what is in the database is reset by default**: whatever the app keeps in memory or does in the background survives into the next scenario unless you say otherwise ([state between scenarios](docs/state-isolation.md)).
 
 ## Quick start
 
@@ -92,7 +92,7 @@ npx slicetest --failed     # or: run only what failed last time
 - **Hard-coded APIs, stubbed anyway.** `hosts: [api.github.com]` catches calls to URLs written in the code or built into a framework, over HTTPS, from Node, Python, Go, Ruby or the JVM, with no change to the app. Redirects to those hosts are followed to the stub, so OAuth logins run end to end.
 - **N+1 detection for any stack.** A wire-protocol proxy records the SQL the app runs, so query counts are asserted at the HTTP boundary, whatever the ORM or language.
 - **Postgres, MySQL or SQLite**, with the same scenarios and the same helpers on all three, plus Redis, MinIO or any other `containers` reset between scenarios.
-- **Cheap resets.** `TRUNCATE` between scenarios with the app still running (about 1.5 ms in the spike above), and a cached migrated template, so the second run skips container start-up and migrations. For apps that need their process restarted or their in-memory state cleared too: `restart`, `reset` and `idle` ([state between scenarios](docs/state-isolation.md)).
+- **Cheap resets.** `TRUNCATE` between scenarios with the app still running, on Postgres and MySQL only of the tables that hold rows or used their ids (about 1.5 ms in the spike above), and a cached migrated template, so the second run skips container start-up and migrations. For apps that need their process restarted or their in-memory state cleared too: `restart`, `reset` and `idle` ([state between scenarios](docs/state-isolation.md)).
 
 ## Install
 
@@ -175,7 +175,7 @@ export default defineConfig({
 1. **Once per run.** slicetest starts `postgres:19-alpine` (or [the installed PostgreSQL](#without-docker-postgresql-installed-on-the-machine) when there is no container runtime) and migrates a template database. Locally, the container is kept running and the migrated template is cached by the contents of your migrations, so the next run with unchanged migrations skips both steps (see `db.reuse`).
 2. **Once per worker.** It clones the template into the worker's own database.
 3. **Once per test file.** It starts the stub servers, your `services` and your app.
-4. **Before each scenario.** It truncates every table except migration bookkeeping tables (`atlas_schema_revisions`, `_prisma_migrations`, `alembic_version`, `django_migrations`, …), the rows Django's `migrate` writes itself (`django_content_type`, `auth_permission`, `django_site`) and extension-owned tables such as PostGIS's `spatial_ref_sys`, re-runs the seed, and clears the stubs, cookies and request history. If the app or a service crashed in the previous scenario, or has `restart: scenario`, it is stopped before the reset and started after it.
+4. **Before each scenario.** It empties every table except migration bookkeeping tables (`atlas_schema_revisions`, `_prisma_migrations`, `alembic_version`, `django_migrations`, …), the rows Django's `migrate` writes itself (`django_content_type`, `auth_permission`, `django_site`) and extension-owned tables such as PostGIS's `spatial_ref_sys` (only the tables that hold rows or used their ids are truncated), re-runs the seed, and clears the stubs, cookies and request history. If the app or a service crashed in the previous scenario, or has `restart: scenario`, it is stopped before the reset and started after it.
 5. **After each scenario.** The scenario fails if the app or a service crashed (a process that stopped serving connections on its port is given up to 3 s to report its exit, so a slow machine doesn't blame the crash on the next scenario), the app called a stub route you didn't register, or (with `openapi`) any traffic didn't match the spec. With `idle`, it waits for the app's background work to finish before those checks.
 
 Database names are unique per run, so several projects or CI jobs can share one Postgres server via `db.url`.
@@ -1092,7 +1092,7 @@ npx slicetest                 # every *.scenario.yaml under the config's directo
 npx slicetest polls -t voting # filter by file and scenario name
 npx slicetest --watch         # re-run on changes to scenarios and to the app's own source (any language)
 npx slicetest --failed        # only the scenarios that failed the last time they ran
-npx slicetest list --tag smoke # what would run: file, line, tags, steps (--json for tools)
+npx slicetest list --tag smoke # what would run: file, line, tags, steps (--json for tools: schema/list-output.schema.json)
 npx slicetest -u              # rewrite `snapshot: true` snapshots that no longer match
 npx slicetest --reporter junit --output-file reports/slicetest.xml   # GitLab, Jenkins, CircleCI test reports
 npx slicetest --shard 2/4     # the second of four parts, for parallel CI jobs
@@ -1183,7 +1183,7 @@ SQL (4 statements, most frequent first):
 app output: (none)
 ```
 
-Here the stray `votes` row and the second Slack call are visible before any test exists. The report has the response, and for that request only: database changes, stub calls (one no route answered comes with the closest route and the first difference), OpenAPI mismatches, the SQL with `db.queries`, mail, calls to hosts no stub intercepts, the app's and services' output, and a process that exited. With `app.idle` it waits for the app's background work first. `--format json` gives the same as JSON.
+Here the stray `votes` row and the second Slack call are visible before any test exists. The report has the response, and for that request only: database changes, stub calls (one no route answered comes with the closest route and the first difference), OpenAPI mismatches, the SQL with `db.queries`, mail, calls to hosts no stub intercepts, the app's and services' output, and a process that exited. With `app.idle` it waits for the app's background work first. `--format json` gives the same as JSON, with `"schemaVersion": 1` first; [schema/session-output.schema.json](schema/session-output.schema.json) describes each command's answer.
 
 ```sh
 npx slicetest session request GET /polls/2 -H 'Accept-Language: ja'   # also --form, --body, --auth [--claims '{"sub":"u1"}']
@@ -1324,6 +1324,8 @@ node dist/cli.js --config examples/slicetest.python.config.yaml   # the YAML sce
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains; name the ones you have: `npm run test:stacks -- django-stock go`)
 ```
 
+Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow).
+
 ## Using a coding agent
 
 An agent that changes a backend can check the change the way it would check a web page in a browser: run it and look at what happened. The loop is [`npx slicetest session`](#try-a-change-against-the-running-app-npx-slicetest-session):
@@ -1339,7 +1341,7 @@ The checks come from outside the app, so an agent can't pass them by mocking the
 
 **Skill.** [`.claude/skills/slicetest-write-tests`](.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) the session loop and how to write scenarios. Copy it into your project's `.claude/skills/`. A CLI and a skill cost an agent fewer tokens than an MCP server's tool definitions, so this is the main way in.
 
-**MCP.** `npx slicetest mcp` serves the same commands as MCP tools over stdio: `session_start`, `session_request`, `session_stub`, `session_make`, `session_db`, `session_reset`, `session_save`, `session_status` and `session_stop`. They run the same code as the CLI and return the same text (`format: "json"` for structured data). It needs the MCP SDK, an optional peer dependency:
+**MCP.** `npx slicetest mcp` serves the same commands as MCP tools over stdio: `session_start`, `session_request`, `session_stub`, `session_make`, `session_db`, `session_reset`, `session_save`, `session_status` and `session_stop`. They run the same code as the CLI and return the same text (`format: "json"` for structured data, the same JSON as `--format json`). It needs the MCP SDK, an optional peer dependency:
 
 ```sh
 npm i -D @modelcontextprotocol/sdk
@@ -1389,7 +1391,7 @@ Docker on Ubuntu is the container runtime covered by CI. Podman on macOS has bee
 
 The [weekly compatibility workflow](.github/workflows/compatibility.yml) runs the Ubuntu Node/Python suite and built-package tests on the latest stable Node.js and the npm `latest` versions of direct runtime and development dependencies, including Vitest, with a freshly resolved dependency tree. It runs on Mondays at 19:23 UTC, on demand, and on pushes that change the workflow. If a scheduled run fails, it opens a GitHub issue linking to the run when no compatibility issue is already open. The weekly results are an early signal for dependency changes. The declared ranges and CI table define support.
 
-**Releases.** Before 1.0, a minor version (`0.N.0`) may change behavior or configuration, and a patch version (`0.N.P`) only fixes bugs. [CHANGELOG.md](CHANGELOG.md) lists every change. [docs/stability.md](docs/stability.md) lists what counts as public (exports, config keys, step kinds, CLI flags and exit codes, MCP tools), what doesn't, the deprecation policy, and the tests that pin them. Pin the minor (`"slicetest": "~0.12.0"`) and upgrade on purpose: read the entries between your version and the new one, run `npx slicetest doctor`, and review snapshot diffs instead of running `-u`. A change that can make a passing suite fail (a check that got stricter, a key that was removed) is called out in that version's entry as it is released.
+**Releases.** Before 1.0, a minor version (`0.N.0`) may change behavior or configuration, and a patch version (`0.N.P`) only fixes bugs. [CHANGELOG.md](CHANGELOG.md) lists every change. [docs/stability.md](docs/stability.md) lists what counts as public (exports, config keys, step kinds, CLI flags and exit codes, MCP tools, and the versioned JSON of `session --format json` and `list --json`), what doesn't, the deprecation policy, and the tests that pin them. A renamed config key keeps working for at least one minor version and prints one warning naming the file and the new key. Pin the minor (`"slicetest": "~0.12.0"`) and upgrade on purpose: read the entries between your version and the new one, run `npx slicetest doctor`, and review snapshot diffs instead of running `-u`. A change that can make a passing suite fail (a check that got stricter, a key that was removed) is called out in that version's entry as it is released.
 
 **Verifying a release.** From the release after 0.11.0, each version is published by [`.github/workflows/release.yml`](.github/workflows/release.yml) when the maintainer pushes its tag: on Ubuntu it runs `npm ci`, the typecheck, `npm test` and `npm run test:dist`, packs the build it tested, and publishes that tarball with npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (no npm token is stored in the repository). A prerelease (`0.12.0-beta.1`) goes to the `next` dist-tag and is marked as a prerelease on GitHub, so `npm install slicetest` doesn't pick it; `npm install slicetest@next` does. 0.11.0 and earlier were published from the maintainer's machine and have neither of the following.
 

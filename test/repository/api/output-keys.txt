@@ -1,0 +1,102 @@
+list errors (required)
+list scenarios (required)
+list scenarios[].file (required)
+list scenarios[].line (required)
+list scenarios[].name (required)
+list scenarios[].rows (required)
+list scenarios[].status (required) enum: run|skip|only|filtered
+list scenarios[].steps (required)
+list scenarios[].tags (required)
+list schemaVersion (required)
+session start app (required)
+session start config
+session start log
+session start pid
+session start schemaVersion (required)
+session start url (required)
+session stop schemaVersion (required)
+session stop stopped (required)
+session status app (required)
+session status log
+session status pid
+session status schemaVersion (required)
+session status steps (required)
+session status stubs (required)
+session status url (required)
+session request blockedHosts (required)
+session request busy
+session request changes (required)
+session request changes.*.deleted (required)
+session request changes.*.inserted (required)
+session request changes.*.updated (required)
+session request changes.*.updated[].after (required)
+session request changes.*.updated[].before (required)
+session request changes.*.updated[].changed (required)
+session request changes.*.updated[].key (required)
+session request contract (required)
+session request contractLabel
+session request error
+session request exits (required)
+session request grpc
+session request grpc.durationMs (required)
+session request grpc.messages (required)
+session request grpc.metadata (required)
+session request grpc.status (required)
+session request grpc.statusMessage
+session request mail (required)
+session request mail[].from (required)
+session request mail[].subject (required)
+session request mail[].to (required)
+session request notes (required)
+session request output (required)
+session request output.app (required)
+session request output.services (required)
+session request request (required)
+session request request.method (required)
+session request request.path (required)
+session request response
+session request response.durationMs (required)
+session request response.headers (required)
+session request response.json
+session request response.status (required)
+session request response.text (required)
+session request schemaVersion (required)
+session request sql
+session request sql.count (required)
+session request sql.shapes (required)
+session request sql.shapes[].count (required)
+session request sql.shapes[].sql (required)
+session request stubCalls (required)
+session request stubCalls[].body
+session request stubCalls[].explain
+session request stubCalls[].fallback
+session request stubCalls[].fault
+session request stubCalls[].grpcMessage
+session request stubCalls[].grpcStatus
+session request stubCalls[].matched (required)
+session request stubCalls[].method (required)
+session request stubCalls[].path (required)
+session request stubCalls[].query
+session request stubCalls[].status
+session request stubCalls[].stub (required)
+session request stubErrors (required)
+session request unstubbedHosts (required)
+session stub routes (required)
+session stub schemaVersion (required)
+session stub stub (required)
+session make rows (required)
+session make schemaVersion (required)
+session db rows (required)
+session db schemaVersion (required)
+session reset reset (required)
+session reset schemaVersion (required)
+session save file (required)
+session save run (required)
+session save schemaVersion (required)
+session save summary (required)
+session save summary.requests (required)
+session save summary.secrets
+session save summary.skippedAssets (required)
+session save summary.stubs (required)
+session save summary.tables (required)
+session save summary.unanswered (required)

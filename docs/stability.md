@@ -13,7 +13,16 @@ Changing one of these without saying so in [CHANGELOG.md](../CHANGELOG.md) is a 
 | The step kinds and keys of `*.scenario.yaml`, and `schema/scenario.schema.json` | `public-api.test.ts` pins the step kinds; `public-api-shape.test.ts` pins every key path of the schema, the keys inside a step included; `schema-parity.test.ts` and `step-validation.test.ts` pin the keys and messages |
 | The CLI's flags, its subcommands (`init`, `doctor`, `gen`, `list`, `import`, `record`, `session`, `mcp`), the commands and flags of `session`, and its exit codes (`0` ok, `1` a failed run, check or command) | `public-api.test.ts` pins the flags; `test/package/cli-exit-dist.mjs` checks exit codes and output streams of built CLI invocations, and the subcommands and `session` commands and flags `--help` lists; `test/package/config-errors-dist.mjs` and `test/integration/coverage-gates.test.ts` cover other failures |
 | The names, arguments and required arguments of the MCP tools (`session_start`, `session_request`, …) | `public-api.test.ts` |
+| The JSON of `slicetest session --format json`, the MCP tools' `format: "json"` and `slicetest list --json`, described by `schema/session-output.schema.json` and `schema/list-output.schema.json` | `test/integration/mcp.test.ts` and `test/package/session-dist.mjs` check every session command's answer against its schema, `test/unit/list.test.ts` the list; the schemas reject keys they don't list, and `public-api-shape.test.ts` pins their key paths (`output-keys.txt`) |
 | The matchers and the `{{…}}` placeholders (`{{app.port}}`, `{{db.url}}`, `{{stub.<name>}}`, …) | the matchers are covered by the matcher tests and, as types, by `public-api-shape.test.ts`. `test/unit/placeholders.test.ts` pins the `db.*` names, the built-ins and `{{env.NAME}}`, and `interpolate.test.ts` the syntax; `app.*`, `stub.*`, `mail.*`, `auth.*`, `service.*` and `container.*` are set by the runtime and used by the integration fixtures, not listed |
+
+### JSON for tools
+
+Each of these outputs starts with `"schemaVersion": 1`. A tool should check it before reading the rest.
+
+- Within one `schemaVersion`, a key may be added, and a key that is optional in the schema may be missing. A key is not removed or renamed, and its type doesn't change.
+- A removal, a rename or a change of type raises `schemaVersion`, follows the same versioning as the rest of this page, and is listed in the changelog as **Breaking**.
+- The text these commands print without `--format json` is for people, and may change like any other message.
 
 ### CLI exit codes
 
@@ -44,6 +53,8 @@ Before 1.0, a patch version (`0.N.P`) only fixes bugs and never removes or renam
 
 A public name is not removed in the minor version that deprecates it. The deprecating version keeps the old name working, prints one warning that names its replacement, and lists the removal in the changelog; the name is removed no sooner than the next minor version. A security fix may skip this and says why in its changelog entry and advisory.
 
+For a config key this is built in. A renamed key is listed in `RENAMED_KEYS` (`src/config/renamed-keys.ts`) and stays in `schema/config.schema.json` with `"deprecated": true`, which editors show struck through. A config that still uses the old name works as if it used the new one. Each run prints one line on stderr for each old key, with the file and both keys, for example `slicetest: slicetest.config.yaml: stubs.slack.spec is deprecated since 0.13.0; rename it to stubs.slack.openapi. …`. Setting both the old and the new name is an error that says which to keep. `test/repository/config-schema.test.ts` fails if a listed key is missing from the schema or isn't marked deprecated there. No key has been renamed yet.
+
 ## Adding to the public surface
 
 A new export, type, config key, step kind, CLI flag or MCP tool (or a new argument of one) makes `public-api.test.ts` fail until it is added to the list there. That is the reminder to also update the schema, the README and the changelog. A removal fails the same test with a message pointing here.
@@ -64,6 +75,7 @@ Names and shapes are pinned; behavior is not. These are not caught:
 - The type of something a declaration leaves implicit, such as a function typed `any`, or a type that lives in a dependency (`vitest`, `mysql2`): the guard stops at the package's own declarations.
 - The runtime-set placeholders `app.*`, `stub.*`, `mail.*`, `auth.*`, `service.*` and `container.*`; the integration fixtures use them, and a rename fails those fixtures, but no list names them.
 - The flags a `slicetest <subcommand>` other than `session` takes: they are listed in `--help`, and only `session`'s are pinned.
+- The value types inside a JSON output where the schema leaves them open: a row's columns, a response's `json`, a gRPC reply's messages. Those are what the app and the database returned.
 
 ## Upgrading
 

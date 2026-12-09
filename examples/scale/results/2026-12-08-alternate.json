@@ -1,0 +1,36 @@
+{
+  "environment": {
+    "date": "2026-12-08T15:17:20.107Z",
+    "os": "Linux 6.18.44-fc-v1362 (x64)",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores",
+    "node": "v22.23.5",
+    "image": "postgres:19-alpine",
+    "builds": {
+      "before": "build of a3754eb, the commit before the selective Postgres reset",
+      "after": "build of this change"
+    }
+  },
+  "rows": [
+    {
+      "tables": 10,
+      "written": "root",
+      "rounds": 20,
+      "beforeMedianMs": 17.83,
+      "afterMedianMs": 20.46
+    },
+    {
+      "tables": 100,
+      "written": "root",
+      "rounds": 20,
+      "beforeMedianMs": 137.86,
+      "afterMedianMs": 134.17
+    },
+    {
+      "tables": 500,
+      "written": "root",
+      "rounds": 20,
+      "beforeMedianMs": 590.92,
+      "afterMedianMs": 564.44
+    }
+  ]
+}

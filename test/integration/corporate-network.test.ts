@@ -66,6 +66,8 @@ async function client(cmd: string, args: string[]) {
 
 test("Node: calls to hosts no stub answers go through the company proxy, and its certificates verify", async () => {
   const fetchIt = (url: string) => client(process.execPath, ["-e", `fetch(${JSON.stringify(url)}).then(r => r.text()).then(console.log)`]);
+  // The proxy is shared with the other tests, one of which is refused on purpose: count from here.
+  const before = { seen: proxy.seen.length, refused: proxy.refused };
   expect(await fetchIt("https://api.real.test/v1/items")).toEqual({ via: "company-proxy (inspected)", host: "api.real.test", path: "/v1/items" });
   // Node's fetch tunnels plain HTTP (CONNECT plain.real.test:80) before 26.14 and sends an absolute URL after it.
   const plain = await fetchIt("http://plain.real.test/ping");
@@ -73,9 +75,10 @@ test("Node: calls to hosts no stub answers go through the company proxy, and its
   expect(["/ping", "http://plain.real.test/ping"]).toContain(plain.path);
   // A stubbed host never reaches the proxy.
   expect(await fetchIt("https://api.weather.test/now")).toEqual({ via: "stub", host: "api.weather.test", path: "/now" });
-  expect(proxy.seen).toEqual(expect.arrayContaining(["api.real.test:443", expect.stringMatching(/^(plain\.real\.test:80|http:\/\/plain\.real\.test\/ping)$/)]));
-  expect(proxy.seen.some((s) => s.includes("weather"))).toBe(false);
-  expect(proxy.refused).toBe(0);
+  const seen = proxy.seen.slice(before.seen);
+  expect(seen).toEqual(expect.arrayContaining(["api.real.test:443", expect.stringMatching(/^(plain\.real\.test:80|http:\/\/plain\.real\.test\/ping)$/)]));
+  expect(seen.some((s) => s.includes("weather"))).toBe(false);
+  expect(proxy.refused).toBe(before.refused);
   expect([...interceptor.passedThrough]).toEqual(expect.arrayContaining(["api.real.test", "plain.real.test"]));
 });
 

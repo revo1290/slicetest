@@ -33,7 +33,8 @@ afterAll(async () => {
   await rm(path.dirname(saved), { recursive: true, force: true });
 });
 
-test("a session never answers with a secret, uses one without showing it, and saves a scenario without it", { timeout: 120_000 }, async () => {
+// One test: the replay needs the file the session saves.
+test("a session never answers with a secret, uses one without showing it, and saves a scenario without it that replays", { timeout: 320_000 }, async () => {
   await control(state, "stub", { name: "slack", method: "POST", path: "/hook", body: { ok: true } });
   const login = await control<RequestReport>(state, "request", { method: "POST", path: "/login", json: { email: "ann@example.test", password: "pw-typed" } });
   expect(login.response?.status).toBe(200);
@@ -61,9 +62,7 @@ test("a session never answers with a secret, uses one without showing it, and sa
   expect(yaml).toContain("password: pw-typed");
   expect(result.summary.secrets).toContain("step 2 (POST /login): json.password");
   expect(yaml).toMatch(/# - these look secret and were written as typed[^\n]*json\.password/);
-});
 
-test("the saved scenario replays", { timeout: 200_000 }, async () => {
   const run = await runFixture("redact/saved-run", { args: ["saved/"] });
   expect([...run.tests.values()].map((t) => t.status)).toEqual(["passed"]);
 });

@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { machineJson } from "../reporting/machine-output.js";
 import { tagsSelected } from "../runner/scenario.js";
 import { conditionSkips, parseScenarioFile, scenarioTitle } from "../scenario-yaml/parse.js";
 
@@ -70,6 +71,11 @@ export async function listScenarios(root: string, opts: { filters?: string[]; na
     }
   }
   return { scenarios, errors };
+}
+
+/** `--json`: what tools read, described by schema/list-output.schema.json. */
+export function listJson(listed: Awaited<ReturnType<typeof listScenarios>>) {
+  return `${machineJson(listed)}\n`;
 }
 
 /** One line per scenario, grouped by file. */

@@ -1,0 +1,471 @@
+{
+  "environment": {
+    "date": "2026-12-08T15:11:43.136Z",
+    "os": "Linux 6.18.44-fc-v1362 (x64)",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores",
+    "memoryGiB": 16,
+    "loadAverageAtStart": [
+      1.32,
+      1.29,
+      0.99
+    ],
+    "node": "v22.23.5",
+    "slicetest": "0.12.0",
+    "build": "build of a3754eb, the commit before the selective Postgres reset",
+    "runnerNote": "Other processes on the machine were not stopped."
+  },
+  "engines": {
+    "postgres-container": {
+      "version": "postgres:19-alpine",
+      "rows": [
+        {
+          "engine": "postgres-container",
+          "tables": 10,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 14.16,
+            "p95": 19.52,
+            "min": 13.05,
+            "max": 19.6
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 10,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 13.13,
+            "p95": 14.88,
+            "min": 11.46,
+            "max": 15.3
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 10,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 10.99,
+            "p95": 11.85,
+            "min": 9.94,
+            "max": 11.87
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 100,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 98.79,
+            "p95": 213.47,
+            "min": 53.82,
+            "max": 225.52
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 100,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 97.56,
+            "p95": 187.49,
+            "min": 49.92,
+            "max": 195.41
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 100,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 113.06,
+            "p95": 165.26,
+            "min": 51.86,
+            "max": 167.18
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 500,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 529.19,
+            "p95": 973.89,
+            "min": 327.08,
+            "max": 1046.27
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 500,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 288.6,
+            "p95": 628.15,
+            "min": 276.34,
+            "max": 698.97
+          }
+        },
+        {
+          "engine": "postgres-container",
+          "tables": 500,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 315.71,
+            "p95": 758.99,
+            "min": 286.85,
+            "max": 1011.61
+          }
+        }
+      ]
+    },
+    "postgres-local": {
+      "version": "local 16 (/usr/lib/postgresql/16/bin)",
+      "rows": [
+        {
+          "engine": "postgres-local",
+          "tables": 10,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 13.7,
+            "p95": 14.98,
+            "min": 12.44,
+            "max": 15.65
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 10,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 11.51,
+            "p95": 13.48,
+            "min": 5.23,
+            "max": 13.5
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 10,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 8.58,
+            "p95": 10.64,
+            "min": 7.68,
+            "max": 11.33
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 100,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 72.74,
+            "p95": 127.98,
+            "min": 21.99,
+            "max": 134.59
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 100,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 70.04,
+            "p95": 114.15,
+            "min": 22.52,
+            "max": 114.28
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 100,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 69.86,
+            "p95": 176.98,
+            "min": 25.52,
+            "max": 185.56
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 500,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 175.03,
+            "p95": 413.92,
+            "min": 98.66,
+            "max": 499.51
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 500,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 198.71,
+            "p95": 616.03,
+            "min": 99.77,
+            "max": 786.97
+          }
+        },
+        {
+          "engine": "postgres-local",
+          "tables": 500,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 385.65,
+            "p95": 773.38,
+            "min": 161.49,
+            "max": 830.47
+          }
+        }
+      ]
+    },
+    "mysql": {
+      "version": "mysql:9.7",
+      "rows": [
+        {
+          "engine": "mysql",
+          "tables": 10,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 3.68,
+            "p95": 4.25,
+            "min": 2.98,
+            "max": 4.29
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 10,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 7.82,
+            "p95": 10.33,
+            "min": 6.9,
+            "max": 10.44
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 10,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 8.48,
+            "p95": 9.25,
+            "min": 7.67,
+            "max": 9.92
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 100,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 8.42,
+            "p95": 9.91,
+            "min": 7.55,
+            "max": 10.97
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 100,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 12.52,
+            "p95": 13.57,
+            "min": 11.52,
+            "max": 21.35
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 100,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 14.38,
+            "p95": 15.23,
+            "min": 13.64,
+            "max": 15.57
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 500,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 171.85,
+            "p95": 179,
+            "min": 129.79,
+            "max": 180.09
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 500,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 135.08,
+            "p95": 176.17,
+            "min": 128.9,
+            "max": 180.41
+          }
+        },
+        {
+          "engine": "mysql",
+          "tables": 500,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 152.49,
+            "p95": 171.21,
+            "min": 137.26,
+            "max": 172.09
+          }
+        }
+      ]
+    },
+    "sqlite": {
+      "version": "node:sqlite (Node 22.23.5)",
+      "rows": [
+        {
+          "engine": "sqlite",
+          "tables": 10,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 0.13,
+            "p95": 0.23,
+            "min": 0.11,
+            "max": 0.3
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 10,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 0.15,
+            "p95": 0.23,
+            "min": 0.12,
+            "max": 0.28
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 10,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 0.15,
+            "p95": 0.27,
+            "min": 0.12,
+            "max": 0.29
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 100,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 1.09,
+            "p95": 1.38,
+            "min": 0.96,
+            "max": 2.87
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 100,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 1.03,
+            "p95": 1.16,
+            "min": 0.92,
+            "max": 1.23
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 100,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 0.97,
+            "p95": 1.16,
+            "min": 0.92,
+            "max": 1.25
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 500,
+          "written": "none",
+          "resets": 30,
+          "ms": {
+            "median": 4.38,
+            "p95": 5.57,
+            "min": 4.11,
+            "max": 5.84
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 500,
+          "written": "leaf",
+          "resets": 30,
+          "ms": {
+            "median": 4.33,
+            "p95": 4.49,
+            "min": 4.1,
+            "max": 5.09
+          }
+        },
+        {
+          "engine": "sqlite",
+          "tables": 500,
+          "written": "root",
+          "resets": 30,
+          "ms": {
+            "median": 4.33,
+            "p95": 5.12,
+            "min": 4.06,
+            "max": 5.53
+          }
+        }
+      ]
+    }
+  }
+}

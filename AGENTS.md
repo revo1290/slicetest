@@ -34,7 +34,7 @@ Put shared behavior with the module that owns it. The runner and commands compos
 
 Use the smallest boundary that can show a user-visible regression. For example, test OpenAPI response validation with an input and its error, and test whether filtered runs enforce the coverage threshold with a real Vitest run. `test/fixtures/` contains the small apps and scenarios used by the integration tests, and `test/support/` contains their runners and process helpers. Keep assertions in the tests.
 
-The Node, Python and Spring Boot apps in `examples/` run the same scenarios. If startup or session execution changes, rerun the measurements in `examples/agent-loop/`. If the comparison suites change, rerun `examples/comparison/measure.mjs` and `diagnose.mjs` to update their results.
+The Node, Python and Spring Boot apps in `examples/` run the same scenarios. If startup or session execution changes, rerun the measurements in `examples/agent-loop/`. If the comparison suites change, rerun `examples/comparison/measure.mjs` and `diagnose.mjs` to update their results. If the reset between scenarios or the per-scenario path of a run changes, rerun `examples/scale/reset.mjs` (with `DIST=` set to a build of the commit before, to compare) and `suite.mjs`.
 
 ## Commands
 

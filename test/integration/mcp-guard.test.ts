@@ -50,7 +50,13 @@ afterAll(async () => {
   await mcp.call("session_stop");
   await mcp.mcp.close();
   await served;
-  for (const f of [dir, path.dirname(sessionFile(fixture)), path.join(fixture, "scenarios"), path.join(fixture, "link"), path.join(fixture, "build-env.txt")]) await rm(f, { recursive: true, force: true });
+  try {
+    // Here, not in a test: the session writes its failed list only once it has stopped, and every test needs it running.
+    const failed = await readFile(path.join(path.dirname(sessionFile(fixture)), "last-failed.json"), "utf8").catch(() => "");
+    expect(failed, "a session runs its own scenario only, not the project's").not.toContain("stray");
+  } finally {
+    for (const f of [dir, path.dirname(sessionFile(fixture)), path.join(fixture, "scenarios"), path.join(fixture, "link"), path.join(fixture, "build-env.txt")]) await rm(f, { recursive: true, force: true });
+  }
 });
 
 test("every tool says what it does to the world, so a client can decide what to ask about", async () => {
@@ -73,13 +79,14 @@ test("arguments are checked against the schema, and what clients commonly send a
 });
 
 test("session_db reads at most 100 rows unless asked, and only reads", async () => {
+  const before = await count();
   expect((await mcp.call("session_db", { table: "users" })).text.trim().split("\n")).toHaveLength(100);
   for (const sql of ["DELETE FROM users", "/* x */ update users set email = 'x'", "PRAGMA query_only = OFF", "ATTACH DATABASE 'x.db' AS x", "WITH a AS (SELECT 1) DELETE FROM users", "-- c\nDROP TABLE users"]) {
     expect((await mcp.call("session_db", { sql })).isError, sql).toBe(true);
   }
   // Only the first statement could ever run.
   await mcp.call("session_db", { sql: "SELECT 1; DELETE FROM users" });
-  expect(await count()).toBe('{"n":120}');
+  expect(await count()).toBe(before);
 });
 
 test("session_save writes only scenario files inside the project", async () => {
@@ -125,18 +132,12 @@ test("--sql off takes raw SQL away, --sql write gives it back whole", async () =
     expect(Object.keys(db.inputSchema.properties!)).not.toContain("sql");
     expect((await off.call("session_db", { sql: "SELECT 1" })).isError).toBe(true);
     expect((await write.mcp.listTools()).tools.find((t) => t.name === "session_db")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
-    expect((await write.call("session_db", { sql: "DELETE FROM users WHERE id = 1" })).isError).toBe(false);
-    expect(await count()).toBe('{"n":119}');
+    const before = JSON.parse(await count()).n as number;
+    expect((await write.call("session_db", { sql: "DELETE FROM users WHERE id = (SELECT max(id) FROM users)" })).isError).toBe(false);
+    expect(await count()).toBe(JSON.stringify({ n: before - 1 }));
   } finally {
     await off.mcp.close();
     await write.mcp.close();
   }
 });
 
-// Last: it ends the session.
-test("a session runs its own scenario only, not the project's", async () => {
-  await mcp.call("session_stop");
-  await served;
-  const failed = await readFile(path.join(path.dirname(sessionFile(fixture)), "last-failed.json"), "utf8").catch(() => "");
-  expect(failed).not.toContain("stray");
-});

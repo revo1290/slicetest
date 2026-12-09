@@ -84,6 +84,24 @@ test.each([
   );
 });
 
+// What tools parse. A key that goes or changes type there raises schemaVersion (src/reporting/machine-output.ts).
+test("list-output.schema.json and every command of session-output.schema.json keep their keys", () => {
+  const read = (file: string) => JSON.parse(readFileSync(path.join(repoRoot, "schema", file), "utf8"));
+  const list = read("list-output.schema.json");
+  const session = read("session-output.schema.json");
+  const commands = session.anyOf.map((r: { $ref: string }) => r.$ref.replace("#/$defs/", "")) as string[];
+  const lines = [
+    ...schemaKeyPaths(list).map((l) => `list ${l}`),
+    ...commands.flatMap((c) => schemaKeyPaths({ ...session, anyOf: undefined, ...session.$defs[c] }).map((l) => `session ${c} ${l}`)),
+  ];
+  pin(
+    "output-keys.txt",
+    `${lines.join("\n")}\n`,
+    "The JSON of list --json, session --format json and the MCP tools' format: json",
+    "Tools and agents parse these. A removed or renamed key, or one that changed type, needs OUTPUT_SCHEMA_VERSION raised and a CHANGELOG line (docs/stability.md); an added key needs the schema and a CHANGELOG line.",
+  );
+});
+
 describe("reading emitted declarations", () => {
   test("comments go, strings stay", () => {
     expect(stripComments('a /* x */ b // y\nc: "**/*.yaml" /** z */;')).toBe('a  b \nc: "**/*.yaml" ;');

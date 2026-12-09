@@ -39,8 +39,10 @@ describe("a run that passes", () => {
   });
 
   test("a rerun into the same directory holds only that run's scenarios", async () => {
-    await runFailingFixture("failing", { SLICETEST_REPORT: path.join(dir, "passing") });
-    const names = (await records("passing")).map((r) => r.name);
+    // Its own directory: rerunning into "passing" would leave the other tests a failed run to read.
+    await runFixture("graphql", { env: { SLICETEST_REPORT: path.join(dir, "rerun") } });
+    await runFailingFixture("failing", { SLICETEST_REPORT: path.join(dir, "rerun") });
+    const names = (await records("rerun")).map((r) => r.name);
     expect(names).not.toContain("a GraphQL request, answered by a GraphQL stub");
     expect(names).toContain("unmatched stub call");
   }, 120_000);

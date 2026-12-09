@@ -3,6 +3,7 @@ import type { RequestOptions } from "../protocols/http.js";
 import type { NetworkOptions } from "../network/network.js";
 import { REDACT_KEYS, type RedactOptions } from "../reporting/redact.js";
 import { editDistance } from "../util/edit-distance.js";
+import { RENAMED_KEYS, withCurrentKeys, type RenamedKey } from "./renamed-keys.js";
 
 export interface SlicetestOptions {
   app: AppOptions;
@@ -335,7 +336,9 @@ export interface ResolvedOptions {
 /** The config files `npx slicetest` (and `slicetest()` without options) look for, in order. */
 export const CONFIG_NAMES = ["slicetest.config.yaml", "slicetest.config.yml", "slicetest.config.json"];
 
-export function resolveOptions(opts: SlicetestOptions, root: string): ResolvedOptions {
+/** `source` names where options given in code came from, for the deprecation warnings; a file's were renamed when it was read. */
+export function resolveOptions(opts: SlicetestOptions, root: string, source = "slicetest() options", renames: readonly RenamedKey[] = RENAMED_KEYS): ResolvedOptions {
+  opts = withCurrentKeys(opts, source, renames);
   validate(opts);
   opts = withStringEnv(opts);
   return {

@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, test } from "vitest";
-import { formatList, listScenarios } from "../../src/cli/list.js";
+import { formatList, listJson, listScenarios } from "../../src/cli/list.js";
+import { repoRoot } from "../support/paths.js";
 
 async function project() {
   const root = await mkdtemp(path.join(os.tmpdir(), "slicetest-list-"));
@@ -79,4 +82,12 @@ test("a scenario its skipIf or runIf condition leaves out is listed as skipped, 
 
   expect(await status({})).toEqual([["real card", "skip"], ["not on CI", "only"], ["plain", "filtered"]]);
   expect(await status({ STRIPE_KEY: "sk", CI: "1" })).toEqual([["real card", "run"], ["not on CI", "skip"], ["plain", "run"]]);
+});
+
+test("--json carries its schemaVersion and matches schema/list-output.schema.json, which rejects a key it doesn't list", async () => {
+  const validate = new Ajv2020({ strict: false, allErrors: true }).compile(JSON.parse(readFileSync(path.join(repoRoot, "schema/list-output.schema.json"), "utf8")));
+  const out = JSON.parse(listJson(await listScenarios(await project(), { tags: "smoke" })));
+  expect(out.schemaVersion).toBe(1);
+  expect(validate(out), JSON.stringify(validate.errors)).toBe(true);
+  expect(validate({ ...out, scenarios: [{ ...out.scenarios[0], extra: 1 }] })).toBe(false);
 });

@@ -11,3 +11,4 @@ test/fixtures/shared-app/starts.log
 test/fixtures/worker-leak/pid.log
 test/fixtures/local-db-kill/server.log
 test/fixtures/session/scenarios/
+examples/scale/.work/

@@ -188,7 +188,7 @@ scenario("投票を作ると保存され、Slack に通知される", async ({ h
 
 **スキル**: [`.claude/skills/slicetest-write-tests`](.claude/skills/slicetest-write-tests/SKILL.md) は、このループとシナリオの書き方を Claude Code（やスキルを読むエージェント）に教えます。プロジェクトの `.claude/skills/` にコピーしてください。CLI とスキルは MCP のツール定義よりエージェントのトークンを使わないので、こちらを主な入口にしています。
 
-**MCP**: `npx slicetest mcp` は同じ操作を stdio の MCP ツール（`session_start`、`session_request`、`session_stub`、`session_make`、`session_db`、`session_reset`、`session_save`、`session_status`、`session_stop`）として出します。中身は CLI と同じコードで、返すテキストも同じです（`format: "json"` で構造化データ）。任意の peer dependency である MCP SDK が要ります。
+**MCP**: `npx slicetest mcp` は同じ操作を stdio の MCP ツール（`session_start`、`session_request`、`session_stub`、`session_make`、`session_db`、`session_reset`、`session_save`、`session_status`、`session_stop`）として出します。中身は CLI と同じコードで、返すテキストも同じです（`format: "json"` で構造化データ。`--format json` と同じ JSON で、先頭に `"schemaVersion": 1` が付き、形は `schema/session-output.schema.json` にあります）。任意の peer dependency である MCP SDK が要ります。
 
 ```sh
 npm i -D @modelcontextprotocol/sdk
