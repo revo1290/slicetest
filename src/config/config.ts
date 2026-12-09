@@ -465,6 +465,10 @@ function validate(opts: SlicetestOptions) {
     }
   };
   checkKeys(opts, TOP_LEVEL_KEYS, "");
+  const isMapping = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
+  if (opts?.stubs !== undefined && !Array.isArray(opts.stubs)) fail(`stubs must be a list of stub names or { name, openapi, grpc, … }, got ${JSON.stringify(opts.stubs)}`);
+  if (opts?.services !== undefined && !isMapping(opts.services)) fail(`services maps names to processes, e.g. { worker: { command: "node worker.js" } }, got ${JSON.stringify(opts.services)}`);
+  if (opts?.containers !== undefined && !isMapping(opts.containers)) fail(`containers maps names to images, e.g. { cache: { image: "redis:8-alpine", port: 6379 } }, got ${JSON.stringify(opts.containers)}`);
   checkKeys(opts?.app, APP_KEYS, "app.");
   if (opts?.db) checkKeys(opts.db, DB_KEYS, "db.");
   for (const stub of opts?.stubs ?? []) if (typeof stub === "object" && stub) checkKeys(stub, STUB_KEYS, `stubs.${stub.name ?? "?"}.`);
@@ -498,7 +502,7 @@ function validate(opts: SlicetestOptions) {
   const checkReady = (ready: AppOptions["ready"], where: string) => {
     if (ready !== undefined && (!ready || typeof ready !== "object" || (!("path" in ready) && !("log" in ready) && !("grpc" in ready)))) fail(`${where}.ready must be { path }, { log } or { grpc: true }`);
     if (ready && "grpc" in ready && ready.grpc !== true) fail(`${where}.ready.grpc must be true`);
-    if (ready && "path" in ready && !ready.path.startsWith("/")) fail(`${where}.ready.path must start with "/", got "${ready.path}"`);
+    if (ready && "path" in ready && !(typeof ready.path === "string" && ready.path.startsWith("/"))) fail(`${where}.ready.path must start with "/", got ${JSON.stringify(ready.path)}`);
   };
   const checkEnv = (env: unknown, where: string) => {
     if (env === undefined) return;
