@@ -35,5 +35,5 @@ try {
   if (missing.status !== 1 || !missing.stderr.includes("no report at")) throw new Error("show-report did not explain the missing file");
   console.log("--report: the page is written next to where the command ran, and lists the example's scenarios");
 } finally {
-  await rm(cwd, { recursive: true, force: true });
+  await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
