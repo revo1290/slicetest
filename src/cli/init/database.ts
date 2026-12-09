@@ -1,4 +1,5 @@
 import path from "node:path";
+import { mssqlNote } from "./compose.js";
 import type { Draft } from "./draft.js";
 import { djangoDbEnv, djangoSettingsModule, pythonUsesSqlite, sqlalchemyDriver } from "./python.js";
 import type { Project } from "./project.js";
@@ -43,6 +44,10 @@ export function tuneDatabase(p: Project, d: Draft) {
     composeDb.engine = "mysql";
     notes.push("db: MySQL (a MySQL driver is a dependency). Install mysql2 and @testcontainers/mysql next to slicetest.");
   }
+  if (!composeDb.engine && /\bmssql-jdbc\b/.test(d.app.jvmBuild ?? "")) {
+    composeDb.engine = "mssql";
+    notes.push(`db: SQL Server (mssql-jdbc is a dependency). ${mssqlNote()}`);
+  }
   if (django?.pinned) {
     if (!composeDb.engine && /django\.db\.backends\.mysql/.test(django.text)) composeDb.engine = "mysql";
     const engine = composeDb.engine ?? "postgres";
@@ -65,6 +70,9 @@ export function tuneDatabase(p: Project, d: Draft) {
     if (!composeDb.engine && [...nuget].some((n) => /^(pomelo\.entityframeworkcore\.mysql|mysqlconnector|mysql\.data|mysql\.entityframeworkcore)$/.test(n))) {
       composeDb.engine = "mysql";
       notes.push("db: MySQL (a MySQL provider is a NuGet dependency). Install mysql2 and @testcontainers/mysql next to slicetest.");
+    } else if (!composeDb.engine && nuget.has("microsoft.entityframeworkcore.sqlserver")) {
+      composeDb.engine = "mssql";
+      notes.push(`db: SQL Server (Microsoft.EntityFrameworkCore.SqlServer). ${mssqlNote()}`);
     } else if (!composeDb.engine && nuget.has("microsoft.entityframeworkcore.sqlite") && ![...nuget].some((n) => n.startsWith("npgsql"))) {
       composeDb.engine = "sqlite";
       notes.push("db: SQLite (Microsoft.EntityFrameworkCore.Sqlite), no container needed");
@@ -123,11 +131,11 @@ export function finishDatabase(p: Project, d: Draft) {
   // An app with no migrations, no database in compose and no database library gets no database at all.
   const dbLibrary =
     Object.keys(deps).some((d) => /^(pg|postgres|mysql2?|@prisma\/client|prisma|drizzle-orm|knex|typeorm|sequelize|kysely|better-sqlite3|sqlite3|@neondatabase\/serverless|@vercel\/postgres|@libsql\/client|mongoose|mongodb)$/.test(d)) ||
-    /data-jpa|data-jdbc|spring-jdbc|r2dbc|postgresql|mysql|flyway|liquibase|hibernate/.test(jvmBuild ?? "") ||
+    /data-jpa|data-jdbc|spring-jdbc|r2dbc|postgresql|mysql|mssql-jdbc|flyway|liquibase|hibernate/.test(jvmBuild ?? "") ||
     /\b(psycopg|sqlalchemy|asyncpg|pymysql|mysqlclient|django|peewee|tortoise|sqlmodel)\b/.test(python) ||
     /\b(rails|activerecord|sequel|pg|mysql2|sqlite3)\b/.test(gemfile) ||
     Object.keys(php).some((d) => /^(laravel\/framework|illuminate\/database|doctrine\/(orm|dbal)|doctrine\/doctrine-bundle)$/.test(d)) ||
-    [...nuget].some((n) => /^(microsoft\.entityframeworkcore|npgsql|dapper|mysqlconnector|pomelo\.|microsoft\.data\.sqlite)/.test(n)) ||
+    [...nuget].some((n) => /^(microsoft\.entityframeworkcore|npgsql|dapper|mysqlconnector|pomelo\.|microsoft\.data\.(sqlite|sqlclient))/.test(n)) ||
     /:(ecto_sql|postgrex|myxql|ecto_sqlite3)\b/.test(mix);
   const knownStack = !!pkg || jvmBuild !== undefined || python.trim().length > 0 || gemfile.length > 0 || !!composer || !!dotnet || !!mix;
   const noDb = knownStack && !dbLibrary && !migrate && !composeDb.engine && !composeDb.image && !has("manage.py");

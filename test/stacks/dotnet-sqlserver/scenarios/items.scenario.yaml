@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://unpkg.com/slicetest/schema/scenario.schema.json
+scenarios:
+  - name: an item is saved in SQL Server
+    steps:
+      - request: POST /items
+        json: { name: tea }
+        expect: { status: 201, json: { id: 1, name: tea } }
+      - request: GET /items
+        expect: { status: 200, json: [{ id: 1, name: tea }] }
+  - name: the next scenario starts from an empty table, ids from 1 again
+    steps:
+      - request: POST /items
+        json: { name: coffee }
+        expect: { status: 201, json: { id: 1, name: coffee } }
+      - request: GET /items
+        expect: { status: 200, json: [{ id: 1, name: coffee }] }

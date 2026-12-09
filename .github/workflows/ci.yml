@@ -74,6 +74,7 @@ jobs:
           - { stack: laravel, php: "8.6" }
           - { stack: go, go: "1.27" }
           - { stack: dotnet, dotnet: "11.0.x" }
+          - { stack: dotnet-sqlserver, dotnet: "11.0.x" }
     name: stack ${{ matrix.stack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

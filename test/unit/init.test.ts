@@ -435,6 +435,27 @@ test("ASP.NET Core on SQLite or MySQL, and without a database", async () => {
   expect(JSON.stringify(none.config.app.env)).not.toContain("{{db.");
 });
 
+test("SQL Server from compose, EF Core or Spring's mssql-jdbc, and its license only when compose already accepts it", async () => {
+  const compose = (env: string) => `services:\n  db:\n    image: mcr.microsoft.com/mssql/server:2022-latest\n${env}`;
+  const accepted = await detect(await project({ "docker-compose.yml": compose("    environment:\n      ACCEPT_EULA: \"Y\"\n      MSSQL_SA_PASSWORD: x\n") }));
+  expect(accepted.config.db).toEqual({ engine: "mssql", image: "mcr.microsoft.com/mssql/server:2022-latest", acceptEula: true });
+  const listed = await detect(await project({ "compose.yaml": compose("    environment:\n      - ACCEPT_EULA=Y\n") }));
+  expect(listed.config.db).toMatchObject({ acceptEula: true });
+  const silent = await detect(await project({ "docker-compose.yml": compose("") }));
+  expect(silent.config.db).toEqual({ engine: "mssql", image: "mcr.microsoft.com/mssql/server:2022-latest" });
+  expect(silent.notes.join("\n")).toMatch(/db\.acceptEula: true.*go\.microsoft\.com\/fwlink\/\?linkid=857698/);
+
+  const efCore = await detect(await project({ "Api.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" /></Project>' }));
+  expect(efCore.config).toMatchObject({ db: { engine: "mssql" }, app: { env: { ConnectionStrings__DefaultConnection: "{{db.adoNet}}" } } });
+  expect(efCore.config.db).not.toHaveProperty("acceptEula");
+  expect(efCore.notes.join("\n")).toMatch(/npm i -D mssql @testcontainers\/mssqlserver/);
+
+  const spring = await detect(await project({ "pom.xml": "<artifactId>spring-boot-starter-data-jpa</artifactId><artifactId>mssql-jdbc</artifactId><groupId>org.springframework.boot</groupId>" }));
+  expect(spring.config).toMatchObject({ db: { engine: "mssql" }, app: { env: { SPRING_DATASOURCE_URL: "{{db.jdbcUrl}}" } } });
+  const springGradle = await detect(await project({ "build.gradle.kts": 'plugins { id("org.springframework.boot") }\ndependencies { runtimeOnly("com.microsoft.sqlserver:mssql-jdbc") }' }));
+  expect(springGradle.config.db).toMatchObject({ engine: "mssql" });
+});
+
 test.each([
   ["Bun", { "package.json": JSON.stringify({ scripts: { start: "bun src/index.ts", build: "bun build" } }), "bun.lock": "" }, { command: "bun run start", build: "bun run build" }],
   ["pnpm", { "package.json": JSON.stringify({ scripts: { dev: "tsx watch src" } }), "pnpm-lock.yaml": "" }, { command: "pnpm run dev" }],
