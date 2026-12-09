@@ -26,7 +26,7 @@ const KNOWN: { match: RegExp; port: number; reset?: string[]; env?: (name: strin
 ];
 
 /**
- * Reads docker compose: a postgres / mysql service sets the database engine
+ * Reads docker compose: a postgres / mysql / SQL Server service sets the database engine
  * and image; Redis, Mongo, MinIO and other images become `containers`.
  */
 export async function fromCompose(root: string, notes: string[], dirs: string[] = [""]) {
@@ -59,6 +59,15 @@ export async function fromCompose(root: string, notes: string[], dirs: string[] 
       db.engine = "mysql";
       db.image = image;
       notes.push(`db: MySQL image ${image} (${file} service "${name}"). Install mysql2 and @testcontainers/mysql next to slicetest.`);
+      continue;
+    }
+    if (/(^|\/)mssql\/server(:|$)/.test(image)) {
+      db.engine = "mssql";
+      db.image = image;
+      // The license is the user's to accept: only a compose file that already accepts it carries over.
+      const accepted = /^y(es)?$/i.test(envOf(svc.environment).ACCEPT_EULA ?? "");
+      if (accepted) db.acceptEula = true;
+      notes.push(`db: SQL Server image ${image} (${file} service "${name}"). ${mssqlNote(accepted ? `${file} accepts its license (ACCEPT_EULA=Y), so db.acceptEula: true` : undefined)}`);
       continue;
     }
     if (MAIL_CATCHERS.test(image)) {
@@ -106,4 +115,9 @@ function envOf(environment: unknown): Record<string, string> {
   }
   if (environment && typeof environment === "object") return Object.fromEntries(Object.entries(environment).map(([k, v]) => [k, String(v ?? "")]));
   return {};
+}
+
+/** What a SQL Server project needs next to slicetest, and whose license it is. */
+export function mssqlNote(accepted?: string) {
+  return `Install mssql and @testcontainers/mssqlserver next to slicetest (npm i -D mssql @testcontainers/mssqlserver). ${accepted ?? "The container starts only once you add db.acceptEula: true, which accepts Microsoft's SQL Server license (https://go.microsoft.com/fwlink/?linkid=857698): read it first"}`;
 }

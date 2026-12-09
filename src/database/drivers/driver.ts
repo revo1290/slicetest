@@ -58,6 +58,8 @@ export interface Driver {
   column(name: string): string;
   /** Bind placeholder for the n-th (1-based) parameter. */
   param(n: number): string;
+  /** What follows ORDER BY to return at most `n` rows; ` LIMIT n` when not given. */
+  limit?(n: number): string;
   /** A `column IN (...)` condition for `values`, appending its parameters to `params`. */
   inList(column: string, values: unknown[], params: unknown[]): string;
   /** Data tables to reset, minus `keep` (bare or `schema.table`) and engine-owned tables. */
@@ -99,7 +101,7 @@ export interface Engine {
   defaultImage: string;
   /** Runs in-process (SQLite): no container runtime needed. */
   local?: boolean;
-  startContainer(image: string, reuse: boolean): Promise<{ url: string; stop(): Promise<unknown> }>;
+  startContainer(image: string, reuse: boolean, extra?: { acceptEula?: boolean }): Promise<{ url: string; stop(): Promise<unknown> }>;
   admin(url: string): Promise<Admin>;
   driver(url: string): Promise<Driver>;
   /** The URL to hand Atlas for database `url`. */

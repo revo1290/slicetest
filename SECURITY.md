@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-While slicetest is at 0.x, security fixes are released for the latest published minor series. Install the newest patch in that series. Earlier minor series do not receive backports. The [release list](https://github.com/revo1290/slicetest/releases) and [changelog](CHANGELOG.md) show available updates. The [1.0 planning issue](https://github.com/revo1290/slicetest/issues/17) tracks the support policy for 1.x.
+While slicetest is at 0.x, security fixes are released for the latest published minor series. Install the newest patch in that series. Earlier minor series do not receive backports. The [release list](https://github.com/revo1290/slicetest/releases) and [changelog](CHANGELOG.md) show available updates. The [release lifecycle](docs/api-stability.md#starting-with-10) describes security support after 1.0.
 
 ## Report a vulnerability privately
 

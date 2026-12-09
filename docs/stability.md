@@ -36,7 +36,7 @@ Each of these outputs starts with `"schemaVersion": 1`. A tool should check it b
 - Anything under `dist/` that is not reached through the three entry points. Import from the package, not from `slicetest/dist/...`.
 - The wording of messages, the layout of reports, diagrams and timelines, and the order of lines in them. A message that says what to fix keeps saying so; its text may be improved.
 - The exact shape of `trace()` output and of a saved recording, beyond what its [guarantees](guarantees.md) section says. Treat snapshot diffs after an upgrade as changes to review, not as breakage.
-- Defaults that follow the ecosystem: the database image (`postgres:19-alpine`, `mysql:9.7`), the peer ranges and the Node.js and Vitest versions in the CI table. They change in a minor version and the changelog says so.
+- Defaults that follow the ecosystem: the database image (`postgres:19-alpine`, `mysql:9.7`, `mcr.microsoft.com/mssql/server:2025-latest`), the peer ranges and the Node.js and Vitest versions in the CI table. They change in a minor version and the changelog says so.
 - Files slicetest writes under `node_modules/.cache/slicetest/` (the session file, the last-failed list), and the `data/` records under a `--report` directory. The HTML report is for people; read the page, not the files behind it.
 
 ## Versioning

@@ -1,7 +1,7 @@
 {
   "name": "slicetest",
   "version": "0.12.0",
-  "description": "Framework-agnostic slice tests: drive a real app process over HTTP with a real Postgres, MySQL or SQLite and stubbed outbound APIs, checked against OpenAPI contracts.",
+  "description": "Framework-agnostic slice tests: drive a real app process over HTTP with a real Postgres, MySQL, SQL Server or SQLite and stubbed outbound APIs, checked against OpenAPI contracts.",
   "keywords": [
     "testing",
     "integration-testing",
@@ -10,6 +10,7 @@
     "postgres",
     "mysql",
     "sqlite",
+    "sqlserver",
     "stub",
     "mock-server",
     "vitest",
@@ -77,7 +78,9 @@
   },
   "peerDependencies": {
     "@modelcontextprotocol/sdk": ">=1.32",
+    "@testcontainers/mssqlserver": ">=11",
     "@testcontainers/mysql": ">=11",
+    "mssql": ">=12",
     "mysql2": ">=3.23.1",
     "protobufjs": "^7.6.5 || >=8.6.6",
     "vitest": "^4.1.12 || ^5.0.3"
@@ -95,9 +98,12 @@
     "@grpc/proto-loader": "^0.8.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@neondatabase/serverless": "^1.2.2",
+    "@testcontainers/mssqlserver": "^12.2.2",
     "@testcontainers/mysql": "^12.2.2",
+    "@types/mssql": "^12.3.2",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
+    "mssql": "^12.8.4",
     "mysql2": "^3.26.1",
     "protobufjs": "^8.8.1",
     "typescript": "^7.0.2",
@@ -117,6 +123,12 @@
       "optional": true
     },
     "protobufjs": {
+      "optional": true
+    },
+    "mssql": {
+      "optional": true
+    },
+    "@testcontainers/mssqlserver": {
       "optional": true
     }
   },

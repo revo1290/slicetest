@@ -132,7 +132,7 @@ export class Db {
       .flat()
       .map((c) => (c.startsWith("-") ? `${ident(c.slice(1))} DESC` : ident(c)))
       .join(", ");
-    const limit = opts.limit === undefined ? "" : ` LIMIT ${Math.trunc(opts.limit)}`;
+    const limit = opts.limit === undefined ? "" : (this.#driver.limit?.(opts.limit) ?? ` LIMIT ${Math.trunc(opts.limit)}`);
     return this.query<T>(`SELECT * FROM ${ident(table)}${clause} ORDER BY ${order || "1"}${limit}`, params);
   }
 

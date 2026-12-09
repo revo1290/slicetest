@@ -55,7 +55,9 @@ export function decodeEntities(s: string) {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
     if (e[0] === "#") {
       const code = e[1] === "x" || e[1] === "X" ? Number.parseInt(e.slice(2), 16) : Number.parseInt(e.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+      if (!Number.isFinite(code)) return m;
+      // The HTML parser's rule: NUL, surrogates and anything past U+10FFFF read as U+FFFD (fromCodePoint throws on some).
+      return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\uFFFD" : String.fromCodePoint(code);
     }
     return ENTITIES[e.toLowerCase()] ?? m;
   });

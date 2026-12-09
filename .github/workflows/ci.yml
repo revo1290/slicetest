@@ -74,6 +74,7 @@ jobs:
           - { stack: laravel, php: "8.6" }
           - { stack: go, go: "1.27" }
           - { stack: dotnet, dotnet: "11.0.x" }
+          - { stack: dotnet-sqlserver, dotnet: "11.0.x" }
     name: stack ${{ matrix.stack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,6 +154,37 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npx vitest run --project mysql
+      - run: npx vitest run --project integration test/integration/mysql-reset.test.ts
+
+  sqlserver:
+    # SQL Server has no template databases and no TRUNCATE for referenced tables; this runs the SQL Server fixture
+    # and driver test against each supported release through `db.url`. `npm test` covers the container path.
+    runs-on: ubuntu-latest
+    name: SQL Server ${{ matrix.sqlserver }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sqlserver: ["2022", "2025"]
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:${{ matrix.sqlserver }}-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Slicetest_Passw0rd
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd="/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Slicetest_Passw0rd -Q 'SELECT 1' -b"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      SLICETEST_DATABASE_URL: sqlserver://sa:Slicetest_Passw0rd@127.0.0.1:1433
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx vitest run --project mssql
+      - run: npx vitest run --project integration test/integration/mssql-driver.test.ts
 
   macos:
     runs-on: macos-latest

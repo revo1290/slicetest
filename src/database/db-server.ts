@@ -69,5 +69,5 @@ export async function startServer(engine: Engine, db: ResolvedOptions["db"], pro
     return startLocalPostgres(choice.install, db.reuse);
   }
   if (!engine.local) configureContainerRuntime();
-  return engine.startContainer(db.image, db.reuse);
+  return engine.startContainer(db.image, db.reuse, { acceptEula: db.acceptEula });
 }

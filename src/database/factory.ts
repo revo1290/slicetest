@@ -104,10 +104,10 @@ export function valueFor(table: string, column: Column, n: number, allowed?: str
   if (values?.length) return values[0];
   const t = column.type.toLowerCase();
   if (/\[\]$/.test(t)) return "{}";
-  if (/^bool/.test(t) || t === "tinyint(1)") return false;
-  if (/uuid/.test(t)) return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+  if (/^bool/.test(t) || t === "tinyint(1)" || t === "bit") return false;
+  if (/uuid|uniqueidentifier/.test(t)) return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
   if (/json/.test(t)) return "{}";
-  if (/^(timestamp|datetime)/.test(t)) return new Date(EPOCH + n * 1000).toISOString().slice(0, 19).replace("T", " ");
+  if (/^(timestamp|datetime|smalldatetime)/.test(t)) return new Date(EPOCH + n * 1000).toISOString().slice(0, 19).replace("T", " ");
   if (/^date/.test(t)) return new Date(EPOCH + (n - 1) * 86_400_000).toISOString().slice(0, 10);
   if (/^time/.test(t)) return "00:00:00";
   if (/int|serial|numeric|decimal|real|double|float|money|number/.test(t)) return n;

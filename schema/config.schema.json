@@ -199,12 +199,17 @@
               "enum": [
                 "postgres",
                 "mysql",
+                "mssql",
                 "sqlite"
               ]
             },
             "image": {
               "type": "string",
-              "description": "Default postgres:19-alpine, or mysql:9.7"
+              "description": "Default postgres:19-alpine, mysql:9.7, or mcr.microsoft.com/mssql/server:2025-latest for mssql"
+            },
+            "acceptEula": {
+              "type": "boolean",
+              "description": "Accept the Microsoft SQL Server EULA (https://go.microsoft.com/fwlink/?linkid=857698) for the container slicetest starts for db.engine: mssql"
             },
             "server": {
               "enum": [

@@ -161,11 +161,13 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   } else {
     await checkPostgresServer(add, probes, opts);
   }
-  if (opts.db.engine === "mysql") {
-    for (const pkg of ["mysql2", ...(url ? [] : ["@testcontainers/mysql"])]) {
-      if (probes.resolvePackage(pkg, root)) add("ok", `${pkg} installed`);
-      else add("fail", `${pkg} not installed`, `db.engine "mysql" needs it: npm i -D ${pkg}`);
-    }
+  const packages = opts.db.engine === "mysql" ? ["mysql2", "@testcontainers/mysql"] : opts.db.engine === "mssql" ? ["mssql", "@testcontainers/mssqlserver"] : [];
+  for (const pkg of url ? packages.slice(0, 1) : packages) {
+    if (probes.resolvePackage(pkg, root)) add("ok", `${pkg} installed`);
+    else add("fail", `${pkg} not installed`, `db.engine "${opts.db.engine}" needs it: npm i -D ${pkg}`);
+  }
+  if (opts.db.engine === "mssql" && !url && !opts.db.acceptEula) {
+    add("fail", "SQL Server license not accepted", "the mssql/server image starts only once its license is accepted: read https://go.microsoft.com/fwlink/?linkid=857698 and set db.acceptEula: true, or point db.url at a server you have");
   }
 
   const m = opts.db.migrate;

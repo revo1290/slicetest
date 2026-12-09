@@ -666,8 +666,9 @@ interface AppOptions {
 
 // config/config: DbOptions
 interface DbOptions {
-    engine?: "postgres" | "mysql" | "sqlite";
+    engine?: "postgres" | "mysql" | "mssql" | "sqlite";
     image?: string;
+    acceptEula?: boolean;
     server?: "auto" | "container" | "local";
     url?: string;
     migrate?: MigrateOptions;
@@ -751,6 +752,7 @@ interface Driver {
     ident(name: string): string;
     column(name: string): string;
     param(n: number): string;
+    limit?(n: number): string;
     inList(column: string, values: unknown[], params: unknown[]): string;
     listTables(schemas: string[], keep: string[]): Promise<Table[]>;
     truncate(tables: Table[]): Promise<void>;

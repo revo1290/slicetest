@@ -75,8 +75,9 @@ interface ContainerOptions {
 
 // config/config: DbOptions
 interface DbOptions {
-    engine?: "postgres" | "mysql" | "sqlite";
+    engine?: "postgres" | "mysql" | "mssql" | "sqlite";
     image?: string;
+    acceptEula?: boolean;
     server?: "auto" | "container" | "local";
     url?: string;
     migrate?: MigrateOptions;
