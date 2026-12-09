@@ -35,6 +35,22 @@ describe.skipIf(noServer)("SQL Server", () => {
       CREATE TABLE b (id INT PRIMARY KEY, a_id INT NULL REFERENCES a(id));
       ALTER TABLE a ADD CONSTRAINT a_b FOREIGN KEY (b_id) REFERENCES b(id);
       CREATE TABLE labels (code NVARCHAR(20) PRIMARY KEY, user_id INT NULL REFERENCES users(id));
+      CREATE TABLE audit (id INT IDENTITY(1,1) PRIMARY KEY, message NVARCHAR(50));
+      CREATE TABLE notes (id INT IDENTITY(1,1) PRIMARY KEY, body NVARCHAR(50));
+      CREATE TABLE archived (id INT PRIMARY KEY, gone BIT NOT NULL DEFAULT 0);
+      CREATE TABLE x (id INT PRIMARY KEY, y_id INT NULL);
+      CREATE TABLE y (id INT PRIMARY KEY, x_id INT NULL REFERENCES x(id));
+      ALTER TABLE x ADD CONSTRAINT x_y FOREIGN KEY (y_id) REFERENCES y(id);
+      ALTER TABLE x NOCHECK CONSTRAINT x_y;
+      CREATE TABLE p (id INT PRIMARY KEY, q_id INT NULL);
+      CREATE TABLE q (id INT PRIMARY KEY, p_id INT NULL REFERENCES p(id));
+      ALTER TABLE p WITH NOCHECK ADD CONSTRAINT p_q FOREIGN KEY (q_id) REFERENCES q(id);
+      CREATE TABLE events (id INT IDENTITY(1,1) PRIMARY KEY, at DATETIME2(3) NOT NULL);
+      CREATE SEQUENCE order_numbers START WITH 1;
+      GO
+      CREATE TRIGGER notes_audit ON notes AFTER DELETE AS INSERT INTO audit (message) SELECT CONCAT('deleted ', id) FROM deleted;
+      GO
+      CREATE TRIGGER archived_soft ON archived INSTEAD OF DELETE AS UPDATE archived SET gone = 1 WHERE id IN (SELECT id FROM deleted);
       GO
     `);
     db = await Db.connect(driver, url, { schemas: ["dbo", "billing"], keep: ["labels"] });
@@ -75,7 +91,56 @@ describe.skipIf(noServer)("SQL Server", () => {
     await db.reset();
     expect(await db.count("a")).toBe(0);
     expect(await db.count("b")).toBe(0);
-    expect(await db.query("SELECT name FROM sys.foreign_keys WHERE is_not_trusted = 1 OR is_disabled = 1")).toEqual([]);
+    expect(await db.query("SELECT name FROM sys.foreign_keys WHERE (is_not_trusted = 1 OR is_disabled = 1) AND parent_object_id IN (OBJECT_ID('a'), OBJECT_ID('b'))")).toEqual([]);
+  });
+
+  test("a foreign key the schema keeps disabled or untrusted stays so after a reset", async () => {
+    await db.query("INSERT INTO x (id, y_id) VALUES (1, 99); INSERT INTO y (id, x_id) VALUES (1, 1)");
+    await db.query("INSERT INTO p (id) VALUES (1); INSERT INTO q (id, p_id) VALUES (1, 1); UPDATE p SET q_id = 1");
+    await db.reset();
+    for (const t of ["x", "y", "p", "q"]) expect(await db.count(t), t).toBe(0);
+    expect(await db.query("SELECT name, is_disabled, is_not_trusted FROM sys.foreign_keys WHERE name IN ('x_y', 'p_q') ORDER BY name")).toEqual([
+      { name: "p_q", is_disabled: false, is_not_trusted: true },
+      { name: "x_y", is_disabled: true, is_not_trusted: true },
+    ]);
+  });
+
+  test("the app's triggers don't run during a reset: nothing is written back, and soft deletes still empty the table", async () => {
+    await db.query("INSERT INTO notes (body) VALUES ('a'), ('b'); INSERT INTO audit (message) VALUES ('kept by the app')");
+    await db.query("INSERT INTO archived (id) VALUES (1), (2)");
+    await db.reset();
+    for (const t of ["notes", "audit", "archived"]) expect(await db.count(t), t).toBe(0);
+    expect(await db.insert("audit", { message: "next" })).toEqual([{ id: 1, message: "next" }]);
+    expect(await db.query("SELECT name FROM sys.triggers WHERE is_disabled = 1")).toEqual([]);
+    await db.query("DELETE FROM notes");
+    await db.reset();
+  });
+
+  test("a table kept as schema.table is left alone", async () => {
+    const own = await mssqlEngine.driver(url);
+    const kept = await Db.connect(own, url, { schemas: ["dbo"], keep: ["dbo.settings", "labels"] });
+    try {
+      await kept.query("INSERT INTO settings VALUES ('theme', 'dark')");
+      await kept.reset();
+      expect(await kept.count("settings")).toBe(1);
+    } finally {
+      await kept.close();
+    }
+    await db.reset();
+    expect(await db.count("settings")).toBe(0);
+  });
+
+  test("a reset leaves the connection as it found it: XACT_ABORT off", async () => {
+    await db.query("INSERT INTO users (name) VALUES ('ada')");
+    await db.reset();
+    expect(await db.query("SELECT CAST(@@OPTIONS & 16384 AS int) AS xact_abort")).toEqual([{ xact_abort: 0 }]);
+  });
+
+  test("a Date is bound as datetime2, to the millisecond", async () => {
+    const at = new Date("2026-01-01T00:00:00.005Z");
+    expect(await db.insert("events", { at })).toEqual([{ id: 1, at }]);
+    expect(await db.query("SELECT id FROM events WHERE at = @p1", [at])).toEqual([{ id: 1 }]);
+    await db.reset();
   });
 
   test("a kept table that references an emptied one is emptied with it, as Postgres's CASCADE does", async () => {
@@ -133,13 +198,14 @@ describe.skipIf(noServer)("SQL Server", () => {
 
   test("db.readOnly runs one SELECT and nothing else", async () => {
     await db.insert("settings", { key: "a", value: "b" });
-    for (const sql of ["DELETE FROM settings", "SELECT 1; DELETE FROM settings", "COMMIT; DELETE FROM settings", "SELECT * INTO settings_copy FROM settings", "EXEC sp_who", "TRUNCATE TABLE settings", "UPDATE settings SET value = 'x'"]) {
+    for (const sql of ["DELETE FROM settings", "SELECT 1; DELETE FROM settings", "COMMIT; DELETE FROM settings", "SELECT * INTO settings_copy FROM settings", "EXEC sp_who", "TRUNCATE TABLE settings", "UPDATE settings SET value = 'x'", "SELECT NEXT VALUE FOR order_numbers AS n", "SELECT 1 AS a, (NEXT VALUE FOR dbo.order_numbers) AS n"]) {
       await expect(db.readOnly(sql), sql).rejects.toThrow();
     }
     expect(await db.readOnly("SELECT count(*) AS n FROM settings")).toEqual([{ n: 1 }]);
     expect(await db.readOnly("WITH s AS (SELECT [key] FROM settings) SELECT * FROM s")).toEqual([{ key: "a" }]);
     expect(await db.query("SELECT OBJECT_ID('settings_copy') AS id")).toEqual([{ id: null }]);
     expect(await db.rows("settings")).toEqual([{ key: "a", value: "b" }]);
+    expect(await db.query("SELECT NEXT VALUE FOR order_numbers AS n")).toEqual([{ n: 1 }]);
     await db.reset();
   });
 
