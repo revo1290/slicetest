@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The HTML trace shows YAML source lines, per-step database changes, timestamped SQL, mail and logs, and a run summary with skipped and flaky scenarios. Use `--trace on` or `--trace retain-on-failure` and open it with `slicetest show-report`. The report also exports `trace.json` with `schemaVersion: 1`.
+
 - **Changes existing output:** `slicetest session save` and `slicetest record` replace detected secret inputs with environment references. The YAML header lists the variables to set for replay. `{{envJson.NAME}}` reads a typed JSON value from an environment variable.
 
 SQL Server, an HTML report of a run, MariaDB that works, and more of the public surface checked against accidental changes.

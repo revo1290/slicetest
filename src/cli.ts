@@ -21,6 +21,7 @@ const HELP = `Usage: slicetest [filters...] [options]
        slicetest mcp [--config <file>] [--sql off|read|write]
        slicetest import <file.har> [--stub <name>] [--upstream <url>]
        slicetest list [filters...] [--tag <tag>] [-t <pattern>] [--json]
+       slicetest show-report [directory]
 
 Runs *.scenario.yaml files against your app, as configured in slicetest.config.yaml.
 \`slicetest init\` looks at the project and writes a starting config and scenario;
@@ -76,6 +77,8 @@ Options:
                        one Markdown page per scenario file
       --report <dir>   Write an HTML report to <dir>/index.html: every scenario's calls to the
                        app and the stubs in time order, with bodies and database changes
+      --trace <mode>   on, off, or retain-on-failure (default off). Uses slicetest-report/
+                       unless --report sets a different directory
   -v, --version        Show the version
   -h, --help           Show this help
 
@@ -113,6 +116,11 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (values.run && positionals[0] !== "init") throw new Error("slicetest: --run goes with init (npx slicetest init --run); a plain npx slicetest already runs the scenarios");
+  if (positionals[0] === "show-report") {
+    const { showReport } = await import("./cli/show-report.js");
+    await showReport(positionals[1] ?? process.env.SLICETEST_REPORT ?? "slicetest-report");
+    return;
+  }
   if (positionals[0] === "init") {
     const { init } = await import("./cli/init.js");
     const { files, notes } = await init(process.cwd(), { force: values.force });
@@ -237,7 +245,15 @@ async function runScenarios(configPath: string, values: ReturnType<typeof parseC
   // Workers inherit the environment; a relative directory is taken from where the command runs.
   process.env.SLICETEST_CLI = "1";
   if (values.diagrams) process.env.SLICETEST_DIAGRAMS = path.resolve(values.diagrams);
-  if (values.report) process.env.SLICETEST_REPORT = path.resolve(values.report);
+  const trace = values.trace;
+  if (trace !== undefined && trace !== "on" && trace !== "off" && trace !== "retain-on-failure") {
+    throw new Error("slicetest: --trace takes on, off, or retain-on-failure");
+  }
+  if (trace) process.env.SLICETEST_TRACE = trace;
+  if (values.report || trace === "on" || trace === "retain-on-failure") {
+    process.env.SLICETEST_REPORT = path.resolve(values.report ?? process.env.SLICETEST_REPORT ?? "slicetest-report");
+  }
+  if (trace === "off") delete process.env.SLICETEST_REPORT;
   if (values.tag?.length) process.env.SLICETEST_TAGS = values.tag.join(",");
   const vitestNode = await import("vitest/node");
   const { version } = vitestNode;

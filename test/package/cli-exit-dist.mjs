@@ -27,7 +27,7 @@ const cases = [
 ];
 
 // What `--help` documents is what scripts call: a subcommand, a `session` command or a flag that goes missing breaks them.
-const SUBCOMMANDS = ["doctor", "gen", "import", "init", "list", "mcp", "record", "session"];
+const SUBCOMMANDS = ["doctor", "gen", "import", "init", "list", "mcp", "record", "session", "show-report"];
 const SESSION_COMMANDS = ["db", "make", "request", "reset", "save", "start", "status", "stop", "stub"];
 const SESSION_FLAGS = ["--auth", "--body", "--claims", "--config", "--count", "--force", "--form", "--format", "--header", "--json", "--limit", "--out", "--sql", "--status", "--times", "--where"];
 
@@ -41,7 +41,7 @@ const missing = (kind, wanted, found) => {
 };
 {
   const usage = help([]).stdout.split("Runs *.scenario.yaml")[0] ?? "";
-  missing("subcommands", SUBCOMMANDS, [...new Set([...usage.matchAll(/^\s+slicetest (\w+)/gm)].map((m) => m[1]))].sort());
+  missing("subcommands", SUBCOMMANDS, [...new Set([...usage.matchAll(/^\s+slicetest ([\w-]+)/gm)].map((m) => m[1]))].sort());
   const session = help(["session"]).stdout;
   missing("session commands", SESSION_COMMANDS, [...new Set([...session.split("Options:")[0].matchAll(/^ {2}(\w+)\b/gm)].map((m) => m[1]))].sort());
   missing("session flags", SESSION_FLAGS, [...new Set([...session.matchAll(/--([a-z]+)/g)].map((m) => `--${m[1]}`))].filter((f) => f !== "--help").sort());

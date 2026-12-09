@@ -1,4 +1,5 @@
 import net from "node:net";
+import { timeline } from "../reporting/timeline.js";
 
 export interface Query {
   sql: string;
@@ -97,7 +98,10 @@ export class QueryLog {
   }
 
   #record(sql: string) {
-    this.#queries.push({ sql, at: Math.round(performance.now() - this.#started) });
+    const start = performance.now();
+    const query = { sql, at: Math.round(start - this.#started) };
+    timeline.set(query, { start });
+    this.#queries.push(query);
   }
 
   #connect(engine: Engine, client: net.Socket, upstream: { host: string; port: number }) {

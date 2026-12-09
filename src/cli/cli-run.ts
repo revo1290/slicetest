@@ -56,6 +56,7 @@ export const OPTIONS = {
   port: { type: "string" },
   diagrams: { type: "string" },
   report: { type: "string" },
+  trace: { type: "string" },
   stub: { type: "string" },
   upstream: { type: "string" },
   sql: { type: "string" },

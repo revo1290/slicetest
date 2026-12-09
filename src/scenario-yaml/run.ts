@@ -4,7 +4,7 @@ import { activeRedactor } from "../reporting/redact.js";
 import "../runner/provided.js";
 import "../assertions/matchers.js";
 import type { ScenarioContext } from "../runner/runtime.js";
-import { scenario } from "../runner/scenario.js";
+import { currentRuntime, scenario } from "../runner/scenario.js";
 import path from "node:path";
 import { actionFor } from "./actions/index.js";
 import { retry } from "./actions/shared.js";
@@ -43,11 +43,14 @@ async function runSteps(doc: YamlFile, sc: YamlScenario, steps: Step[], ctx: Sce
     try {
       // A step that waits by itself (log, mail) takes `within` as its timeout. Requests poll the
       // app (`every` ms, default 200): a job answered 202 until it's done.
-      await retry(
+      const run = () => retry(
         "within" in step && !action.waits ? step.within : undefined,
         () => action.run(step, { ctx, vars, base: doc.path ? path.dirname(doc.path) : undefined }),
         action.every?.(step) ?? 50,
       );
+      const runtime = currentRuntime();
+      if (runtime) await runtime.reportStep(() => step.name ?? action.label(step), step.line, run);
+      else await run();
     } catch (e) {
       activeRedactor().error(e);
       const label = activeRedactor().text(step.name ?? action.label(step));

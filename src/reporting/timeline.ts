@@ -19,3 +19,6 @@ export function describePayload(payload: unknown): string | undefined {
   if (ArrayBuffer.isView(payload)) return `[binary, ${payload.byteLength} bytes]`;
   return String(payload);
 }
+
+export type LogLine = { at: number; text: string };
+export const processLogs = new WeakMap<object, readonly LogLine[]>();
