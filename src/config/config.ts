@@ -230,14 +230,25 @@ export interface HookOptions {
 
 export interface DbOptions {
   /**
-   * `postgres` (default), `mysql` or `sqlite`. Inferred from `url` when it starts with `mysql://`.
-   * MySQL needs the `mysql2` package, and `@testcontainers/mysql` unless `url` is given.
+   * `postgres` (default), `mysql`, `mssql` (SQL Server) or `sqlite`. Inferred from `url` when it starts with
+   * `mysql://`, or `sqlserver://` / `mssql://`.
+   * MySQL needs the `mysql2` package, and `@testcontainers/mysql` unless `url` is given; SQL Server needs `mssql`,
+   * and `@testcontainers/mssqlserver` and `acceptEula` unless `url` is given.
    * SQLite needs Node.js 22.5+ and nothing else: no server, no container. The app gets
    * `{{db.url}}` as `sqlite:////absolute/path/to/file.db` and `{{db.path}}` as the file path.
    */
-  engine?: "postgres" | "mysql" | "sqlite";
-  /** Image used when no `url` is given. Default `postgres:19-alpine`, or `mysql:9.7` for MySQL. */
+  engine?: "postgres" | "mysql" | "mssql" | "sqlite";
+  /**
+   * Image used when no `url` is given. Default `postgres:19-alpine`, `mysql:9.7` for MySQL, or
+   * `mcr.microsoft.com/mssql/server:2025-latest` for SQL Server.
+   */
   image?: string;
+  /**
+   * SQL Server's container image starts only once its license is accepted. `true` accepts the Microsoft
+   * SQL Server EULA (https://go.microsoft.com/fwlink/?linkid=857698) for the container slicetest starts;
+   * not needed with `url`.
+   */
+  acceptEula?: boolean;
   /**
    * How to start the server when no `url` is given: `auto` (default) uses a container, or PostgreSQL installed
    * on the machine when there is no container runtime; `container` and `local` use only that. Defaults to the
@@ -252,7 +263,7 @@ export interface DbOptions {
   migrate?: MigrateOptions;
   /** Files (relative to the vitest root) applied after every reset: SQL, or YAML / JSON rows per table (`plans: [{ id: 1 }]`). */
   seed?: string | string[];
-  /** Schemas whose tables are reset between scenarios. Default `["public"]`. */
+  /** Schemas whose tables are reset between scenarios. Default `["public"]`, or `["dbo"]` for SQL Server. */
   schemas?: string[];
   /** Extra tables kept across resets, in addition to known migration bookkeeping tables. */
   keep?: string[];
@@ -413,19 +424,23 @@ function resolveReady(ready: NonNullable<AppOptions["ready"]>): ResolvedReady {
   return typeof ready.log === "string" ? { log: escapeRegExp(ready.log), flags: "" } : { log: ready.log.source, flags: ready.log.flags };
 }
 
+/** The engine a database URL is for, by its scheme. */
+function engineOfUrl(u: string): "postgres" | "mysql" | "mssql" {
+  return /^mysql:/i.test(u) ? "mysql" : /^(sqlserver|mssql):/i.test(u) ? "mssql" : "postgres";
+}
+
 function resolveDb(db: DbOptions): ResolvedOptions["db"] {
-  const isMysql = (u: string) => /^mysql:/i.test(u);
   const env = process.env.SLICETEST_DATABASE_URL || undefined;
-  const engine = db.engine ?? (isMysql(db.url ?? env ?? "") ? "mysql" : "postgres");
-  // The environment variable names one server for the whole CI job; a project on the other engine starts its own.
-  const url = engine === "sqlite" ? undefined : (db.url ?? (env && isMysql(env) === (engine === "mysql") ? env : undefined));
+  const engine = db.engine ?? engineOfUrl(db.url ?? env ?? "");
+  // The environment variable names one server for the whole CI job; a project on another engine starts its own.
+  const url = engine === "sqlite" ? undefined : (db.url ?? (env && engineOfUrl(env) === engine ? env : undefined));
   // Like SLICETEST_DATABASE_URL, the variable is for a whole CI job: projects it doesn't apply to ignore it.
   const envServer = process.env.SLICETEST_DB_SERVER || undefined;
   if (envServer !== undefined && !SERVERS.includes(envServer as never)) throw new Error(`slicetest: SLICETEST_DB_SERVER must be ${SERVERS.map((v) => `"${v}"`).join(", ").replace(/, ([^,]*)$/, " or $1")}, got ${JSON.stringify(envServer)}`);
   const server = db.server ?? (engine === "postgres" ? (envServer as DbOptions["server"]) : undefined) ?? "auto";
   return {
-    image: engine === "mysql" ? "mysql:9.7" : engine === "sqlite" ? "" : "postgres:19-alpine",
-    schemas: ["public"],
+    image: engine === "mysql" ? "mysql:9.7" : engine === "mssql" ? "mcr.microsoft.com/mssql/server:2025-latest" : engine === "sqlite" ? "" : "postgres:19-alpine",
+    schemas: [engine === "mssql" ? "dbo" : "public"],
     keep: [],
     ...db,
     engine,
@@ -444,7 +459,7 @@ export const STUB_KEYS = ["name", "openapi", "grpc", "autoReply", "upstream", "r
 export const CONTAINER_KEYS = ["image", "port", "env", "command", "ready", "reset"] as const satisfies readonly (keyof ContainerOptions)[];
 export const PROTO_KEYS = ["proto", "include"] as const satisfies readonly (keyof ProtoOptions)[];
 export const GRPC_KEYS = ["proto", "include", "separatePort", "minCoverage"] as const satisfies readonly (keyof GrpcAppOptions)[];
-export const DB_KEYS = ["engine", "image", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
+export const DB_KEYS = ["engine", "image", "acceptEula", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
 
 function validate(opts: SlicetestOptions) {
   const fail = (msg: string) => {
@@ -589,20 +604,25 @@ function validate(opts: SlicetestOptions) {
   }
   const dbOpts = opts.db === false ? undefined : opts.db;
   const engine = dbOpts?.engine;
-  if (engine !== undefined && engine !== "postgres" && engine !== "mysql" && engine !== "sqlite") fail(`db.engine must be "postgres", "mysql" or "sqlite", got ${JSON.stringify(engine)}`);
+  if (engine !== undefined && engine !== "postgres" && engine !== "mysql" && engine !== "mssql" && engine !== "sqlite") fail(`db.engine must be "postgres", "mysql", "mssql" or "sqlite", got ${JSON.stringify(engine)}`);
+  if (dbOpts?.acceptEula !== undefined && typeof dbOpts.acceptEula !== "boolean") fail(`db.acceptEula must be true or false, got ${JSON.stringify(dbOpts.acceptEula)}`);
+  // From the config only: SLICETEST_DATABASE_URL serves a whole CI job, and the runtime refuses what doesn't fit it.
+  const inferred = engine ?? engineOfUrl(dbOpts?.url ?? "");
+  if (dbOpts?.acceptEula !== undefined && inferred !== "mssql") fail(`db.acceptEula is for the SQL Server container (db.engine: mssql); it doesn't apply to ${inferred}`);
   if (dbOpts?.ignoreChanges !== undefined && !(Array.isArray(dbOpts.ignoreChanges) && dbOpts.ignoreChanges.every((c) => typeof c === "string" && c && !c.startsWith(".")))) {
     fail(`db.ignoreChanges must be a list of columns or tables, e.g. [updated_at, orders.synced_at, sessions.*], got ${JSON.stringify(dbOpts.ignoreChanges)}`);
   }
   if (dbOpts?.queries !== undefined && typeof dbOpts!.queries !== "boolean") fail(`db.queries must be true or false, got ${JSON.stringify(dbOpts!.queries)}`);
   if (dbOpts?.neon !== undefined && typeof dbOpts.neon !== "boolean") fail(`db.neon must be true or false, got ${JSON.stringify(dbOpts.neon)}`);
-  if (dbOpts?.neon && (engine === "mysql" || engine === "sqlite")) fail("db.neon is Neon's protocol for Postgres; it doesn't apply to " + engine);
+  if (dbOpts?.neon && (engine === "mysql" || engine === "mssql" || engine === "sqlite")) fail("db.neon is Neon's protocol for Postgres; it doesn't apply to " + engine);
+  if (inferred === "mssql" && dbOpts?.queries) fail("db.queries reads the Postgres and MySQL protocols; SQL Server's (TDS) isn't read yet. Remove db.queries");
   if (engine === "sqlite" && dbOpts?.queries) fail("db.queries needs a database server (postgres or mysql): an SQLite app opens the file directly, so there is no connection to read");
   const server = dbOpts?.server;
   if (server !== undefined) {
     if (!SERVERS.includes(server)) fail(`db.server must be "auto", "container" or "local", got ${JSON.stringify(server)}`);
     if (engine === "sqlite") fail("db.server doesn't apply to sqlite: there is no server, slicetest opens the database files itself");
     if (dbOpts?.url) fail("db.server doesn't apply with db.url: slicetest starts no server then. Remove one of them");
-    if (server === "local" && engine === "mysql") fail('db.server "local" starts PostgreSQL from its installed binaries; for mysql, use a container or db.url');
+    if (server === "local" && (engine === "mysql" || engine === "mssql")) fail(`db.server "local" starts PostgreSQL from its installed binaries; for ${engine}, use a container or db.url`);
   }
   if (engine === "sqlite" && dbOpts?.url) fail("db.url doesn't apply to sqlite: slicetest creates the database files itself and passes them to the app as {{db.url}} / {{db.path}}");
   const seed = dbOpts?.seed;

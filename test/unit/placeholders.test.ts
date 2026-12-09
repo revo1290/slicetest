@@ -3,8 +3,8 @@ import { expect, test } from "vitest";
 import { connectionVars } from "../../src/database/connection.js";
 import { interpolate, resetSequence } from "../../src/scenario-yaml/interpolate.js";
 
-test("a Postgres or MySQL database gives these db.* placeholders", () => {
-  for (const engine of ["postgres", "mysql"]) {
+test("a Postgres, MySQL or SQL Server database gives these db.* placeholders", () => {
+  for (const engine of ["postgres", "mysql", "mssql"]) {
     expect(Object.keys(connectionVars(engine, `${engine}://u:p@127.0.0.1:5000/app`)).sort(), engine).toEqual(["db.adoNet", "db.host", "db.jdbcUrl", "db.name", "db.password", "db.port", "db.user"]);
   }
 });

@@ -43,7 +43,12 @@ test.each([
   [{ ...valid, auth: { issuer: "x" } }, "unknown key auth.issuer (expected audience, claims)"],
   [{ ...valid, auth: { claims: ["admin"] } }, "auth.claims must be a mapping"],
   [{ ...valid, db: { engine: "sqlite", queries: true } }, "db.queries needs a database server"],
-  [{ ...valid, db: { engine: "oracle" } }, 'db.engine must be "postgres", "mysql" or "sqlite", got "oracle"'],
+  [{ ...valid, db: { engine: "oracle" } }, 'db.engine must be "postgres", "mysql", "mssql" or "sqlite", got "oracle"'],
+  [{ ...valid, db: { engine: "mssql", queries: true } }, "db.queries reads the Postgres and MySQL protocols; SQL Server's (TDS) isn't read yet. Remove db.queries"],
+  [{ ...valid, db: { engine: "mssql", server: "local" } }, 'db.server "local" starts PostgreSQL from its installed binaries; for mssql, use a container or db.url'],
+  [{ ...valid, db: { engine: "mssql", neon: true } }, "db.neon is Neon's protocol for Postgres; it doesn't apply to mssql"],
+  [{ ...valid, db: { engine: "mssql", acceptEula: "yes" } }, 'db.acceptEula must be true or false, got "yes"'],
+  [{ ...valid, db: { engine: "mysql", acceptEula: true } }, "db.acceptEula is for the SQL Server container (db.engine: mssql); it doesn't apply to mysql"],
   [{ ...valid, db: { server: "docker" } }, 'db.server must be "auto", "container" or "local", got "docker"'],
   [{ ...valid, db: { server: "local", url: "postgres://x/y" } }, "db.server doesn't apply with db.url: slicetest starts no server then"],
   [{ ...valid, db: { engine: "sqlite", server: "local" } }, "db.server doesn't apply to sqlite"],
@@ -119,6 +124,14 @@ test("picks the engine from db.engine or the URL, and only uses SLICETEST_DATABA
     process.env.SLICETEST_DATABASE_URL = "mysql://root:x@ci/mysql";
     expect(resolveOptions(valid, "/").db).toMatchObject({ engine: "mysql", url: "mysql://root:x@ci/mysql" });
     expect(resolveOptions({ ...valid, db: { engine: "postgres" } }, "/").db.url).toBeUndefined();
+
+    process.env.SLICETEST_DATABASE_URL = "sqlserver://sa:x@ci:1433";
+    expect(resolveOptions(valid, "/").db).toMatchObject({ engine: "mssql", url: "sqlserver://sa:x@ci:1433" });
+    expect(resolveOptions({ ...valid, db: { engine: "mysql" } }, "/").db.url).toBeUndefined();
+    delete process.env.SLICETEST_DATABASE_URL;
+    expect(resolveOptions({ ...valid, db: { engine: "mssql" } }, "/").db).toMatchObject({ engine: "mssql", image: "mcr.microsoft.com/mssql/server:2025-latest", schemas: ["dbo"] });
+    expect(resolveOptions({ ...valid, db: { url: "mssql://sa:x@h:1433" } }, "/").db.engine).toBe("mssql");
+    expect(resolveOptions({ ...valid, db: { url: "sqlserver://sa:x@h:1433" } }, "/").db.engine).toBe("mssql");
   } finally {
     if (saved === undefined) delete process.env.SLICETEST_DATABASE_URL;
     else process.env.SLICETEST_DATABASE_URL = saved;
