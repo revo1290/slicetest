@@ -206,7 +206,7 @@ JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "
 | Node.js | Linux で 22.22.0、24.7.0、26.0.0。利用時は対象メジャーの最新パッチを推奨。 |
 | Vitest | Linux で 4.1.12、5.0.3、最新の 5.x。Vitest 4 で TypeScript のマッチャーを使う場合は `skipLibCheck: true` が必要。 |
 | macOS・Windows | Node 24.x とロックファイルの Vitest でユニットテストとビルド済みパッケージ・CLI を検証。PostgreSQL はローカル起動。macOS は Homebrew の PostgreSQL 19、Windows はランナーに付属する版を使用。 |
-| Linux の DB | Docker の PostgreSQL 19、MySQL 9.7（ロックファイルの `mysql2` を使用）、SQL Server 2025（ロックファイルの `mssql` を使用）、Node 組み込みの SQLite。ソースのテストは `db.url` 経由で PostgreSQL 15・16・17・18 に、MySQL のシナリオは MariaDB 10.11・11.4 に、SQL Server のシナリオは SQL Server 2022・2025 に対しても実行します。MariaDB をイメージから起動する経路は CI の対象外です。 |
+| Linux の DB | Docker の PostgreSQL 19、MySQL 9.7（ロックファイルの `mysql2` を使用）、SQL Server 2025（ロックファイルの `mssql` を使用）、Node 組み込みの SQLite。ソースのテストは `db.url` 経由で PostgreSQL 14・15・16・17・18 に、MySQL のシナリオは MySQL 8.0・8.4 と MariaDB 10.11・11.4 に、SQL Server のシナリオは SQL Server 2022・2025 に対しても実行します。Windowsでは SQL Server 2022 Express への `db.url` 接続もCIで検証します。MariaDB をイメージから起動する経路は CI の対象外です。 |
 
 週次 CI では最新の安定版 Node.js と最新の npm 依存関係を組み合わせて検証します。定期実行が失敗すると、同じ障害を追跡する Issue が開いていない場合に新規 Issue を作成します。対応方針と組み合わせの詳細は[英語版の互換性表](README.md#compatibility-and-releases)を参照してください。
 
