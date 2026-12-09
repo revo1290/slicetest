@@ -1,7 +1,7 @@
 import path from "node:path";
 import { mssqlNote } from "./compose.js";
 import type { Draft } from "./draft.js";
-import { djangoDbEnv, djangoSettingsModule, pythonUsesSqlite, sqlalchemyDriver } from "./python.js";
+import { ODBC_DRIVER, djangoDbEnv, djangoSettingsModule, pythonUsesSqlite, sqlalchemyDriver } from "./python.js";
 import type { Project } from "./project.js";
 
 /** Where the project says it uses SQLite, and the URL form its framework reads. */
@@ -48,6 +48,17 @@ export function tuneDatabase(p: Project, d: Draft) {
     composeDb.engine = "mssql";
     notes.push(`db: SQL Server (mssql-jdbc is a dependency). ${mssqlNote()}`);
   }
+  if (!composeDb.engine && (/\b(pymssql|mssql-django|django-mssql-backend|django-pyodbc-azure)\b/.test(python) || /["']ENGINE["']\s*:\s*["'](mssql|sql_server\.pyodbc)["']/.test(django?.text ?? ""))) {
+    composeDb.engine = "mssql";
+    notes.push(`db: SQL Server (a SQL Server driver or backend is a Python dependency). ${mssqlNote()}`);
+  }
+  if (django && !django.pinned && composeDb.engine === "mssql" && env.DATABASE_URL === "{{db.url}}") {
+    // dj-database-url reads mssqlms:// as mssql-django (mssql:// is the older django-pyodbc-azure) and the query as OPTIONS.
+    const scheme = /\bdjango-pyodbc-azure\b/.test(python) ? "mssql" : "mssqlms";
+    env.DATABASE_URL = `${scheme}://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}?driver=${ODBC_DRIVER.replace(/ /g, "+")}&extra_params=TrustServerCertificate%3Dyes`;
+    if (migrate && "command" in migrate) migrate = { ...migrate, env: { ...migrate.env, DATABASE_URL: env.DATABASE_URL } };
+    notes.push(`db: Django reads DATABASE_URL in dj-database-url's ${scheme}:// form, through ${ODBC_DRIVER} (install it, and pyodbc)`);
+  }
   if (django?.pinned) {
     if (!composeDb.engine && /django\.db\.backends\.mysql/.test(django.text)) composeDb.engine = "mysql";
     const engine = composeDb.engine ?? "postgres";
@@ -61,10 +72,11 @@ export function tuneDatabase(p: Project, d: Draft) {
   // SQLAlchemy reads the driver from the URL, and postgresql:// (or mysql://) means one the project may not have.
   const driver = !has("manage.py") && /\b(sqlalchemy|sqlmodel)\b/.test(python) ? sqlalchemyDriver(composeDb.engine ?? "postgres", python) : undefined;
   if (driver && env.DATABASE_URL === "{{db.url}}") {
-    const url = `${driver}://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}`;
+    const odbc = driver.endsWith("odbc") ? `?driver=${ODBC_DRIVER.replace(/ /g, "+")}&TrustServerCertificate=yes` : "";
+    const url = `${driver}://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}${odbc}`;
     env.DATABASE_URL = url;
     if (migrate && "command" in migrate) migrate = { ...migrate, env: { ...migrate.env, DATABASE_URL: url } };
-    notes.push(`db: SQLAlchemy with the ${driver.split("+")[1]} driver, named in DATABASE_URL`);
+    notes.push(`db: SQLAlchemy with the ${driver.split("+")[1]} driver, named in DATABASE_URL${odbc ? ` with ${ODBC_DRIVER} (install it)` : ""}`);
   }
   if (dotnet) {
     if (!composeDb.engine && [...nuget].some((n) => /^(pomelo\.entityframeworkcore\.mysql|mysqlconnector|mysql\.data|mysql\.entityframeworkcore)$/.test(n))) {
@@ -92,11 +104,19 @@ export function tuneDatabase(p: Project, d: Draft) {
     } else if (!composeDb.engine && (connection === "mysql" || connection === "mariadb")) {
       composeDb.engine = "mysql";
       notes.push(`db: MySQL (DB_CONNECTION=${connection} in .env.example). Install mysql2 and @testcontainers/mysql next to slicetest.`);
+    } else if (!composeDb.engine && connection === "sqlsrv") {
+      composeDb.engine = "mssql";
+      notes.push(`db: SQL Server (DB_CONNECTION=sqlsrv in .env.example). ${mssqlNote()}`);
     }
+    const connectionName = composeDb.engine === "mysql" ? "mysql" : composeDb.engine === "mssql" ? "sqlsrv" : "pgsql";
     const dbEnv: Record<string, string> =
       composeDb.engine === "sqlite"
         ? { DB_CONNECTION: "sqlite", DB_DATABASE: "{{db.path}}" }
-        : { DB_CONNECTION: composeDb.engine === "mysql" ? "mysql" : "pgsql", DB_HOST: "{{db.host}}", DB_PORT: "{{db.port}}", DB_DATABASE: "{{db.name}}", DB_USERNAME: "{{db.user}}", DB_PASSWORD: "{{db.password}}" };
+        : { DB_CONNECTION: connectionName, DB_HOST: "{{db.host}}", DB_PORT: "{{db.port}}", DB_DATABASE: "{{db.name}}", DB_USERNAME: "{{db.user}}", DB_PASSWORD: "{{db.password}}" };
+    if (composeDb.engine === "mssql") {
+      dbEnv.DB_TRUST_SERVER_CERTIFICATE = "true";
+      notes.push("db: Laravel's sqlsrv connection needs PHP's pdo_sqlsrv extension, and the container's certificate is its own: uncomment trust_server_certificate in config/database.php so it reads DB_TRUST_SERVER_CERTIFICATE");
+    }
     if (env.DATABASE_URL?.startsWith("{{")) delete env.DATABASE_URL;
     Object.assign(env, dbEnv);
     if (migrate && "command" in migrate) migrate = { ...migrate, env: dbEnv };
