@@ -1,7 +1,7 @@
 import type { Connection, FieldPacket, ResultSetHeader, TypeCastField } from "mysql2/promise";
 import mysql from "mysql2/promise";
 import type { Admin, Driver, Engine, Row, Table, TableShape } from "./driver.js";
-import { loadContainers } from "../../environment/container-runtime.js";
+import { loadContainers, startWithLogs } from "../../environment/container-runtime.js";
 
 /**
  * Makes rows look like the Postgres driver's, so the same scenarios pass on
@@ -379,7 +379,7 @@ export const mysqlEngine: Engine = {
     });
     const definition = new MySqlContainer(image);
     if (reuse) definition.withReuse();
-    const container = await definition.start();
+    const container = await startWithLogs(definition, `the MySQL container (${image})`);
     // Root, because slicetest creates and drops databases.
     return { url: container.getConnectionUri(true), stop: () => container.stop() };
   },

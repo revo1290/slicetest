@@ -1,6 +1,6 @@
 import pg from "pg";
 import type { Admin, Driver, Engine, Row, Table, TableShape } from "./driver.js";
-import { loadContainers } from "../../environment/container-runtime.js";
+import { loadContainers, startWithLogs } from "../../environment/container-runtime.js";
 
 const INT8 = 20;
 
@@ -265,7 +265,7 @@ export const postgres: Engine = {
     const definition = new PostgreSqlContainer(image);
     // A reused container is left running and found again by its configuration on the next run.
     if (reuse) definition.withReuse();
-    const container = await definition.start();
+    const container = await startWithLogs(definition, `the PostgreSQL container (${image})`);
     return { url: container.getConnectionUri(), stop: () => container.stop() };
   },
   async admin(url) {

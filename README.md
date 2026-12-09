@@ -152,7 +152,7 @@ What differs from Postgres, and why:
 - **SQL you write** uses `@p1`, `@p2`, … in `db.query`, the `db.sql` tag and YAML `sql` steps, and `GO` lines split a migration or seed file into batches, as sqlcmd and EF Core's scripts do. `db.schemas` defaults to `["dbo"]`. `db.readOnly` (and the read-only `sql` of `slicetest mcp`) has no read-only transaction to rely on: SQL Server plans the statement with `SHOWPLAN_XML`, which runs nothing, and slicetest runs it, in a transaction it rolls back, only if the plan is one `SELECT` that takes no number from a sequence (`NEXT VALUE FOR`, which a rollback doesn't give back).
 - **Not available:** `db.queries` (SQL Server's TDS protocol isn't read), `db.server: local` and `db.neon`. Atlas migrations pass `{{db.url}}` in the form above, but Atlas reads SQL Server only in Atlas Pro and CI doesn't run that route.
 
-CI runs the SQL Server scenarios on `mcr.microsoft.com/mssql/server:2025-latest` in Docker and on SQL Server **2022** and **2025** through `db.url`. Both tags are a single `linux/amd64` image: on Apple silicon the container needs x86-64 emulation, which CI doesn't cover; a server elsewhere through `db.url` avoids it.
+CI runs the SQL Server scenarios on `mcr.microsoft.com/mssql/server:2025-latest` in Docker and on SQL Server **2022** and **2025** through `db.url`. Both tags are a single `linux/amd64` image: on Apple silicon the container needs x86-64 emulation, which CI doesn't cover; a server elsewhere through `db.url` avoids it. On a busy machine SQL Server sometimes stops with a fatal error while it starts; slicetest then starts a new container, up to three times, and says so.
 
 ### SQLite
 

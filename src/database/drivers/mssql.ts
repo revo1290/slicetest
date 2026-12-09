@@ -1,6 +1,6 @@
 import sql from "mssql";
 import type { Admin, Driver, Engine, ForeignKey, Row, Table, TableShape } from "./driver.js";
-import { loadContainers } from "../../environment/container-runtime.js";
+import { loadContainers, startAgainAfterCrash, startWithLogs } from "../../environment/container-runtime.js";
 import { mssqlDatabase } from "../connection.js";
 
 /** A connection config from `sqlserver://user:password@host:port?database=name` (or `mssql://`). */
@@ -474,9 +474,16 @@ export const mssqlEngine: Engine = {
       if (/^slicetest: Node\.js/.test(e.message)) throw e;
       throw new Error("slicetest: starting a SQL Server container needs the @testcontainers/mssqlserver package: npm i -D @testcontainers/mssqlserver (or set db.url)");
     });
-    const definition = new MSSQLServerContainer(image).acceptLicense().withPassword("Slicetest_Passw0rd");
-    if (reuse) definition.withReuse();
-    const container = await definition.start();
+    // SQL Server on Linux sometimes stops with a fatal error while it starts on a busy machine (errno 11 in SQLPAL);
+    // a new container comes up. Other failures (license, timeout, a missing image) aren't tried again.
+    const container = await startAgainAfterCrash(
+      () => {
+        const definition = new MSSQLServerContainer(image).acceptLicense().withPassword("Slicetest_Passw0rd");
+        if (reuse) definition.withReuse();
+        return startWithLogs(definition, `the SQL Server container (${image})`);
+      },
+      { attempts: 3, crashed: /has encountered a fatal error and cannot continue running/, note: (n) => process.stderr.write(`slicetest: the SQL Server container ${n}\n`) },
+    );
     const url = `sqlserver://${container.getUsername()}:${encodeURIComponent(container.getPassword())}@${container.getHost()}:${container.getPort()}`;
     return { url, stop: () => container.stop() };
   },
