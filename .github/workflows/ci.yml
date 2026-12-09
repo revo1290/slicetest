@@ -153,6 +153,7 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npx vitest run --project mysql
+      - run: npx vitest run --project integration test/integration/mysql-reset.test.ts
 
   macos:
     runs-on: macos-latest

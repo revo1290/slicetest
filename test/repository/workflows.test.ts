@@ -97,6 +97,7 @@ describe("compatibility", () => {
     expect(mariadb.services.mariadb!.image).toBe("mariadb:${{ matrix.mariadb }}");
     expect(mariadb.env?.SLICETEST_DATABASE_URL).toBe(`mysql://root:${mariadb.services.mariadb!.env.MARIADB_ROOT_PASSWORD}@127.0.0.1:3306`);
     expect(runs(mariadb)).toContain("npx vitest run --project mysql");
+    expect(runs(mariadb)).toContain("npx vitest run --project integration test/integration/mysql-reset.test.ts");
   });
 
   test("the weekly workflow tests fresh dependencies and isolates issue write access", () => {
