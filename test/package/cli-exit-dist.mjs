@@ -27,7 +27,7 @@ const cases = [
 ];
 
 // What `--help` documents is what scripts call: a subcommand, a `session` command or a flag that goes missing breaks them.
-const SUBCOMMANDS = ["doctor", "gen", "import", "init", "list", "mcp", "record", "session"];
+const SUBCOMMANDS = ["doctor", "gen", "import", "init", "list", "mcp", "record", "session", "show-report"];
 const SESSION_COMMANDS = ["db", "make", "request", "reset", "save", "start", "status", "stop", "stub"];
 const SESSION_FLAGS = ["--auth", "--body", "--claims", "--config", "--count", "--force", "--form", "--format", "--header", "--json", "--limit", "--out", "--sql", "--status", "--times", "--where"];
 

@@ -872,16 +872,20 @@ sequenceDiagram
 - **Living documentation.** `npx slicetest --diagrams docs/flows` (or `SLICETEST_DIAGRAMS=docs/flows` with Vitest) writes one Markdown page per scenario file, with a diagram for each scenario. Commit them, and a pull request that changes how the app talks to the outside world shows it as a diagram diff.
 - **Failures on GitHub Actions.** A failing scenario's diagram goes to the job summary, collapsed under its name, next to the error.
 
-### HTML report of a run: `--report`
+### HTML report of a run: `--trace` and `--report`
 
-`npx slicetest --report out/report` (or `SLICETEST_REPORT=out/report` with Vitest) writes `out/report/index.html` when the run ends: one self-contained file you can open from disk, attach to a CI run or send to a colleague.
+`npx slicetest --report out/report` (or `SLICETEST_REPORT=out/report` with Vitest) writes `out/report/index.html` when the run ends: one self-contained file you can open from disk, attach to a CI run or send to a colleague. `npx slicetest --trace on` writes to `slicetest-report/`. Use `--trace retain-on-failure` for CI, and `npx slicetest show-report [directory]` to open a saved run.
 
 - **Every scenario, in order.** Failed ones are open, with the failure's message, and the filter at the top narrows the list by name, file or status. Each scenario shows its requests to the app and the calls the app made to stubs (and gRPC), laid out on one time line, so a stub call sits inside the request that caused it. Open a call for its headers and bodies.
+- **Step details.** Open a YAML step to see its source line, calls, SQL, mail, logs and database changes within the step. TypeScript records the same details per HTTP or gRPC call. Overlapping calls share a window, and background work can arrive outside the step that started it. SQL requires `db.queries`.
 - **What it changed.** The tables and rows the scenario inserted, updated and deleted, the mail the app sent, the app's output, and for a failure the same text slicetest prints under it.
 - **Secrets stay hidden.** Everything in it has been through the run's [`redact`](#secrets-in-output-redact) settings, the same as the failure output. `docs/guarantees.md` lists what redaction can't hide; treat the page like a CI log.
+- **Run results.** Filter by scenario, file or tag. The summary shows failures, skipped tests, tests that passed on retry, and OpenAPI coverage when configured. `trace.json` contains the report with `schemaVersion: 1`.
 - **Nothing is fetched, nothing runs from the data.** The page has no external resources, text from the app is escaped, and a content security policy allows only the page's own script (which only adds the filter). Without JavaScript the page is still readable.
 
-The directory is emptied of the earlier run's records when a run starts, so the page holds that run's scenarios. A run that covers part of the suite (a file, `--name`, `--tag`, `--failed`) reports only what ran. Bodies over 20,000 characters are cut, and the cut says how much is missing.
+The directory is emptied of the earlier run's records when a run starts, so the page holds that run's scenarios. A run that covers part of the suite (a file, `--name`, `--tag`, `--failed`) reports only what ran. The report keeps the first 250 steps per scenario and the latest 500 activity entries. Displayed request and response bodies and DB sections are capped at 20,000 characters, and displayed log, mail and SQL events at 2,000 characters. Step errors are capped at 5,000 characters, application output at 40,000 and failure diagnostics at 60,000. The trace takes an extra pair of database snapshots for each recorded step when a database is enabled.
+
+![A failed login step with masked app output and the database changes](docs/images/trace-report.webp)
 
 ### Scenarios
 

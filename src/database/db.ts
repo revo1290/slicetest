@@ -73,6 +73,13 @@ export type Changes = Record<string, TableChanges>;
 
 type Snapshot = Map<string, Row[]>;
 
+// Report snapshots are independent of the checkpoint exposed to tests.
+const observers = new WeakMap<Db, () => Promise<() => Promise<Changes>>>();
+
+export async function observeDbChanges(db: Db) {
+  return observers.get(db)?.();
+}
+
 /** Test-side handle to the database the app under test is using. */
 export class Db {
   #driver: Driver;
@@ -91,6 +98,10 @@ export class Db {
     private readonly opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[] },
   ) {
     this.#driver = driver;
+    observers.set(this, async () => {
+      const base = await this.#snapshot();
+      return async () => diff(this.#tables ?? [], base, await this.#snapshot(), this.opts.ignoreChanges ?? []);
+    });
     this.#factory = new Factory(
       (table) => driver.describe(table),
       (table, row) => this.#insertRow(table, row),

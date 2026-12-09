@@ -12,7 +12,7 @@ import { formatGrpcCoverage, formatGrpcUsage } from "../protocols/grpc-report.js
 import { machineNetwork, needsNetwork } from "../network/network.js";
 import { mergeRecordings, type Recording } from "../stubs/recording.js";
 import { Redactor } from "../reporting/redact.js";
-import { clearRecords, writeReport } from "../reporting/report.js";
+import { clearRecords, writeReport, type ReportCoverage, type ScenarioRecord } from "../reporting/report.js";
 import { packageVersion } from "../cli/cli-run.js";
 import "./provided.js";
 import { markSetupFailed } from "./setup-state.js";
@@ -62,24 +62,40 @@ export default async function setup(project: TestProject) {
     try {
       await database?.teardown();
     } finally {
+      let coverage: ReportCoverage | undefined;
       if (coverageDir || grpcCoverageDir) {
         const partial = await partialRun(project);
-        if (coverageDir) await reportCoverage(opts, coverageDir, partial);
+        if (coverageDir) coverage = await reportCoverage(opts, coverageDir, partial);
         if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, partial);
       }
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
-      if (reportDir) await renderReport(reportDir);
+      if (reportDir) await renderReport(reportDir, project, opts, coverage);
       await recordResults(project, opts.root);
     }
   };
 }
 
 /** The HTML report of the run. A page that can't be written is said so; it never fails the run. */
-async function renderReport(dir: string) {
+async function renderReport(dir: string, project: TestProject, opts: ResolvedOptions, coverage?: ReportCoverage) {
   try {
-    const count = await writeReport(dir, await packageVersion());
+    const flaky = new Set<string>();
+    const skipped: ScenarioRecord[] = [];
+    const redactor = Redactor.from(opts.redact);
+    const now = new Date();
+    for (const module of project.vitest.state.getTestModules().filter((m) => m.project.name === project.name)) {
+      const file = path.relative(opts.root, module.moduleId).replace(/\\/g, "/");
+      for (const task of module.children.allTests()) {
+        if (task.result().state === "passed" && task.diagnostic()?.retryCount) flaky.add(task.id);
+        if (task.result().state === "skipped" && task.options.mode === "skip") {
+          skipped.push({ file, id: task.id, name: redactor.text(task.name), status: "skipped", startedAt: now.toISOString(), durationMs: 0, db: {}, mail: [], events: [] });
+        }
+      }
+    }
+    const retainOnFailure = process.env.SLICETEST_TRACE === "retain-on-failure";
+    const count = await writeReport(dir, await packageVersion(), now, { skipped, flaky, coverage, retainOnFailure });
+    if (!count && retainOnFailure) return;
     process.stdout.write(`\nslicetest: report of ${count} scenario${count === 1 ? "" : "s"} written to ${path.join(dir, "index.html")}\n`);
   } catch (e) {
     process.stderr.write(`slicetest: couldn't write the report to ${dir}: ${(e as Error).message}\n`);
@@ -179,6 +195,7 @@ async function reportCoverage(opts: ResolvedOptions, dir: string, partial?: stri
     await appendSummary(report.markdown);
     const shortfall = coverageShortfall(report, minCoverage);
     if (!partial && shortfall) failCoverage("OpenAPI", `OpenAPI coverage ${shortfall} is below openapi.minCoverage (${minCoverage}%)`, file);
+    return { covered: report.covered, total: report.total, percent: report.percent, table: Redactor.from(opts.redact).text(report.text) };
   } catch (e) {
     if (partial || !minCoverage) throw e;
     failCoverage("OpenAPI", `couldn't check openapi.minCoverage (${minCoverage}%): ${(e as Error).message}`, file);
