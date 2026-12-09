@@ -1,6 +1,6 @@
 // What the SQL Server driver does on a real server: resets, copies of a template and read-only queries.
-// CI runs it against SQL Server 2022 and 2025 through SLICETEST_DATABASE_URL (sqlserver://…). The macOS and
-// Windows jobs have no Linux containers and no SQL Server: skipped there.
+// CI supplies SLICETEST_DATABASE_URL (sqlserver://…) for the SQL Server jobs. Skip
+// on Windows and in local mode unless an existing SQL Server URL is supplied.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Db } from "../../src/database/db.js";
 import { mssqlEngine } from "../../src/database/drivers/mssql.js";

@@ -1,6 +1,6 @@
 # Public API and release lifecycle
 
-[The stability reference](stability.md) lists the public entry points, types, YAML and configuration schemas, CLI and MCP interfaces, versioned JSON output, and the checks that run in CI. It also describes the boundaries of that promise and the deprecation process. Use documented CLI flags, configuration keys and environment variables such as `SLICETEST_DATABASE_URL`, `SLICETEST_DB_SERVER`, `SLICETEST_RECORD` and `SLICETEST_TAGS` as the integration surface. The cache files and HTML report data are internal.
+[The stability reference](stability.md) lists the public entry points, types, YAML and configuration schemas, CLI and MCP interfaces, versioned JSON output, and the checks that run in CI. It also describes the boundaries of that promise and the deprecation process. Use documented CLI flags, configuration keys and environment variables such as `SLICETEST_DATABASE_URL`, `SLICETEST_DB_SERVER`, `SLICETEST_RECORD` and `SLICETEST_TAGS` as the integration surface. The cache files and raw HTML report inputs under `data/` are internal. The exported `trace.json` identifies its version using `schemaVersion`.
 
 ## Starting with 1.0
 

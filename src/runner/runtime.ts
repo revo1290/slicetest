@@ -10,10 +10,10 @@ import { callHook, pollIdle, probeIdle } from "./hooks.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
 import { blockedHint, ensureWorkerDatabase, fetchAppSpec, wireFallbacks } from "./startup.js";
 import { connectionVars } from "../database/connection.js";
-import { Db, formatChanges, noDatabase } from "../database/db.js";
+import { Db, observeDbChanges, formatChanges, noDatabase } from "../database/db.js";
 import { diagramPage, failureDiagram, sequenceDiagram } from "../reporting/diagram.js";
 import { appendSummary } from "../reporting/ci.js";
-import { buildEvents, clip, recordMail, writeRecord, type ScenarioRecord } from "../reporting/report.js";
+import { buildActivity, buildEvents, clip, recordMail, writeRecord, type ReportStep, type ScenarioRecord } from "../reporting/report.js";
 import { engineFor } from "../database/drivers/index.js";
 import { formatHistory, HttpClient, type HttpResponse } from "../protocols/http.js";
 import { Interceptor } from "../network/intercept.js";
@@ -81,6 +81,7 @@ export class Runtime {
   #grpc?: GrpcClient;
   readonly redactor: Redactor;
   #checks: StubChecks;
+  #report?: { t0: number; steps: ReportStep[]; active: boolean };
 
   private constructor(
     public app: App,
@@ -106,6 +107,10 @@ export class Runtime {
     this.#http = this.#client();
     if (specs.grpcApp) {
       this.#grpc = new GrpcClient(this.#grpcAddress(), specs.grpcApp);
+      if (process.env.SLICETEST_REPORT) {
+        const call = this.#grpc.call.bind(this.#grpc);
+        this.#grpc.call = (method, ...args) => this.reportStep(() => `gRPC ${method}`, undefined, () => call(method, ...args));
+      }
       this.#grpc.onResponse((res) => {
         this.#grpcCovered.add(`${res.method} ${res.status}`);
         for (const p of res.problems) this.#contract.push(`gRPC ${res.method}: ${p}`);
@@ -120,6 +125,10 @@ export class Runtime {
 
   #client() {
     const http = new HttpClient(this.app.url, this.opts.http);
+    if (process.env.SLICETEST_REPORT) {
+      const request = http.request.bind(http);
+      http.request = (method, url, ...args) => this.reportStep(() => `${method.toUpperCase()} ${url}`, undefined, () => request(method, url, ...args));
+    }
     // The scenario's own requests to an intercepted host go to its stub; a gRPC stub isn't an HTTP server.
     for (const [host, name] of Object.entries(this.opts.intercept)) if (!this.stubs.get(name)!.proto) http.intercept(host, this.stubs.get(name)!.url);
     const spec = this.specs.app;
@@ -488,11 +497,38 @@ export class Runtime {
     }
   }
 
+  beginReport(t0: number) {
+    this.#report = process.env.SLICETEST_REPORT ? { t0, steps: [], active: false } : undefined;
+  }
+
+  async reportStep<T>(label: () => string, line: number | undefined, run: () => Promise<T>): Promise<T> {
+    const report = this.#report;
+    if (!report || report.active || report.steps.length >= 250) return run();
+    report.active = true;
+    const at = Math.max(0, Math.round(performance.now() - report.t0));
+    const contract = this.#contract.length;
+    const step: ReportStep = { title: clip(this.redactor.text(label()), 500), at, end: at, ...(line === undefined ? {} : { line }) };
+    report.steps.push(step);
+    const changes = this.opts.db.none ? undefined : await observeDbChanges(this.db).catch(() => undefined);
+    try {
+      return await run();
+    } catch (error) {
+      step.error = clip(this.redactor.text(error instanceof Error ? error.message : String(error)), 5_000);
+      throw error;
+    } finally {
+      await changes?.().then((db) => { step.db = this.redactor.changes(db); }).catch(() => {});
+      const problems = this.#contract.slice(contract, contract + 20);
+      if (problems.length) step.contract = problems.map((problem) => clip(this.redactor.text(problem), 2_000));
+      step.end = Math.round(performance.now() - report.t0);
+      report.active = false;
+    }
+  }
+
   /**
    * After a scenario: its record goes to the `SLICETEST_REPORT` directory, for the HTML report. `t0` is
    * `performance.now()` when the scenario began; `error` is the failure's message.
    */
-  async reportScenario(scenario: { file: string; name: string; failed: boolean; startedAt: Date; t0: number; error?: string }, env = process.env) {
+  async reportScenario(scenario: { file: string; name: string; id: string; tags?: readonly string[]; failed: boolean; startedAt: Date; t0: number; error?: string }, env = process.env) {
     const dir = env.SLICETEST_REPORT;
     if (!dir) return;
     try {
@@ -501,11 +537,15 @@ export class Runtime {
       const logs = this.app.scenarioLogs();
       const record: ScenarioRecord = {
         file: path.relative(this.opts.root, scenario.file).replace(/\\/g, "/"),
-        name: scenario.name,
+        id: scenario.id,
+        name: this.redactor.text(scenario.name),
+        tags: scenario.tags?.map((tag) => this.redactor.text(tag)),
         status: scenario.failed ? "failed" : "passed",
         durationMs: Math.round(performance.now() - scenario.t0),
         startedAt: scenario.startedAt.toISOString(),
         events: buildEvents(sources, this.redactor, scenario.t0),
+        activity: buildActivity(this.#processes(), this.mailbox, this.queryLog?.queries() ?? [], this.redactor, scenario.t0),
+        steps: this.#report?.steps ?? [],
         db: this.redactor.changes(changes),
         mail: recordMail(this.mailbox, this.redactor),
         ...(scenario.failed ? { error: this.redactor.text(scenario.error ?? "the scenario failed"), diagnostics: clip(await this.diagnostics(), 60_000) } : {}),

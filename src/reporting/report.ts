@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { App } from "../environment/app.js";
+import { normalizeSql, type Query } from "../database/query-log.js";
 import type { Changes } from "../database/db.js";
 import { describeGraphQL } from "../protocols/graphql.js";
 import type { GrpcResponse } from "../protocols/grpc-client.js";
@@ -9,7 +11,7 @@ import type { Mailbox } from "../stubs/mail.js";
 import type { RecordedCall, Stub } from "../stubs/stub.js";
 import { describeStubCall } from "./call-format.js";
 import type { Redactor } from "./redact.js";
-import { sent, timeline } from "./timeline.js";
+import { processLogs, sent, timeline } from "./timeline.js";
 
 /**
  * The HTML report (`--report <dir>`, `SLICETEST_REPORT`): what each scenario did, in the order it happened.
@@ -17,7 +19,7 @@ import { sent, timeline } from "./timeline.js";
  * `<dir>/index.html` from them. Everything in a record has been through the run's redactor.
  */
 
-export type EventKind = "http" | "grpc" | "stub" | "grpc-stub";
+export type EventKind = "http" | "grpc" | "stub" | "grpc-stub" | "log" | "mail" | "sql";
 
 export interface ReportEvent {
   kind: EventKind;
@@ -35,13 +37,27 @@ export interface ReportEvent {
   notes?: string[];
 }
 
+export interface ReportStep {
+  title: string;
+  line?: number;
+  at: number;
+  end: number;
+  db?: Changes;
+  contract?: string[];
+  error?: string;
+}
+
 export interface ScenarioRecord {
   file: string;
   name: string;
-  status: "passed" | "failed";
+  id?: string;
+  tags?: string[];
+  status: "passed" | "failed" | "flaky" | "skipped";
   durationMs: number;
   startedAt: string;
   events: ReportEvent[];
+  activity?: ReportEvent[];
+  steps?: ReportStep[];
   db: Changes;
   mail: { from: string; to: string[]; subject: string; text: string }[];
   /** The failure's message, and the output slicetest prints under it. */
@@ -106,15 +122,19 @@ export function buildEvents({ history, stubs, grpc = [] }: EventSources, redacto
   }
 
   for (const stub of stubs) {
-    for (const call of stub.calls()) events.push(stubEvent(stub.name, call, offset(call), redactor, headers, body));
+    for (const call of stub.calls()) events.push(stubEvent(stub, call, offset(call), redactor, headers, body));
   }
   // Stable for equal times: the order the calls were recorded in.
   return events.map((e, i) => ({ e, i })).sort((a, b) => a.e.at - b.e.at || a.i - b.i).map(({ e }) => e);
 }
 
-function stubEvent(name: string, call: RecordedCall, time: { at: number; duration: number }, redactor: Redactor, headers: (h: Record<string, string | string[] | undefined>) => Record<string, string>, body: (t: string) => string): ReportEvent {
+function stubEvent(stub: Stub, call: RecordedCall, time: { at: number; duration: number }, redactor: Redactor, headers: (h: Record<string, string | string[] | undefined>) => Record<string, string>, body: (t: string) => string): ReportEvent {
   const notes: string[] = [];
-  if (!call.matched) notes.push("no route matched");
+  if (!call.matched) {
+    notes.push("no route matched");
+    const explanation = stub.explain(call);
+    if (explanation) notes.push(clip(redactor.text(explanation), 2_000));
+  }
   if (call.fallback) notes.push("answered by the fallback");
   if (call.fault) notes.push(`chaos: ${call.fault}`);
   const g = call.grpc;
@@ -124,7 +144,7 @@ function stubEvent(name: string, call: RecordedCall, time: { at: number; duratio
     return {
       kind: "grpc-stub",
       ...time,
-      target: name,
+      target: stub.name,
       title: `gRPC ${g.method}`,
       outcome: status + (g.statusMessage ? ` ${redactor.text(g.statusMessage)}` : ""),
       ok: g.status === "OK",
@@ -137,7 +157,7 @@ function stubEvent(name: string, call: RecordedCall, time: { at: number; duratio
   return {
     kind: "stub",
     ...time,
-    target: name,
+    target: stub.name,
     title: call.graphql ? `${call.method} ${call.path} (${redactor.text(describeGraphQL(call.graphql))})` : redactor.url(describeStubCall(call)),
     outcome,
     ok: !!call.response && call.response.status < 400 && !call.fault,
@@ -148,14 +168,41 @@ function stubEvent(name: string, call: RecordedCall, time: { at: number; duratio
 }
 
 export function recordMail(mailbox: Mailbox | undefined, redactor: Redactor): ScenarioRecord["mail"] {
-  return (mailbox?.messages() ?? []).map((m) => ({ from: m.from, to: m.to, subject: redactor.text(m.subject), text: clip(redactor.text(m.text)) }));
+  return (mailbox?.messages() ?? []).map((m) => ({ from: redactor.string(m.from), to: m.to.map((a) => redactor.string(a)), subject: redactor.text(m.subject), text: clip(redactor.text(m.text)) }));
+}
+
+export function buildActivity(processes: App[], mailbox: Mailbox | undefined, queries: readonly Query[], redactor: Redactor, start: number) {
+  const activity: ReportEvent[] = [];
+  const add = (kind: EventKind, time: number | undefined, target: string, title: string, body?: string) => {
+    if (time === undefined || time < start) return;
+    activity.push({
+      kind, target, title: clip(redactor.text(title), 500), at: Math.round(time - start), duration: 0,
+      outcome: "", ok: true,
+      ...(body ? { response: { body: clip(redactor.text(body), 2_000) } } : {}),
+    });
+  };
+  for (const proc of processes) {
+    for (const log of processLogs.get(proc) ?? []) add("log", log.at, proc.label, log.text, log.text);
+  }
+  for (const mail of mailbox?.messages() ?? []) add("mail", timeline.get(mail)?.start, "mailbox", mail.subject, mail.text);
+  const queryCounts = new Map<string, number>();
+  for (const query of queries) {
+    const shape = normalizeSql(query.sql);
+    queryCounts.set(shape, (queryCounts.get(shape) ?? 0) + 1);
+  }
+  for (const query of queries) {
+    const shape = normalizeSql(query.sql);
+    const count = queryCounts.get(shape) ?? 0;
+    add("sql", timeline.get(query)?.start, "database", count >= 3 ? `Repeated ×${count} · ${shape}` : shape, shape);
+  }
+  return activity.sort((a, b) => a.at - b.at).slice(-500);
 }
 
 const dataDir = (dir: string) => path.join(dir, "data");
 
 /** One file per scenario, named by file and title, so a rerun of a scenario replaces its earlier record. */
 export async function writeRecord(dir: string, record: ScenarioRecord) {
-  const out = path.join(dataDir(dir), `${createHash("sha256").update(`${record.file}\0${record.name}`).digest("hex").slice(0, 20)}.json`);
+  const out = path.join(dataDir(dir), `${createHash("sha256").update(record.id ?? `${record.file}\0${record.name}`).digest("hex").slice(0, 20)}.json`);
   await mkdir(dataDir(dir), { recursive: true });
   // Renamed into place: the main process may be reading the directory while a worker finishes.
   const tmp = `${out}.${process.pid}.tmp`;
@@ -182,12 +229,38 @@ export async function readRecords(dir: string): Promise<ScenarioRecord[]> {
 }
 
 /** Renders `<dir>/index.html` from the records the workers wrote. Returns how many scenarios it holds. */
-export async function writeReport(dir: string, version: string, now = new Date()): Promise<number> {
+export interface ReportCoverage {
+  covered: number;
+  total: number;
+  percent: number;
+  table: string;
+}
+
+export async function writeReport(dir: string, version: string, now = new Date(), extras: {
+  skipped?: ScenarioRecord[];
+  flaky?: Set<string>;
+  coverage?: ReportCoverage;
+  retainOnFailure?: boolean;
+  failedRun?: boolean;
+} = {}): Promise<number> {
   const records = await readRecords(dir);
+  for (const record of records) {
+    if (record.status === "passed" && record.id && extras.flaky?.has(record.id)) record.status = "flaky";
+  }
+  records.push(...(extras.skipped ?? []));
   await mkdir(dir, { recursive: true });
   const out = path.join(dir, "index.html");
+  const json = path.join(dir, "trace.json");
+  const failedRun = extras.failedRun || records.some((r) => r.status === "failed");
+  if (extras.retainOnFailure && !failedRun) {
+    await Promise.all([clearRecords(dir), rm(out, { force: true }), rm(json, { force: true })]);
+    return 0;
+  }
   const tmp = `${out}.${process.pid}.tmp`;
-  await writeFile(tmp, renderReport(records, version, now));
+  await writeFile(tmp, renderReport(records, version, now, extras.coverage, failedRun));
+  const jsonTmp = `${json}.${process.pid}.tmp`;
+  await writeFile(jsonTmp, JSON.stringify({ schemaVersion: 1, version, generatedAt: now.toISOString(), failedRun, scenarios: records, openapi: extras.coverage }));
+  await rename(jsonTmp, json);
   await rename(tmp, out);
   return records.length;
 }
@@ -206,7 +279,7 @@ function pretty(text: string) {
 
 const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${Math.round(n)} ms`);
 
-const KIND_LABEL: Record<EventKind, string> = { http: "HTTP", grpc: "gRPC", stub: "stub", "grpc-stub": "gRPC stub" };
+const KIND_LABEL: Record<EventKind, string> = { http: "HTTP", grpc: "gRPC", stub: "stub", "grpc-stub": "gRPC stub", log: "log", mail: "mail", sql: "SQL" };
 
 function bodyBlock(title: string, part: { headers?: Record<string, string>; body?: string } | undefined) {
   if (!part) return "";
@@ -220,7 +293,7 @@ function eventRow(e: ReportEvent, total: number) {
   const width = total > 0 ? Math.max(0.6, Math.min(100 - left, (e.duration / total) * 100)) : 0.6;
   const mark = e.ok ? "✓" : "✗";
   return `<details class="event ${e.ok ? "ok" : "bad"}"><summary>
-<span class="kind ${e.kind}">${KIND_LABEL[e.kind]}</span><span class="target">${esc(e.target)}</span><span class="title">${esc(e.title)}</span><span class="outcome"><span aria-hidden="true">${mark}</span> ${esc(e.outcome)}</span><span class="time">+${ms(e.at)} · ${ms(e.duration)}</span>
+<span class="kind ${e.kind}">${KIND_LABEL[e.kind]}</span><span class="target">${esc(e.target)}</span><span class="title">${esc(e.title)}</span><span class="outcome">${e.outcome ? `<span aria-hidden="true">${mark}</span> ${esc(e.outcome)}` : ""}</span><span class="time">+${ms(e.at)} · ${ms(e.duration)}</span>
 <span class="bar" aria-hidden="true"><i style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%"></i></span></summary>
 ${(e.notes ?? []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}<div class="parts">${bodyBlock("Request", e.request)}${bodyBlock("Response", e.response)}</div></details>`;
 }
@@ -228,7 +301,7 @@ ${(e.notes ?? []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}<div clas
 function changesBlock(db: Changes) {
   const tables = Object.entries(db).filter(([, c]) => c.inserted.length || c.updated.length || c.deleted.length);
   if (tables.length === 0) return "";
-  const rows = (label: string, list: unknown[]) => (list.length ? `<h6>${label} (${list.length})</h6><pre>${esc(JSON.stringify(list, null, 2))}</pre>` : "");
+  const rows = (label: string, list: unknown[]) => (list.length ? `<h6>${label} (${list.length})</h6><pre>${esc(clip(JSON.stringify(list, null, 2), 20_000))}</pre>` : "");
   return `<section><h4>Database changes</h4>${tables
     .map(([table, c]) => `<details class="table"><summary><code>${esc(table)}</code> <span class="muted">+${c.inserted.length} ~${c.updated.length} −${c.deleted.length}</span></summary>${rows("inserted", c.inserted)}${rows(
       "updated",
@@ -237,15 +310,31 @@ function changesBlock(db: Changes) {
     .join("")}</section>`;
 }
 
+function stepsBlock(r: ScenarioRecord, events: ReportEvent[], total: number) {
+  if (!r.steps?.length) return "";
+  return `<section><h4>Steps</h4>${r.steps.map((step) => {
+    const location = step.line === undefined ? "" : `${r.file}:${step.line}`;
+    const calls = events.filter((event) => event.at >= step.at && event.at <= step.end);
+    return `<details class="table step"${step.error ? " open" : ""}><summary><code>${esc(step.title)}</code>
+<span class="muted">${esc(location)} +${ms(step.at)} · ${ms(step.end - step.at)}</span></summary>
+${step.error ? `<pre class="error">${esc(step.error)}</pre>` : ""}
+${step.contract?.length ? `<p class="note">Contract mismatches</p><pre class="error">${esc(step.contract.join("\n"))}</pre>` : ""}
+${calls.map((e) => eventRow(e, total)).join("")}${step.db ? changesBlock(step.db) : ""}</details>`;
+  }).join("")}</section>`;
+}
+
 function scenarioBlock(r: ScenarioRecord, index: number) {
   const failed = r.status === "failed";
-  const total = Math.max(r.durationMs, ...r.events.map((e) => e.at + e.duration), 1);
+  const mark = { passed: "✓", failed: "✗", flaky: "↻", skipped: "–" }[r.status];
+  const events = [...r.events, ...(r.activity ?? [])].sort((a, b) => a.at - b.at);
+  const total = events.reduce((max, e) => Math.max(max, e.at + e.duration), Math.max(r.durationMs, 1));
   const tables = Object.values(r.db).filter((c) => c.inserted.length || c.updated.length || c.deleted.length).length;
   const counts = [`${r.events.length} call${r.events.length === 1 ? "" : "s"}`, ...(tables ? [`${tables} table${tables === 1 ? "" : "s"} changed`] : []), ...(r.mail.length ? [`${r.mail.length} mail`] : [])];
-  return `<details class="scenario ${failed ? "failed" : "passed"}" id="s${index}" data-status="${r.status}" data-text="${esc(`${r.file} ${r.name}`.toLowerCase())}"${failed ? " open" : ""}>
-<summary><span class="status"><span aria-hidden="true">${failed ? "✗" : "✓"}</span> ${failed ? "failed" : "passed"}</span><span class="name">${esc(r.name)}</span><span class="meta">${esc(counts.join(" · "))} · ${ms(r.durationMs)}</span></summary>
+  return `<details class="scenario ${r.status}" id="s${index}" data-status="${r.status}" data-text="${esc(`${r.file} ${r.name} ${r.tags?.join(" ") ?? ""}`.toLowerCase())}"${failed ? " open" : ""}>
+<summary><span class="status"><span aria-hidden="true">${mark}</span> ${r.status}</span><span class="name">${esc(r.name)}</span><span class="meta">${esc([...(r.tags ?? []), ...counts].join(" · "))} · ${ms(r.durationMs)}</span></summary>
 <div class="body">${failed && r.error ? `<pre class="error">${esc(r.error)}</pre>` : ""}
-<section><h4>Timeline</h4>${r.events.length ? r.events.map((e) => eventRow(e, total)).join("") : '<p class="muted">The scenario made no calls to the app or to a stub.</p>'}</section>
+<section><h4>Timeline</h4>${events.length ? events.map((e) => eventRow(e, total)).join("") : '<p class="muted">The scenario recorded no activity.</p>'}</section>
+${stepsBlock(r, events, total)}
 ${changesBlock(r.db)}
 ${r.mail.length ? `<section><h4>Mail</h4>${r.mail.map((m) => `<details class="table"><summary>${esc(m.subject)} <span class="muted">to ${esc(m.to.join(", "))}</span></summary><pre>${esc(m.text)}</pre></details>`).join("")}</section>` : ""}
 ${r.appOutput ? `<section><details><summary><h4 class="inline">App output</h4></summary><pre>${esc(r.appOutput)}</pre></details></section>` : ""}
@@ -271,8 +360,8 @@ details.event{border:1px solid var(--line);border-radius:6px;margin-bottom:4px;b
 .kind{font-size:11px;padding:1px 6px;border-radius:10px;border:1px solid var(--line);text-align:center}.kind.http,.kind.grpc{color:var(--accent)}.target{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.title{font-family:ui-monospace,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ok .outcome{color:var(--ok)}.bad .outcome{color:var(--bad)}.time{color:var(--muted);font-size:12px;white-space:nowrap}
 .bar{grid-column:1/-1;display:block;height:3px;background:var(--line);border-radius:2px;position:relative}.bar i{position:absolute;top:0;bottom:0;background:var(--bar);border-radius:2px}.bad .bar i{background:var(--bad)}
-.parts{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:4px 10px 10px}.note{margin:4px 10px;color:var(--bad);font-size:12px}details.table{margin:4px 0}details.table>summary{cursor:pointer;padding:2px 0}
-@media(max-width:700px){details.event>summary{grid-template-columns:1fr auto}.kind,.target{display:none}.parts{grid-template-columns:1fr}}
+.parts{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:4px 10px 10px}.note{margin:4px 10px;color:var(--bad);font-size:12px}details.table{margin:4px 0}details.table>summary{cursor:pointer;padding:2px 0}.step{border-bottom:1px solid var(--line);padding:4px 0 8px}.step>summary span{margin-left:8px}
+@media(max-width:700px){details.event>summary{grid-template-columns:1fr auto}.kind,.target{display:none}.parts{grid-template-columns:1fr}.toolbar{flex-wrap:wrap}.toolbar input{flex-basis:100%}}
 .empty{padding:24px;text-align:center;color:var(--muted)}[hidden]{display:none!important}
 `;
 
@@ -287,8 +376,11 @@ for(const b of buttons)b.addEventListener("click",()=>{mode=b.dataset.filter;for
 `;
 
 /** The page: a summary, a filter, and every scenario with its timeline. Works without JavaScript, which only adds the filter. */
-export function renderReport(records: readonly ScenarioRecord[], version: string, now: Date): string {
+export function renderReport(records: readonly ScenarioRecord[], version: string, now: Date, coverage?: ReportCoverage, failedRun = false): string {
   const failed = records.filter((r) => r.status === "failed").length;
+  const passed = records.filter((r) => r.status === "passed").length;
+  const flaky = records.filter((r) => r.status === "flaky").length;
+  const skipped = records.filter((r) => r.status === "skipped").length;
   const total = records.reduce((n, r) => n + r.durationMs, 0);
   const files = new Map<string, ScenarioRecord[]>();
   for (const r of records) files.set(r.file, [...(files.get(r.file) ?? []), r]);
@@ -300,12 +392,14 @@ export function renderReport(records: readonly ScenarioRecord[], version: string
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${hash}'">
-<title>slicetest report: ${failed ? `${failed} failed` : "all passed"}</title><style>${STYLE}</style></head>
+<title>slicetest report: ${failed ? `${failed} failed` : failedRun ? "run failed" : "all passed"}</title><style>${STYLE}</style></head>
 <body><main>
 <h1>slicetest report</h1>
 <p class="muted">Generated ${esc(now.toISOString())} by slicetest ${esc(version)}. Secrets are hidden by the run's <code>redact</code> settings.</p>
-<div class="summary"><div class="stat"><b>${records.length}</b><br>scenarios</div><div class="stat"><b style="color:var(--ok)">${records.length - failed}</b><br>passed</div><div class="stat"><b${failed ? ' style="color:var(--bad)"' : ""}>${failed}</b><br>failed</div><div class="stat"><b>${ms(total)}</b><br>in scenarios</div></div>
-<div class="toolbar"><input id="q" type="search" placeholder="Filter by scenario or file" aria-label="Filter scenarios"><button data-filter="all" aria-pressed="true">All</button><button data-filter="failed" aria-pressed="false">Failed</button><button data-filter="passed" aria-pressed="false">Passed</button></div>
+${failedRun && !failed ? '<p class="note" role="status">The run failed outside the scenarios. See the CLI output for details.</p>' : ""}
+<div class="summary"><div class="stat"><b>${records.length}</b><br>scenarios</div><div class="stat"><b style="color:var(--ok)">${passed}</b><br>passed</div><div class="stat"><b${failed ? ' style="color:var(--bad)"' : ""}>${failed}</b><br>failed</div><div class="stat"><b>${flaky}</b><br>flaky</div><div class="stat"><b>${skipped}</b><br>skipped</div><div class="stat"><b>${ms(total)}</b><br>in scenarios</div></div>
+<div class="toolbar"><input id="q" type="search" placeholder="Filter by scenario, file or tag" aria-label="Filter scenarios"><button data-filter="all" aria-pressed="true">All</button><button data-filter="failed" aria-pressed="false">Failed</button><button data-filter="passed" aria-pressed="false">Passed</button><button data-filter="flaky" aria-pressed="false">Flaky</button><button data-filter="skipped" aria-pressed="false">Skipped</button></div>
+${coverage ? `<section><h2>OpenAPI coverage · ${coverage.covered}/${coverage.total} (${coverage.percent}%)</h2><pre>${esc(coverage.table)}</pre></section>` : ""}
 ${records.length ? sections : '<p class="empty">No scenario has run.</p>'}
 <p id="none" class="empty" hidden>No scenario matches.</p>
 </main><script>${SCRIPT}</script></body></html>

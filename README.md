@@ -121,7 +121,7 @@ npm i -D mysql2 @testcontainers/mysql   # the second is only needed without db.u
 
 `mysql2` 3.26 and later won't fetch the server's RSA key over plain TCP unless told to (see the [mysql2 advisory](https://github.com/sidorares/node-mysql2/security/advisories/GHSA-cc6q-ch5m-cffx)). slicetest allows it only for a `db.url` on this machine (`localhost`, `127.x.x.x`, `::1`), which is where the container it starts answers. For a MySQL server elsewhere, connect over TLS or add `?allowPublicKeyRetrieval=true` to `db.url` yourself; a URL that already sets `ssl`, `allowPublicKeyRetrieval` or `serverPublicKey` is left as it is.
 
-**MariaDB** answers the same protocol, and slicetest runs the MySQL scenarios against it through `db.url` (`mysql://root:pw@127.0.0.1:3306`, with `db.engine: mysql`); CI runs them on MariaDB 10.11 and 11.4. Through a container, `db.image: mariadb:11.4` starts the image with the same `MYSQL_*` variables the MySQL image reads; that route isn't covered by CI, so run `slicetest doctor` first. The driver tells the two apart by the version the server reports.
+**MariaDB** answers the same protocol, and slicetest runs the MySQL scenarios against it through `db.url` (`mysql://root:pw@127.0.0.1:3306`, with `db.engine: mysql`); CI runs the fixture and reset tests on MariaDB 10.11 and 11.4, as well as MySQL 8.0 and 8.4. Through a container, `db.image: mariadb:11.4` starts the image with the same `MYSQL_*` variables the MySQL image reads; that route isn't covered by CI, so run `slicetest doctor` first. The driver tells the two apart by the version the server reports.
 
 Everything works the same: `mysql:9.7` in a container, a migrated template cloned per worker (tables, foreign keys, views and triggers; stored routines are not copied), a `TRUNCATE` reset that only touches tables that were written to, and `db.*` helpers whose rows look like Postgres's (`BOOLEAN` as `true`/`false`, `BIGINT` ids as numbers, `DATETIME` in UTC). Only the SQL you write yourself differs: `?` placeholders in `db.query` and YAML `sql` steps. `db.schemas` defaults to the database in the URL. `SLICETEST_DATABASE_URL` is only used by projects on the same engine as its scheme, so a CI job can provide one Postgres server while a MySQL project starts its own container.
 
@@ -142,7 +142,7 @@ slicetest({
 });
 ```
 
-The URL names the database in its query, as Go's go-mssqldb and Atlas read it: `sqlserver://sa:password@127.0.0.1:1433?database=app` (no database means `master`; `?encrypt=true` turns TLS on, which slicetest's own connection leaves off). Most apps take another form: `{{db.adoNet}}` is `Server=host,port;Database=…;User Id=…;Password=…;TrustServerCertificate=True` for .NET and the `mssql` package, and `{{db.jdbcUrl}}` is `jdbc:sqlserver://host:port;databaseName=…;trustServerCertificate=true` with `{{db.user}}` / `{{db.password}}` for Spring. A `db.url` must be a login that can create, back up and restore databases (`sysadmin`, or `dbcreator` with backup rights).
+The URL names the database in its query, as Go's go-mssqldb and Atlas read it: `sqlserver://sa:password@127.0.0.1:1433?database=app` (no database means `master`; `?encrypt=true` turns TLS on, which slicetest's own connection leaves off). Most apps take another form: `{{db.adoNet}}` is `Server=host,port;Database=…;User Id=…;Password=…;TrustServerCertificate=True` for .NET and the `mssql` package, and `{{db.jdbcUrl}}` is `jdbc:sqlserver://host:port;databaseName=…;trustServerCertificate=true` with `{{db.user}}` / `{{db.password}}` for Spring. A `db.url` must be a login that can create, back up and restore databases (`sysadmin`, or `dbcreator` with backup rights). Windows CI runs the SQL Server fixture and driver tests against a local SQL Server 2022 Express instance through this URL. See the [Oracle compatibility assessment](docs/oracle-assessment.md) for the decision on Oracle.
 
 What differs from Postgres, and why:
 
@@ -872,16 +872,20 @@ sequenceDiagram
 - **Living documentation.** `npx slicetest --diagrams docs/flows` (or `SLICETEST_DIAGRAMS=docs/flows` with Vitest) writes one Markdown page per scenario file, with a diagram for each scenario. Commit them, and a pull request that changes how the app talks to the outside world shows it as a diagram diff.
 - **Failures on GitHub Actions.** A failing scenario's diagram goes to the job summary, collapsed under its name, next to the error.
 
-### HTML report of a run: `--report`
+### HTML report of a run: `--trace` and `--report`
 
-`npx slicetest --report out/report` (or `SLICETEST_REPORT=out/report` with Vitest) writes `out/report/index.html` when the run ends: one self-contained file you can open from disk, attach to a CI run or send to a colleague.
+`npx slicetest --report out/report` (or `SLICETEST_REPORT=out/report` with Vitest) writes `out/report/index.html` when the run ends: one self-contained file you can open from disk, attach to a CI run or send to a colleague. `npx slicetest --trace on` writes to `slicetest-report/`. Use `--trace retain-on-failure` for CI, and `npx slicetest show-report [directory]` to open a saved run.
 
 - **Every scenario, in order.** Failed ones are open, with the failure's message, and the filter at the top narrows the list by name, file or status. Each scenario shows its requests to the app and the calls the app made to stubs (and gRPC), laid out on one time line, so a stub call sits inside the request that caused it. Open a call for its headers and bodies.
+- **Step details.** Open a YAML step to see its source line, calls, SQL, mail, logs and database changes within the step. TypeScript records the same details per HTTP or gRPC call. Overlapping calls share a window, and background work can arrive outside the step that started it. SQL requires `db.queries`.
 - **What it changed.** The tables and rows the scenario inserted, updated and deleted, the mail the app sent, the app's output, and for a failure the same text slicetest prints under it.
 - **Secrets stay hidden.** Everything in it has been through the run's [`redact`](#secrets-in-output-redact) settings, the same as the failure output. `docs/guarantees.md` lists what redaction can't hide; treat the page like a CI log.
+- **Run results.** Filter by scenario, file or tag. The summary shows failures, skipped tests, tests that passed on retry, and OpenAPI coverage when configured. `trace.json` contains the report with `schemaVersion: 1`.
 - **Nothing is fetched, nothing runs from the data.** The page has no external resources, text from the app is escaped, and a content security policy allows only the page's own script (which only adds the filter). Without JavaScript the page is still readable.
 
-The directory is emptied of the earlier run's records when a run starts, so the page holds that run's scenarios. A run that covers part of the suite (a file, `--name`, `--tag`, `--failed`) reports only what ran. Bodies over 20,000 characters are cut, and the cut says how much is missing.
+The directory is emptied of the earlier run's records when a run starts, so the page holds that run's scenarios. A run that covers part of the suite (a file, `--name`, `--tag`, `--failed`) reports only what ran. The report keeps the first 250 steps per scenario and the latest 500 activity entries. Displayed request and response bodies and DB sections are capped at 20,000 characters, and displayed log, mail and SQL events at 2,000 characters. Step errors are capped at 5,000 characters, application output at 40,000 and failure diagnostics at 60,000. The trace takes an extra pair of database snapshots for each recorded step when a database is enabled.
+
+![A failed login step with masked app output and the database changes](docs/images/trace-report.webp)
 
 ### Scenarios
 
@@ -1354,7 +1358,7 @@ node dist/cli.js --config examples/slicetest.python.config.yaml   # the YAML sce
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains; name the ones you have: `npm run test:stacks -- django-stock go`)
 ```
 
-Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow).
+Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow, with scheduled regression checks on Linux and Windows).
 
 ## Using a coding agent
 

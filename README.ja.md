@@ -149,7 +149,7 @@ redact:
 - **`npx slicetest gen`**: OpenAPI 仕様に書かれた応答ごとのシナリオの雛形。
 - **メール・認証・Webhook**: アプリが送る SMTP をプロセス内で受信、任意のクレームでトークンを発行する OpenID 発行者、各社の署名付き Webhook。
 - **Postgres / MySQL / SQL Server / SQLite** で同じシナリオと同じヘルパー。SQL Server は `db: { engine: "mssql" }` と `npm i -D mssql @testcontainers/mssqlserver` で使えます。コンテナを起動するには、[Microsoft SQL Server の EULA](https://go.microsoft.com/fwlink/?linkid=857698) を読んだうえで `acceptEula: true` を書いてください（slicetest が代わりに同意することはありません。`db.url` を使う場合は不要）。SQL を書くときのプレースホルダは `@p1`、`@p2`… です。テンプレートの複製方法やリセットの違いは英語版 README の [SQL Server](README.md#sql-server) を見てください。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。
-- **HTML レポート**: `npx slicetest --report out/report`（Vitest では `SLICETEST_REPORT`）で、実行の終わりに `out/report/index.html` を 1 ファイルで書き出します。各シナリオのアプリとスタブへの呼び出しを時系列に並べ、本文、変更された行、失敗時のメッセージと出力まで見返せます。内容は `redact` を通った後のもので、外部のリソースは読み込みません。
+- **HTML レポート**: `npx slicetest --report out/report`（Vitest では `SLICETEST_REPORT`）で、実行の終わりに `out/report/index.html` を 1 ファイルで書き出します。各シナリオのアプリとスタブへの呼び出しを時系列に並べ、本文、変更された行、失敗時のメッセージと出力まで見返せます。YAMLの各手順からソース行、DB差分、SQL、メール、ログを確認できます。`--trace retain-on-failure` は失敗した実行だけを保持し、`slicetest show-report` で開けます。内容は `redact` を通り、外部リソースを読み込みません。[スクリーンショットと詳細](README.md#html-report-of-a-run---trace-and---report)
 - **GitHub Actions**: 失敗した YAML の手順を PR の該当行に注釈し、ジョブサマリーに失敗の一覧と OpenAPI カバレッジを出します。設定は不要です。
 
 `openapi.minCoverage` と `grpc.minCoverage` は全件実行に適用されます。対象の呼び出しがゼロなら 0% として扱い、丸め前の割合で判定します。正の閾値を指定した全件実行で仕様を取得できないなど、カバレッジを計算できない場合も失敗します。
@@ -206,7 +206,7 @@ JSON で設定するクライアントでは `{ "mcpServers": { "slicetest": { "
 | Node.js | Linux で 22.22.0、24.7.0、26.0.0。利用時は対象メジャーの最新パッチを推奨。 |
 | Vitest | Linux で 4.1.12、5.0.3、最新の 5.x。Vitest 4 で TypeScript のマッチャーを使う場合は `skipLibCheck: true` が必要。 |
 | macOS・Windows | Node 24.x とロックファイルの Vitest でユニットテストとビルド済みパッケージ・CLI を検証。PostgreSQL はローカル起動。macOS は Homebrew の PostgreSQL 19、Windows はランナーに付属する版を使用。 |
-| Linux の DB | Docker の PostgreSQL 19、MySQL 9.7（ロックファイルの `mysql2` を使用）、SQL Server 2025（ロックファイルの `mssql` を使用）、Node 組み込みの SQLite。ソースのテストは `db.url` 経由で PostgreSQL 15・16・17・18 に、MySQL のシナリオは MariaDB 10.11・11.4 に、SQL Server のシナリオは SQL Server 2022・2025 に対しても実行します。MariaDB をイメージから起動する経路は CI の対象外です。 |
+| Linux の DB | Docker の PostgreSQL 19、MySQL 9.7（ロックファイルの `mysql2` を使用）、SQL Server 2025（ロックファイルの `mssql` を使用）、Node 組み込みの SQLite。ソースのテストは `db.url` 経由で PostgreSQL 14・15・16・17・18 に、MySQL のシナリオは MySQL 8.0・8.4 と MariaDB 10.11・11.4 に、SQL Server のシナリオは SQL Server 2022・2025 に対しても実行します。Windowsでは SQL Server 2022 Express への `db.url` 接続もCIで検証します。MariaDB をイメージから起動する経路は CI の対象外です。 |
 
 週次 CI では最新の安定版 Node.js と最新の npm 依存関係を組み合わせて検証します。定期実行が失敗すると、同じ障害を追跡する Issue が開いていない場合に新規 Issue を作成します。対応方針と組み合わせの詳細は[英語版の互換性表](README.md#compatibility-and-releases)を参照してください。
 

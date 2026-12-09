@@ -9,6 +9,8 @@ import type { AddressInfo } from "node:net";
  * receipts) without a real mail server. Apps in any language reach it at
  * `{{mail.host}}:{{mail.port}}` with no TLS; any credentials are accepted.
  */
+import { timeline } from "../reporting/timeline.js";
+
 export interface Mail {
   from: string;
   /** Envelope recipients (RCPT TO), which include Cc and Bcc. */
@@ -116,6 +118,7 @@ export class Mailbox {
   }
 
   #receive(mail: Mail) {
+    timeline.set(mail, { start: performance.now() });
     this.#messages.push(mail);
     for (const w of [...this.#waiters]) w();
   }

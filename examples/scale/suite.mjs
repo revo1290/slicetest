@@ -9,6 +9,7 @@ import path from "node:path";
 const here = import.meta.dirname;
 const repo = path.resolve(here, "../..");
 const dist = path.resolve(process.env.DIST ?? path.join(repo, "dist"));
+const resultsDir = path.resolve(process.env.SLICETEST_SCALE_RESULTS ?? path.join(here, "results"));
 const TABLES = (process.env.TABLES ?? "10,100,500").split(",").map(Number);
 const SCENARIOS = (process.env.SCENARIOS ?? "1,200").split(",").map(Number);
 const WORKERS = (process.env.WORKERS ?? "1,4").split(",").map(Number);
@@ -81,7 +82,7 @@ function run(dir, extra = []) {
   const start = process.hrtime.bigint();
   const r = spawnSync(process.execPath, [path.join(dist, "cli.js"), "--config", path.join(dir, "slicetest.config.yaml"), "--reporter", "dot", ...extra], { cwd: dir, encoding: "utf8", env: { ...process.env, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0" } });
   const ms = Number(process.hrtime.bigint() - start) / 1e6;
-  const out = `${r.stdout}${r.stderr}`;
+  const out = `${r.stdout ?? ""}${r.stderr ?? ""}${r.error?.message ?? ""}`;
   const passed = Number(/(\d+) passed/.exec(out.match(/Tests\s+[^\n]*/)?.[0] ?? "")?.[1] ?? 0);
   return { ms: Math.round(ms), status: r.status, passed, tail: r.status === 0 ? undefined : out.slice(-2000) };
 }
@@ -130,15 +131,24 @@ if (SHUFFLED > 0) {
   const dir = project(tables, scenarios, workers);
   const runs = [];
   for (let i = 0; i < SHUFFLED; i++) {
-    const r = run(dir, ["--shuffle"]);
-    runs.push({ ms: r.ms, status: r.status, passed: r.passed, ...(r.tail ? { tail: r.tail } : {}) });
+    const seed = i + 1;
+    const r = run(dir, ["--shuffle", "--seed", String(seed)]);
+    runs.push({ seed, ...r });
     console.log(`shuffled run ${i + 1}/${SHUFFLED}: exit ${r.status}, ${r.passed}/${scenarios} passed, ${r.ms} ms`);
   }
-  results.shuffled = { tables, scenarios, workers, runs: runs.length, failedRuns: runs.filter((r) => r.status !== 0).length, details: runs };
+  results.shuffled = { tables, scenarios, workers, runs: runs.length, failedRuns: runs.filter((r) => r.status !== 0 || r.passed !== scenarios).length, details: runs };
 }
 
 rmSync(work, { recursive: true, force: true });
-mkdirSync(path.join(here, "results"), { recursive: true });
-const file = path.join(here, "results", `${results.environment.date.slice(0, 10)}-suite${process.env.LABEL ? `-${process.env.LABEL}` : ""}.json`);
+mkdirSync(resultsDir, { recursive: true });
+const file = path.join(resultsDir, `${results.environment.date.slice(0, 10)}-suite${process.env.LABEL ? `-${process.env.LABEL}` : ""}.json`);
 writeFileSync(file, `${JSON.stringify(results, null, 2)}\n`);
 console.log(`wrote ${path.relative(process.cwd(), file)}`);
+
+if (process.env.SLICETEST_SCALE_CHECK === "1") {
+  const failed = results.runs.filter((r) => "status" in r && (r.status !== 0 || r.passed !== r.scenarios));
+  if (failed.length || results.shuffled?.failedRuns) {
+    console.error(`${failed.length} measured run(s) and ${results.shuffled?.failedRuns ?? 0} shuffled run(s) failed`);
+    process.exitCode = 1;
+  }
+}

@@ -28,7 +28,7 @@ const workflow = (file: string) => parse(read(`.github/workflows/${file}`)) as W
 const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
 
 test("the expected workflows exist", () => {
-  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "release.yml", "scorecard.yml"]);
+  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "performance.yml", "release.yml", "scorecard.yml"]);
 });
 
 describe.each(workflowFiles)("%s", (file) => {
@@ -82,7 +82,7 @@ describe("compatibility", () => {
       strategy: { matrix: { postgres: string[] } };
       services: Record<string, { image: string; env: Record<string, string> }>;
     };
-    expect(postgres.strategy.matrix.postgres).toEqual(["15", "16", "17", "18"]);
+    expect(postgres.strategy.matrix.postgres).toEqual(["14", "15", "16", "17", "18"]);
     expect(postgres.services.postgres!.image).toBe("postgres:${{ matrix.postgres }}-alpine");
     expect(postgres.env?.SLICETEST_DATABASE_URL).toBe(`postgres://postgres:${postgres.services.postgres!.env.POSTGRES_PASSWORD}@127.0.0.1:5432/postgres`);
     expect(runs(postgres)).toContain("npm run test:source");
@@ -324,4 +324,27 @@ test("README shows the CodeQL and Scorecard badges", () => {
   const readme = read("README.md");
   expect(readme).toContain("https://github.com/revo1290/slicetest/actions/workflows/codeql.yml/badge.svg");
   expect(readme).toContain("https://api.scorecard.dev/projects/github.com/revo1290/slicetest/badge");
+});
+
+test("CI exercises older MySQL releases and the SQL Server fixture on Windows", () => {
+  const { mysql, "sqlserver-windows": sqlserver } = workflow("ci.yml").jobs;
+  expect(mysql!.strategy?.matrix).toMatchObject({ mysql: ["8.0", "8.4"] });
+  expect(runs(mysql!)).toContain("npx vitest run --project mysql");
+  expect(sqlserver!["runs-on"]).toBe("windows-latest");
+  expect(runs(sqlserver!)).toContain("npx vitest run --project mssql");
+  expect(runs(sqlserver!)).toContain("test/integration/mssql-driver.test.ts");
+});
+
+test("scheduled scale checks measure a real PostgreSQL server on Linux and Windows and retain the results", () => {
+  const perf = workflow("performance.yml");
+  const job = perf.jobs.scale!;
+  expect(perf.on.schedule).toHaveLength(1);
+  expect(job.strategy?.matrix?.include).toEqual([
+    { os: "ubuntu-latest", server: "container", engine: "postgres-container" },
+    { os: "windows-latest", server: "local", engine: "postgres-local" },
+  ]);
+  expect(job.env?.SLICETEST_SCALE_CHECK).toBe("1");
+  expect(runs(job)).toContain("node examples/scale/reset.mjs");
+  expect(runs(job)).toContain("node examples/scale/suite.mjs");
+  expect(job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"))?.with?.path).toBe(".scale-results/*.json");
 });

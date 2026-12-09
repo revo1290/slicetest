@@ -7,6 +7,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { ResolvedProcess } from "../config/config.js";
 import { onProcessExit } from "./exit.js";
 import { reaper } from "./reaper.js";
+import { processLogs, type LogLine } from "../reporting/timeline.js";
 import { sleep } from "../util/sleep.js";
 
 type ProcessOptions = ResolvedProcess;
@@ -22,7 +23,7 @@ type Exit = { code: number | null; signal: NodeJS.Signals | null; error?: Error 
 /** The app under test (or one of its `services`), running as a real child process. */
 export class App {
   #child: ChildProcess;
-  #log: string[] = [];
+  #log: LogLine[] = [];
   /** Lines ever received, so callers can ask for output since a point in time. */
   #lineCount = 0;
   #exit?: Exit;
@@ -43,6 +44,7 @@ export class App {
     readonly label: string,
   ) {
     this.#child = child;
+    processLogs.set(this, this.#log);
     this.url = `http://127.0.0.1:${port}`;
     for (const stream of [child.stdout!, child.stderr!]) {
       // Keep partial lines (and split multi-byte characters) until the rest arrives.
@@ -50,7 +52,7 @@ export class App {
       let partial = "";
       const push = (line: string) => {
         if (!line) return;
-        this.#log.push(line);
+        this.#log.push({ at: performance.now(), text: line });
         this.#lineCount++;
         if (this.#log.length > LOG_LINES) this.#log.shift();
         for (const listener of this.#listeners) listener(line);
@@ -151,9 +153,8 @@ export class App {
 
   /** The app's recent output (last 200 lines), or only what it printed after `since` (a value from `mark()`). */
   logs(since?: number) {
-    if (since === undefined) return this.#log.join("\n");
-    const n = Math.min(this.#lineCount - since, this.#log.length);
-    return n > 0 ? this.#log.slice(-n).join("\n") : "";
+    const n = since === undefined ? this.#log.length : Math.min(this.#lineCount - since, this.#log.length);
+    return n > 0 ? this.#log.slice(-n).map((line) => line.text).join("\n") : "";
   }
 
   mark() {
@@ -184,8 +185,8 @@ export class App {
     const { ms, note } = waitBudget(timeout);
     const re = typeof pattern === "string" ? new RegExp(escapeRegExp(pattern)) : new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""));
     const n = Math.min(this.#lineCount - this.#scenarioMark, this.#log.length);
-    const seen = n > 0 ? this.#log.slice(-n).find((l) => re.test(l)) : undefined;
-    if (seen !== undefined) return seen;
+    const seen = n > 0 ? this.#log.slice(-n).find((l) => re.test(l.text)) : undefined;
+    if (seen !== undefined) return seen.text;
     return new Promise((resolve, reject) => {
       const done = (fn: () => void) => {
         clearTimeout(timer);
@@ -249,7 +250,7 @@ export class App {
     if ("log" in ready) {
       // Drop g/y so test() doesn't keep state between lines.
       const pattern = new RegExp(ready.log, ready.flags.replace(/[gy]/g, ""));
-      logSeen = this.#log.some((l) => pattern.test(l));
+      logSeen = this.#log.some((l) => pattern.test(l.text));
       onLine = (line) => (logSeen ||= pattern.test(line));
       this.#listeners.add(onLine);
     }
