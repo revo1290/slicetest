@@ -1,0 +1,44 @@
+name: Oracle Free startup assessment
+
+on:
+  push:
+    branches: ['codex/oracle-startup-probe']
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Time database readiness on two pinned images
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -sm
+          docker version --format '{{.Server.Version}}'
+          echo '| Image | Cold pull | New container to ready |' >> "$GITHUB_STEP_SUMMARY"
+          echo '| --- | ---: | ---: |' >> "$GITHUB_STEP_SUMMARY"
+          for variant in slim slim-faststart; do
+            case "$variant" in
+              slim) digest=1f27bbaa38e7410090fd75e8a09215c64b1af7bba055e6b462cf31c6be4ee0a8 ;;
+              slim-faststart) digest=68da94daa0243ff60bb8d595f3152bf8c8c228a95579680196f55c6482137e65 ;;
+            esac
+            image="gvenzl/oracle-free@sha256:$digest"
+            SECONDS=0
+            docker pull "$image"
+            pull=$SECONDS
+            SECONDS=0
+            id=$(docker run -d --name oracle-assessment -e ORACLE_RANDOM_PASSWORD=yes "$image")
+            trap 'docker rm -f oracle-assessment >/dev/null 2>&1 || true' EXIT
+            while ! docker exec "$id" healthcheck.sh >/dev/null 2>&1; do
+              if (( SECONDS > 240 )); then echo "Database did not become ready within 240 seconds"; exit 1; fi
+              sleep 2
+            done
+            ready=$SECONDS
+            docker rm -f "$id" >/dev/null
+            printf '23.26.4-%s: pull=%ss, readiness=%ss\n' "$variant" "$pull" "$ready"
+            printf '| 23.26.4-%s | %s s | %s s |\n' "$variant" "$pull" "$ready" >> "$GITHUB_STEP_SUMMARY"
+            docker image rm "$image" >/dev/null
+          done
