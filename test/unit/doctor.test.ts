@@ -102,6 +102,20 @@ test("SQL Server: the driver and container packages, and a license the config ha
   expect(accepted.map((c) => c.label)).toEqual(expect.arrayContaining(["mssql installed", "@testcontainers/mssqlserver installed"]));
 });
 
+test("a SLICETEST_DATABASE_URL for another engine is left to the projects on it, as the run does", async () => {
+  const pg = "postgres://postgres:secret@db:5432/postgres";
+  vi.stubEnv("SLICETEST_DATABASE_URL", pg);
+  let tried = "";
+  const checks = await doctor(await project("app: { command: ./run.sh }\ndb: { engine: mssql, migrate: { sql: schema.sql } }\n", { "schema.sql": "" }), {
+    ...healthy,
+    database: async (_, url) => {
+      tried = url;
+    },
+  }, { SLICETEST_DATABASE_URL: pg });
+  expect(tried).toBe("");
+  expect(summary(checks)).toEqual(expect.arrayContaining(["fail SQL Server license not accepted", "ok @testcontainers/mssqlserver installed"]));
+});
+
 test("an invalid config stops there, with the validation message", async () => {
   const checks = await doctor(await project("app: {}\n"), healthy);
   expect(checks.at(-1)).toMatchObject({ status: "fail", detail: expect.stringContaining("app.command is required") });
