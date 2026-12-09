@@ -456,6 +456,39 @@ test("SQL Server from compose, EF Core or Spring's mssql-jdbc, and its license o
   expect(springGradle.config.db).toMatchObject({ engine: "mssql" });
 });
 
+test("SQL Server for Laravel, SQLAlchemy and Django: each framework's own connection, never Postgres's", async () => {
+  const mssqlCompose = { "compose.yaml": "services:\n  db:\n    image: mcr.microsoft.com/mssql/server:2022-latest\n" };
+  const laravel = await detect(
+    await project({ "composer.json": JSON.stringify({ require: { "laravel/framework": "^12.0" } }), artisan: "", ".env.example": "DB_CONNECTION=sqlsrv\n", "database/migrations/1.php": "" }),
+  );
+  const sqlsrv = { DB_CONNECTION: "sqlsrv", DB_HOST: "{{db.host}}", DB_PORT: "{{db.port}}", DB_DATABASE: "{{db.name}}", DB_USERNAME: "{{db.user}}", DB_PASSWORD: "{{db.password}}", DB_TRUST_SERVER_CERTIFICATE: "true" };
+  expect(laravel.config).toMatchObject({ db: { engine: "mssql", migrate: { env: sqlsrv } }, app: { env: sqlsrv } });
+  expect(laravel.notes.join("\n")).toMatch(/pdo_sqlsrv.*trust_server_certificate/s);
+  const sail = await detect(await project({ "composer.json": JSON.stringify({ require: { "laravel/framework": "^12.0" } }), artisan: "", ".env.example": "DB_CONNECTION=pgsql\n", ...mssqlCompose }));
+  expect(sail.config.app.env).toMatchObject({ DB_CONNECTION: "sqlsrv" });
+
+  const odbc = "?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes";
+  const pymssql = await detect(await project({ "requirements.txt": "fastapi\nsqlalchemy\npymssql\nalembic\n", "alembic.ini": "[alembic]\nscript_location = alembic\n" }));
+  const pymssqlUrl = "mssql+pymssql://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}";
+  expect(pymssql.config).toMatchObject({ db: { engine: "mssql", migrate: { env: { DATABASE_URL: pymssqlUrl } } }, app: { env: { DATABASE_URL: pymssqlUrl } } });
+  const pyodbc = await detect(await project({ "requirements.txt": "fastapi\nsqlalchemy\npyodbc\n", ...mssqlCompose }));
+  expect(pyodbc.config.app.env).toMatchObject({ DATABASE_URL: `mssql+pyodbc://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}${odbc}` });
+
+  const pinned = await detect(
+    await project({ "manage.py": "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mysite.settings')\n", "requirements.txt": "django\nmssql-django\n", "mysite/settings.py": "DATABASES = {'default': {'ENGINE': 'mssql', 'NAME': 'shop'}}\n" }),
+  );
+  expect(pinned.config.db).toMatchObject({ engine: "mssql" });
+  expect(pinned.files?.["slicetest_settings.py"]).toContain('"ENGINE": "mssql",');
+  expect(pinned.files?.["slicetest_settings.py"]).toContain('"OPTIONS": {"driver": "ODBC Driver 18 for SQL Server", "extra_params": "TrustServerCertificate=yes"},');
+  const stock = await detect(await project({ ...STOCK_DJANGO, ...mssqlCompose }));
+  expect(stock.files?.["slicetest_settings.py"]).toContain('"ENGINE": "mssql",');
+  const fromUrl = await detect(await project({ "manage.py": "", "requirements.txt": "django\ndj-database-url\nmssql-django\n", "mysite/settings.py": "DATABASES = {'default': dj_database_url.config()}\n" }));
+  expect(fromUrl.config).toMatchObject({
+    db: { engine: "mssql" },
+    app: { env: { DATABASE_URL: "mssqlms://{{db.user}}:{{db.password}}@{{db.host}}:{{db.port}}/{{db.name}}?driver=ODBC+Driver+18+for+SQL+Server&extra_params=TrustServerCertificate%3Dyes" } },
+  });
+});
+
 test.each([
   ["Bun", { "package.json": JSON.stringify({ scripts: { start: "bun src/index.ts", build: "bun build" } }), "bun.lock": "" }, { command: "bun run start", build: "bun run build" }],
   ["pnpm", { "package.json": JSON.stringify({ scripts: { dev: "tsx watch src" } }), "pnpm-lock.yaml": "" }, { command: "pnpm run dev" }],
