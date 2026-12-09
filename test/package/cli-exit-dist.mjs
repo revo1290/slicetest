@@ -41,7 +41,7 @@ const missing = (kind, wanted, found) => {
 };
 {
   const usage = help([]).stdout.split("Runs *.scenario.yaml")[0] ?? "";
-  missing("subcommands", SUBCOMMANDS, [...new Set([...usage.matchAll(/^\s+slicetest (\w+)/gm)].map((m) => m[1]))].sort());
+  missing("subcommands", SUBCOMMANDS, [...new Set([...usage.matchAll(/^\s+slicetest ([\w-]+)/gm)].map((m) => m[1]))].sort());
   const session = help(["session"]).stdout;
   missing("session commands", SESSION_COMMANDS, [...new Set([...session.split("Options:")[0].matchAll(/^ {2}(\w+)\b/gm)].map((m) => m[1]))].sort());
   missing("session flags", SESSION_FLAGS, [...new Set([...session.matchAll(/--([a-z]+)/g)].map((m) => `--${m[1]}`))].filter((f) => f !== "--help").sort());
