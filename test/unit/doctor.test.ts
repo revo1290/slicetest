@@ -89,6 +89,19 @@ test("problems come with what to do about them", async () => {
   expect(formatChecks(checks)).toMatch(/5 problem\(s\) to fix before running\.\n$/);
 });
 
+test("SQL Server: the driver and container packages, and a license the config hasn't accepted", async () => {
+  const config = await project("app: { command: ./run.sh }\ndb: { engine: mssql, migrate: { sql: schema.sql } }\n", { "schema.sql": "" });
+  const checks = await doctor(config, { ...healthy, resolvePackage: (name) => name !== "mssql" && name !== "@testcontainers/mssqlserver" });
+  const byLabel = Object.fromEntries(checks.map((c) => [c.label, c]));
+  expect(byLabel["mssql not installed"]).toMatchObject({ status: "fail", detail: expect.stringContaining("npm i -D mssql") });
+  expect(byLabel["@testcontainers/mssqlserver not installed"]).toMatchObject({ status: "fail", detail: expect.stringContaining("npm i -D @testcontainers/mssqlserver") });
+  expect(byLabel["SQL Server license not accepted"]).toMatchObject({ status: "fail", detail: expect.stringContaining("db.acceptEula: true") });
+
+  const accepted = await doctor(await project("app: { command: ./run.sh }\ndb: { engine: mssql, acceptEula: true, migrate: { sql: schema.sql } }\n", { "schema.sql": "" }), healthy);
+  expect(accepted.filter((c) => c.status === "fail")).toEqual([]);
+  expect(accepted.map((c) => c.label)).toEqual(expect.arrayContaining(["mssql installed", "@testcontainers/mssqlserver installed"]));
+});
+
 test("an invalid config stops there, with the validation message", async () => {
   const checks = await doctor(await project("app: {}\n"), healthy);
   expect(checks.at(-1)).toMatchObject({ status: "fail", detail: expect.stringContaining("app.command is required") });

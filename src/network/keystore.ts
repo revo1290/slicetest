@@ -97,9 +97,18 @@ export class KeystoreError extends Error {}
 /** DER certificates of the trusted-certificate entries of a JKS / JCEKS / PKCS#12 store, told apart by content. */
 export function readTrustStore(buf: Buffer, passwords: string[] = ["changeit", ""]): Buffer[] {
   const magic = buf.length >= 4 ? buf.readUInt32BE(0) : 0;
-  if (magic === 0xfeedfeed || magic === 0xcececece) return readJks(buf);
-  if (buf[0] === 0x30) return readPkcs12(buf, passwords);
+  if (magic === 0xfeedfeed || magic === 0xcececece) return damaged("JKS", () => readJks(buf));
+  if (buf[0] === 0x30) return damaged("PKCS#12", () => readPkcs12(buf, passwords));
   throw new KeystoreError("not a JKS, JCEKS or PKCS#12 trust store");
+}
+
+function damaged(kind: string, read: () => Buffer[]) {
+  try {
+    return read();
+  } catch (e) {
+    if (e instanceof KeystoreError) throw e;
+    throw new KeystoreError(`damaged ${kind} trust store (${(e as Error).message})`);
+  }
 }
 
 function readJks(buf: Buffer): Buffer[] {

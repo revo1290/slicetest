@@ -5,6 +5,7 @@
 export function connectionVars(engine: string, url: string, sqlitePath?: string): Record<string, string> {
   if (engine === "sqlite") return { "db.jdbcUrl": `jdbc:sqlite:${sqlitePath}`, "db.adoNet": `Data Source=${sqlitePath}` };
   const u = new URL(url);
+  if (engine === "mssql") return mssqlVars(u);
   const port = u.port || (engine === "mysql" ? "3306" : "5432");
   const name = decodeURIComponent(u.pathname.replace(/^\//, ""));
   return {
@@ -22,6 +23,28 @@ export function connectionVars(engine: string, url: string, sqlitePath?: string)
       `${engine === "mysql" ? "User ID" : "Username"}=${decodeURIComponent(u.username)}`,
       `Password=${adoValue(decodeURIComponent(u.password))}`,
     ].join(";"),
+  };
+}
+
+/** `sqlserver://user:password@host:port?database=name`, the form go-mssqldb and Atlas take; no database means master. */
+export function mssqlDatabase(u: URL) {
+  return u.searchParams.get("database") || "master";
+}
+
+function mssqlVars(u: URL): Record<string, string> {
+  const port = u.port || "1433";
+  const name = mssqlDatabase(u);
+  const user = decodeURIComponent(u.username);
+  const password = decodeURIComponent(u.password);
+  return {
+    "db.host": u.hostname,
+    "db.port": port,
+    "db.name": name,
+    "db.user": user,
+    "db.password": password,
+    // The container's certificate is self-signed; mssql-jdbc 10+ and Microsoft.Data.SqlClient 4+ encrypt by default.
+    "db.jdbcUrl": `jdbc:sqlserver://${u.hostname}:${port};databaseName=${name};trustServerCertificate=true`,
+    "db.adoNet": [`Server=${u.hostname},${port}`, `Database=${name}`, `User Id=${user}`, `Password=${adoValue(password)}`, "TrustServerCertificate=True"].join(";"),
   };
 }
 

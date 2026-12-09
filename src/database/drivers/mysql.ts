@@ -163,7 +163,9 @@ export class MysqlDriver implements Driver {
     const [counters, ...filled] = (await this.queryAll([
       ...fresh,
       `SELECT CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) AS t, AUTO_INCREMENT AS n FROM information_schema.TABLES WHERE AUTO_INCREMENT > 1`,
-      ...tables.map((t) => `SELECT 1 AS x FROM ${t.quoted} LIMIT 1`),
+      // A locking read waits for another connection's uncommitted write; a plain one reads past it and skips the table.
+      // Not performance_schema.data_locks: MariaDB ships it disabled.
+      ...tables.map((t) => `SELECT 1 AS x FROM ${t.quoted} LIMIT 1 FOR UPDATE`),
     ])).slice(fresh.length);
     const used = new Set(counters!.map((r) => this.ident(String(r.t))));
     const dirty = tables.filter((t, i) => filled[i]!.length > 0 || used.has(t.quoted));

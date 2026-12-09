@@ -97,6 +97,19 @@ describe("compatibility", () => {
     expect(mariadb.services.mariadb!.image).toBe("mariadb:${{ matrix.mariadb }}");
     expect(mariadb.env?.SLICETEST_DATABASE_URL).toBe(`mysql://root:${mariadb.services.mariadb!.env.MARIADB_ROOT_PASSWORD}@127.0.0.1:3306`);
     expect(runs(mariadb)).toContain("npx vitest run --project mysql");
+    expect(runs(mariadb)).toContain("npx vitest run --project integration test/integration/mysql-reset.test.ts");
+  });
+
+  test("SQL Server 2022 and 2025 run the SQL Server fixture and driver test through db.url", () => {
+    const sqlserver = workflow("ci.yml").jobs.sqlserver as Job & {
+      strategy: { matrix: { sqlserver: string[] } };
+      services: Record<string, { image: string; env: Record<string, string> }>;
+    };
+    expect(sqlserver.strategy.matrix.sqlserver).toEqual(["2022", "2025"]);
+    expect(sqlserver.services.sqlserver!.image).toBe("mcr.microsoft.com/mssql/server:${{ matrix.sqlserver }}-latest");
+    expect(sqlserver.env?.SLICETEST_DATABASE_URL).toBe(`sqlserver://sa:${sqlserver.services.sqlserver!.env.MSSQL_SA_PASSWORD}@127.0.0.1:1433`);
+    expect(runs(sqlserver)).toContain("npx vitest run --project mssql");
+    expect(runs(sqlserver)).toContain("npx vitest run --project integration test/integration/mssql-driver.test.ts");
   });
 
   test("the weekly workflow tests fresh dependencies and isolates issue write access", () => {

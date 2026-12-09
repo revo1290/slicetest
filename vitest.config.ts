@@ -10,6 +10,7 @@ export default defineConfig({
       "examples/vitest.python.config.ts",
       "test/fixtures/services/vitest.config.ts",
       "test/fixtures/mysql/vitest.config.ts",
+      "test/fixtures/mssql/vitest.config.ts",
       "test/fixtures/containers/vitest.config.ts",
       "test/fixtures/mail/vitest.config.ts",
       "test/fixtures/race/vitest.config.ts",

@@ -31,7 +31,8 @@ containers.*.ready
 containers.*.ready.log (required)
 containers.*.reset
 db
-db.engine enum: postgres|mysql|sqlite
+db.acceptEula
+db.engine enum: postgres|mysql|mssql|sqlite
 db.ignoreChanges
 db.image
 db.keep

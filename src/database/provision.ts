@@ -18,6 +18,9 @@ const STALE_MS = 24 * 60 * 60 * 1000;
 /** Start (or reuse) the database server and migrate a template database for the workers to clone. */
 export async function startDatabase(opts: ResolvedOptions, ready: Promise<void>) {
   const engine = await engineFor(opts);
+  // The config is checked for these; a SLICETEST_DATABASE_URL that turned the project into SQL Server isn't.
+  if (engine.name === "mssql" && opts.db.queries) throw new Error("slicetest: db.queries reads the Postgres and MySQL protocols; SQL Server's (TDS) isn't read yet. Remove db.queries, or give this project a db.engine");
+  if (engine.name === "mssql" && opts.db.neon) throw new Error("slicetest: db.neon is Neon's protocol for Postgres; it doesn't apply to mssql. Give this project a db.engine");
   let adminUrl: string;
   let stopContainer: (() => Promise<unknown>) | undefined;
 

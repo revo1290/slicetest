@@ -196,3 +196,8 @@ test("form bodies with __proto__ or constructor keys stay plain fields and leave
   expect(form["constructor[prototype][p2]"]).toBe("2");
   expect(form.a).toEqual({ b: "3" });
 });
+
+test("a numeric character reference outside Unicode reads as U+FFFD, as browsers read it, instead of failing the submit", () => {
+  const page = `<form method="post" action="/x"><input name="a" value="&#999999999;&#x110000;&#0;&#xD800;&#65;"><button>Go</button></form>`;
+  expect(parseForm(String(formRequest(page).body))).toEqual({ a: "����A" });
+});
