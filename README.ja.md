@@ -35,10 +35,15 @@ scenarios:
 
 ```sh
 npm i -D slicetest vitest   # package.json がないプロジェクト（Python、Go など）では先に npm init -y
-npx slicetest init --run
+npx slicetest init --run    # スタックを検出し、設定と最初のシナリオを書き、確認して実行
+npx slicetest --watch       # あとはアプリかシナリオを編集すれば再実行
 ```
 
-`init --run` は次の 3 つを順に行い、手当てが必要なところで止まります。
+データベースは Docker か Podman、またはマシンに入っている PostgreSQL で動きます。SQLite ならどちらも要りません。
+
+### `init --run` がすること
+
+次の 3 つを順に行い、手当てが必要なところで止まります。
 
 1. **ファイルを書く。** `slicetest.config.yaml`（アプリの起動方法、データベース、マイグレーション、スタブ）と `scenarios/smoke.scenario.yaml`。`init` が推測した内容は出力と設定ファイル先頭のコメントに列挙されるので、まずそこを確認してください。
 2. **実行に必要なものを確認する**（`slicetest doctor`）。コンテナランタイムかマシンに入っている PostgreSQL、またはデータベースサーバー、マイグレーション、アプリを起動するコマンド、仕様ファイルなど。`✗` が出たらそこで止まり、何をすればよいかを表示します。直したら `npx slicetest` を実行してください。
@@ -47,6 +52,8 @@ npx slicetest init --run
 `--run` を付けない `init` はファイルを書くだけです。残りは `npx slicetest doctor` と `npx slicetest` です。
 
 コンテナのデータベースには Docker か Podman が必要です。コンテナランタイムがない環境（コーディングエージェントのクラウド環境、Docker のない Windows など）では、マシンに入っている PostgreSQL のバイナリからサーバーを起動します。設定は要りません。いつもそうするなら `db.server: local`（CI のジョブ全体なら `SLICETEST_DB_SERVER=local`）を指定します。root で動いているときは既存の `postgres` ユーザー（なければ `nobody`）でサーバーを起動します。詳しくは英語版 README の [Without Docker](README.md#without-docker-postgresql-installed-on-the-machine) を見てください。SQLite なら何も要りません。既存の Postgres サーバーを使う場合は `SLICETEST_DATABASE_URL` を設定してください。
+
+### `init` が検出するもの
 
 `init` が認識するのは Node（npm / Bun / pnpm / Yarn）、Deno、Phoenix、Django、FastAPI、Flask、Rails、Laravel、Symfony、PHP、Spring Boot、ASP.NET Core、Go、Rust と、主要なマイグレーションツール（Atlas、Prisma、Alembic、Django、Rails、Laravel、Doctrine、EF Core、Ecto、Drizzle、Knex、SQL ファイル）です。compose の SQL Server イメージ、EF Core の `Microsoft.EntityFrameworkCore.SqlServer`、Spring の `mssql-jdbc` からは `db.engine: mssql` を設定します。`pymssql`、`mssql-django`、Laravel の `DB_CONNECTION=sqlsrv` からも同じく設定します。`acceptEula: true` を書くのは、compose のサービスがすでに `ACCEPT_EULA=Y` を設定しているときだけです。接続設定はフレームワークごとに書きます。Laravel は `DB_CONNECTION=sqlsrv`、SQLAlchemy は `mssql+pymssql://` または `mssql+pyodbc://`、Django は mssql-django（ODBC Driver 18 経由）です。実際に動かして確認しているスタックは [Compatibility](README.md#compatibility-and-releases) にあります。
 

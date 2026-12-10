@@ -25,6 +25,16 @@ scenario("creating a poll stores it and notifies Slack", async ({ http, db, stub
 
 No browser, no mocked database, no hooks inside your app. The app only has to read its port, database URL and outbound base URLs from environment variables. (State the app keeps in memory is the one thing that may need your help: [state between scenarios](docs/state-isolation.md).)
 
+## Quick start
+
+```sh
+npm i -D slicetest vitest   # no package.json (Python, Go, …)? run `npm init -y` first
+npx slicetest init --run    # detect the stack, write the config and a first scenario, check, run
+npx slicetest --watch       # then edit the app or a scenario, and it runs again
+```
+
+The database runs in Docker or Podman, or from PostgreSQL installed on the machine; SQLite needs neither. Next: [Getting started](docs/getting-started.md), and [what `init` detects](#what-slicetest-init-detects).
+
 ## Why, and when not to use it
 
 Testing an API against a real server, a real database and stubbed third parties is an established approach, and most stacks can do it already ([Spring Boot](https://docs.spring.io/spring-boot/reference/testing/index.html) starts a real server in tests and [integrates with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html); [Playwright has API testing](https://playwright.dev/docs/api-testing); [WireMock](https://wiremock.org/docs/simulating-faults/) stubs HTTP services and simulates faults). slicetest doesn't claim something only it can do. It bundles the parts you'd otherwise assemble per project, for any language the app is written in: starting the app, the database and the stubs, resetting them between scenarios, checking the three boundaries in one scenario, and explaining a failure.
@@ -55,14 +65,7 @@ Not measured yet: whether it is faster than other setups, cheaper to maintain, o
 
 The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASCADE` over the tables that hold rows or used their ids, and the app keeps its connections, so this works with any driver or ORM. In the spike that chose this (one table, 20 runs, median, a Postgres container on a laptop) the reset took 1.5 ms; dropping and re-creating the database took about 130 ms and crashed some apps when their pooled connections were cut. That is the reset step alone, not a test run's time; with the table list read at every reset (three small tables, 300 resets) it took 2.0 ms. On a generated schema of 500 tables, a reset after a scenario that wrote one table that nothing references took 21 ms in a `postgres:19-alpine` container, and a run of 200 such scenarios on 4 workers 10 s; a scenario that writes a table every other table references empties them all, about 300 ms with 500 tables ([examples/scale](examples/scale/README.md), one machine, with its limits). **Of the app's own state, only what is in the database is reset by default**: whatever the app keeps in memory or does in the background survives into the next scenario unless you say otherwise ([state between scenarios](docs/state-isolation.md)).
 
-## Quick start
-
-```sh
-npx slicetest init --run   # detects your stack, writes slicetest.config.yaml and a first scenario,
-                           # checks what a run needs (doctor) and runs it
-npx slicetest --watch      # then: edit the app or a scenario, and the scenarios run again
-npx slicetest --failed     # or: run only what failed last time
-```
+## What `slicetest init` detects
 
 `init` without `--run` only writes the files. When `doctor` finds something to fix, `init --run` stops and says what; when the first run fails, the config stays and the output says why. A walk-through from an empty project to a scenario of your own is in [Getting started](docs/getting-started.md).
 
