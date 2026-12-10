@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: Documentation / ドキュメント
-    url: https://github.com/revo1290/slicetest#readme
-    about: Read the usage guide and examples. 使い方と実例はこちら。
+    url: https://github.com/revo1290/slicetest/blob/main/docs/README.md
+    about: Read the reference pages and examples. 設定・API・CLI の詳細はこちら。
+  - name: Getting help / サポート
+    url: https://github.com/revo1290/slicetest/blob/main/SUPPORT.md
+    about: What to check before asking, and where to ask. 質問の前に確認すること。
+  - name: Report a vulnerability / 脆弱性の報告
+    url: https://github.com/revo1290/slicetest/security/advisories/new
+    about: Report security issues privately, not in a public issue. 脆弱性は公開Issueではなく非公開で報告してください。

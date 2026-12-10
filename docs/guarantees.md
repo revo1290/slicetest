@@ -58,7 +58,7 @@ To keep recordings honest, re-record on a schedule (delete the entries, run once
 
 ## Redaction
 
-[`redact`](../README.md#secrets-in-output-redact) replaces credentials in what slicetest writes. Scenarios compare the real values.
+[`redact`](configuration.md#secrets-in-output-redact) replaces credentials in what slicetest writes. Scenarios compare the real values.
 
 | Hides | Can't hide |
 |---|---|

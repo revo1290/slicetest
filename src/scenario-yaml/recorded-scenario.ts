@@ -177,7 +177,7 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
     "# - give the scenario a name that says what it checks, and split it if it checks several things;",
     "# - the expectations are what the app answered, not what it should answer: check each one;",
     "# - dates and UUIDs in responses are matched by type only, and `changes` only counts rows;",
-    "#   tighten what matters (see https://github.com/revo1290/slicetest#yaml-scenarios).",
+    "#   tighten what matters (see https://github.com/revo1290/slicetest/blob/main/docs/yaml-scenarios.md).",
     ...notes.map((n) => `# - ${n}`),
     schemaLine("scenario", file),
     "",

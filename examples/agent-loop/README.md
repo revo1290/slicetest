@@ -1,6 +1,6 @@
 # The session loop, on a mistaken change, and how long one check takes
 
-What [`slicetest session`](../../README.md#try-a-change-against-the-running-app-npx-slicetest-session) is for, run on this repository's example app, with the raw numbers kept. **This page gives no verdict.** It is one machine and one small app; it shows what can be measured and what the data looks like. Raw data: [`results/`](results/).
+What [`slicetest session`](../../docs/cli.md#try-a-change-against-the-running-app-npx-slicetest-session) is for, run on this repository's example app, with the raw numbers kept. **This page gives no verdict.** It is one machine and one small app; it shows what can be measured and what the data looks like. Raw data: [`results/`](results/).
 
 ## The loop: `demo.mjs`
 

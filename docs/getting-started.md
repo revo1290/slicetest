@@ -10,7 +10,7 @@ npm i -D slicetest vitest
 
 In a project without a `package.json` (Python, Go, Ruby, PHP, Java, …), run `npm init -y` first; the app itself doesn't change.
 
-A database in a container needs Docker or Podman; without them, PostgreSQL installed on the machine is used instead ([Without Docker](../README.md#without-docker-postgresql-installed-on-the-machine)). SQLite needs nothing, and an existing Postgres server works too: set `SLICETEST_DATABASE_URL`.
+A database in a container needs Docker or Podman; without them, PostgreSQL installed on the machine is used instead ([Without Docker](databases.md#without-docker-postgresql-installed-on-the-machine)). SQLite needs nothing, and an existing Postgres server works too: set `SLICETEST_DATABASE_URL`.
 
 ## 2. From nothing to a first run
 
@@ -76,7 +76,7 @@ scenarios:
           todos: { inserted: 1 }
 ```
 
-Expected `json` and `rows` are subsets, so only the keys you name are checked; `$type`, `$regex`, `$gte` and the other [matchers](../README.md#yaml-scenarios) loosen a value. Before every scenario the tables are emptied and the stubs forget their routes and calls ([what is reset and what isn't](state-isolation.md)).
+Expected `json` and `rows` are subsets, so only the keys you name are checked; `$type`, `$regex`, `$gte` and the other [matchers](yaml-scenarios.md) loosen a value. Before every scenario the tables are emptied and the stubs forget their routes and calls ([what is reset and what isn't](state-isolation.md)).
 
 Run it:
 
@@ -130,8 +130,8 @@ Add the steps your app needs to start (a Python venv, `bundle install`, a JDK) b
 
 ## Where next
 
-- [Stubs checked against the provider's OpenAPI spec](../README.md#openapi-contracts--for-your-app-and-for-the-services-you-stub), and [recording a real service](../README.md#recording-a-real-service) once to replay it offline.
-- [`npx slicetest record`](../README.md#record-a-scenario-by-using-the-app-npx-slicetest-record): use the app through a proxy and get a scenario of what happened.
-- [`npx slicetest gen`](../README.md#scenarios-from-your-openapi-spec-npx-slicetest-gen): scenarios for the responses your OpenAPI spec documents.
-- [TypeScript scenarios](../README.md#configure) with the Vitest plugin, when YAML gets in the way.
+- [Stubs checked against the provider's OpenAPI spec](stubs-and-contracts.md#openapi-contracts--for-your-app-and-for-the-services-you-stub), and [recording a real service](stubs-and-contracts.md#recording-a-real-service) once to replay it offline.
+- [`npx slicetest record`](cli.md#record-a-scenario-by-using-the-app-npx-slicetest-record): use the app through a proxy and get a scenario of what happened.
+- [`npx slicetest gen`](cli.md#scenarios-from-your-openapi-spec-npx-slicetest-gen): scenarios for the responses your OpenAPI spec documents.
+- [TypeScript scenarios](configuration.md) with the Vitest plugin, when YAML gets in the way.
 - [What each check does and doesn't guarantee](guarantees.md).
