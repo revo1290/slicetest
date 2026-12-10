@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The reference moved from the README to `docs/`.** The README keeps the overview, quick start, feature list and compatibility table; configuration, the TypeScript API, stubs and contracts, YAML scenarios, the CLI, databases, frameworks and coding agents each have a page, listed in `docs/README.md` (also in the npm package). The README's "Configuration reference" and "YAML scenarios" headings stay, linking to the new pages, so links in files written by earlier versions still land there. Files that `slicetest init`, `record` and `session save` write now link to `docs/configuration.md` and `docs/yaml-scenarios.md`.
+- `SUPPORT.md`, a pull request template and links to the docs, the support page and private vulnerability reporting on the new-issue page. `CONTRIBUTING.md` covers setting up a development environment, the tests and the pull request flow.
+- **Fixes slicetest dropping databases it didn't create.** Before migrating, a run on a server it didn't start drops databases left by runs killed more than a day ago. It recognised them by the `slicetest_r` prefix alone and read what followed as a start time, so any database on that server whose name began with `slicetest_r` (`slicetest_reports`, say) was dropped `WITH (FORCE)`. This test suite's own `slicetest_reset_<pid>` database was one of them, which failed `postgres-reset.test.ts` in CI whenever another run started on the same server. Only the full name of a run's template or worker database (`slicetest_r<time>_<6 hex>_template` or `_w<n>`) now counts. `test/unit/stale-databases.test.ts` pins the names.
+- `test/repository/docs-links.test.ts` fails on a relative link or heading anchor in the repository's Markdown that doesn't resolve, and on a repository URL in `src/` that doesn't. It found the README's link to the HTML report section, broken since the heading was renamed.
+
 ## 0.13.0
 
 - The HTML trace shows YAML source lines, per-step database changes, timestamped SQL, mail and logs, and a run summary with skipped and flaky scenarios. Use `--trace on` or `--trace retain-on-failure` and open it with `slicetest show-report`. The report also exports `trace.json` with `schemaVersion: 1`.

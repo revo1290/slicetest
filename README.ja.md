@@ -1,6 +1,6 @@
 # slicetest（日本語）
 
-[English README](README.md) · [Getting started (English)](docs/getting-started.md) · [不具合報告・質問](https://github.com/revo1290/slicetest/issues/new/choose) · [貢献ガイド](CONTRIBUTING.md)
+[English README](README.md) · [Getting started (English)](docs/getting-started.md) · [ドキュメント一覧 (English)](docs/README.md) · [不具合報告・質問](https://github.com/revo1290/slicetest/issues/new/choose) · [貢献ガイド](CONTRIBUTING.md)
 
 ユニットテストと E2E テストの間を埋めるテストツールです。アプリの言語やフレームワークは問いません。
 
@@ -29,7 +29,7 @@ scenarios:
 
 ブラウザもモックした DB も、アプリへのフックも使いません。アプリ側に必要なのは、ポート番号・データベース URL・外部サービスのベース URL を環境変数から読むことだけです。（アプリがメモリに持つ状態だけは手当てが要る場合があります: [シナリオ間の状態](docs/state-isolation.md)）
 
-この README は概要と入門です。設定項目・API・各チェックの保証範囲の詳細は [英語版 README](README.md) と [docs/](docs/) にあります。
+この README は概要と入門です。設定項目・API・各チェックの保証範囲の詳細は英語の [ドキュメント一覧](docs/README.md) にあります。
 
 ## はじめかた
 
@@ -51,7 +51,7 @@ npx slicetest --watch       # あとはアプリかシナリオを編集すれ�
 
 `--run` を付けない `init` はファイルを書くだけです。残りは `npx slicetest doctor` と `npx slicetest` です。
 
-コンテナのデータベースには Docker か Podman が必要です。コンテナランタイムがない環境（コーディングエージェントのクラウド環境、Docker のない Windows など）では、マシンに入っている PostgreSQL のバイナリからサーバーを起動します。設定は要りません。いつもそうするなら `db.server: local`（CI のジョブ全体なら `SLICETEST_DB_SERVER=local`）を指定します。root で動いているときは既存の `postgres` ユーザー（なければ `nobody`）でサーバーを起動します。詳しくは英語版 README の [Without Docker](README.md#without-docker-postgresql-installed-on-the-machine) を見てください。SQLite なら何も要りません。既存の Postgres サーバーを使う場合は `SLICETEST_DATABASE_URL` を設定してください。
+コンテナのデータベースには Docker か Podman が必要です。コンテナランタイムがない環境（コーディングエージェントのクラウド環境、Docker のない Windows など）では、マシンに入っている PostgreSQL のバイナリからサーバーを起動します。設定は要りません。いつもそうするなら `db.server: local`（CI のジョブ全体なら `SLICETEST_DB_SERVER=local`）を指定します。root で動いているときは既存の `postgres` ユーザー（なければ `nobody`）でサーバーを起動します。詳しくは英語の [Without Docker](docs/databases.md#without-docker-postgresql-installed-on-the-machine) を見てください。SQLite なら何も要りません。既存の Postgres サーバーを使う場合は `SLICETEST_DATABASE_URL` を設定してください。
 
 ### `init` が検出するもの
 
@@ -155,13 +155,13 @@ redact:
 - **社内プロキシ・社内 CA・閉域網**: `HTTPS_PROXY` / `NO_PROXY`（または `network`）の上流プロキシを経由し、マシンが信頼している CA（OS の証明書ストア、`NODE_EXTRA_CA_CERTS`、JVM のトラストストアなど）をアプリの信頼設定に引き継ぎます。詳しくは [Corporate networks](docs/corporate-network.md)（英語）。
 - **`npx slicetest gen`**: OpenAPI 仕様に書かれた応答ごとのシナリオの雛形。
 - **メール・認証・Webhook**: アプリが送る SMTP をプロセス内で受信、任意のクレームでトークンを発行する OpenID 発行者、各社の署名付き Webhook。
-- **Postgres / MySQL / SQL Server / SQLite** で同じシナリオと同じヘルパー。SQL Server は `db: { engine: "mssql" }` と `npm i -D mssql @testcontainers/mssqlserver` で使えます。コンテナを起動するには、[Microsoft SQL Server の EULA](https://go.microsoft.com/fwlink/?linkid=857698) を読んだうえで `acceptEula: true` を書いてください（slicetest が代わりに同意することはありません。`db.url` を使う場合は不要）。SQL を書くときのプレースホルダは `@p1`、`@p2`… です。テンプレートの複製方法やリセットの違いは英語版 README の [SQL Server](README.md#sql-server) を見てください。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。
-- **HTML レポート**: `npx slicetest --report out/report`（Vitest では `SLICETEST_REPORT`）で、実行の終わりに `out/report/index.html` を 1 ファイルで書き出します。各シナリオのアプリとスタブへの呼び出しを時系列に並べ、本文、変更された行、失敗時のメッセージと出力まで見返せます。YAMLの各手順からソース行、DB差分、SQL、メール、ログを確認できます。`--trace retain-on-failure` は失敗した実行だけを保持し、`slicetest show-report` で開けます。内容は `redact` を通り、外部リソースを読み込みません。[スクリーンショットと詳細](README.md#html-report-of-a-run---trace-and---report)
+- **Postgres / MySQL / SQL Server / SQLite** で同じシナリオと同じヘルパー。SQL Server は `db: { engine: "mssql" }` と `npm i -D mssql @testcontainers/mssqlserver` で使えます。コンテナを起動するには、[Microsoft SQL Server の EULA](https://go.microsoft.com/fwlink/?linkid=857698) を読んだうえで `acceptEula: true` を書いてください（slicetest が代わりに同意することはありません。`db.url` を使う場合は不要）。SQL を書くときのプレースホルダは `@p1`、`@p2`… です。テンプレートの複製方法やリセットの違いは英語の [SQL Server](docs/databases.md#sql-server) を見てください。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。
+- **HTML レポート**: `npx slicetest --report out/report`（Vitest では `SLICETEST_REPORT`）で、実行の終わりに `out/report/index.html` を 1 ファイルで書き出します。各シナリオのアプリとスタブへの呼び出しを時系列に並べ、本文、変更された行、失敗時のメッセージと出力まで見返せます。YAMLの各手順からソース行、DB差分、SQL、メール、ログを確認できます。`--trace retain-on-failure` は失敗した実行だけを保持し、`slicetest show-report` で開けます。内容は `redact` を通り、外部リソースを読み込みません。[スクリーンショットと詳細](docs/api.md#html-report-of-a-run---trace-and---report)
 - **GitHub Actions**: 失敗した YAML の手順を PR の該当行に注釈し、ジョブサマリーに失敗の一覧と OpenAPI カバレッジを出します。設定は不要です。
 
 `openapi.minCoverage` と `grpc.minCoverage` は全件実行に適用されます。対象の呼び出しがゼロなら 0% として扱い、丸め前の割合で判定します。正の閾値を指定した全件実行で仕様を取得できないなど、カバレッジを計算できない場合も失敗します。
 
-各機能の書き方は [英語版 README](README.md) を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。公開 API の範囲、CLI の終了コード、非推奨の扱いは [docs/stability.md](docs/stability.md)（英語）にあります。
+各機能の書き方は [TypeScript API](docs/api.md)、[YAML シナリオ](docs/yaml-scenarios.md)、[CLI](docs/cli.md)（いずれも英語）を、何を保証し何を保証しないかは [docs/guarantees.md](docs/guarantees.md) を参照してください。公開 API の範囲、CLI の終了コード、非推奨の扱いは [docs/stability.md](docs/stability.md)（英語）にあります。
 
 ## TypeScript で書く場合
 

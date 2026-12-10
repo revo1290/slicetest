@@ -5,7 +5,7 @@ description: Write slicetest scenarios (TypeScript or *.scenario.yaml) that driv
 
 # Writing slicetest scenarios
 
-slicetest runs the app as a real process against a real Postgres and stub servers. A scenario checks three boundaries: the HTTP response, the rows in the database, and the calls to third-party APIs. The full reference is the package README (`node_modules/slicetest/README.md`).
+slicetest runs the app as a real process against a real Postgres and stub servers. A scenario checks three boundaries: the HTTP response, the rows in the database, and the calls to third-party APIs. The full reference is in the package docs (`node_modules/slicetest/docs/README.md` lists the pages; `node_modules/slicetest/README.md` is the overview).
 
 ## Before writing
 

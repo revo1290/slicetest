@@ -62,7 +62,7 @@ For a company registry that mirrors Docker Hub, set `TESTCONTAINERS_HUB_IMAGE_NA
 
 When images can't be pulled at all:
 
-- `db.server: local` starts PostgreSQL from binaries installed on the machine ([Without Docker](../README.md#without-docker-postgresql-installed-on-the-machine)); `auto`, the default, does so by itself when no container runtime answers.
+- `db.server: local` starts PostgreSQL from binaries installed on the machine ([Without Docker](databases.md#without-docker-postgresql-installed-on-the-machine)); `auto`, the default, does so by itself when no container runtime answers.
 - `db.engine: sqlite` needs nothing but Node.js 22.5+.
 - `db.url` / `SLICETEST_DATABASE_URL` uses a database server you already have.
 

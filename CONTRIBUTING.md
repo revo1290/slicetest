@@ -37,6 +37,41 @@ Please keep discussions respectful and focused on reproducible behavior or concr
 
 ## Contributing code / コードの貢献
 
-For a substantial change, open an issue first to discuss scope. For development commands, tests and repository conventions, read [AGENTS.md](AGENTS.md). Keep changes focused, update relevant documentation, and include tests for behavior changes. Removing or renaming an export, config key, step kind, CLI flag or MCP tool is a breaking change: see [docs/stability.md](docs/stability.md). Open a pull request against `main` describing the problem, solution and validation.
+For a substantial change, open an issue first to discuss scope. Small fixes (a typo, a broken link, a clearer error message) can go straight to a pull request. [AGENTS.md](AGENTS.md) is the full guide to the layout, commands and conventions; it is written for coding agents and humans alike. The essentials:
 
-大きな変更は先にIssueで範囲をご相談ください。開発コマンド、テスト、規約は[AGENTS.md](AGENTS.md)をご確認ください。動作変更にはテストと関連ドキュメントの更新を含め、`main`向けのPRに課題・変更内容・検証結果を記載してください。
+### Set up
+
+- Node.js `^22.22.0`, `^24.7.0` or `^26.0.0` (CI uses 24) and npm.
+- `npm ci`, then `npm run typecheck`.
+- The unit and repository tests need nothing else: `npx vitest run --project unit --project repository`.
+- The integration tests and examples need a database server: Docker or Podman, PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server. The full suite (`npm test`) also needs the [`atlas`](https://atlasgo.io/) CLI and a Python venv for the example app:
+
+  ```sh
+  python -m venv examples/python-api/.venv
+  examples/python-api/.venv/bin/pip install "psycopg[binary]" grpcio grpcio-tools
+  ```
+
+  The MySQL, SQL Server and `containers` fixtures need a container runtime; the SQL Server image is `linux/amd64` only.
+
+### Make the change
+
+- **Test first.** Write a test that fails for the right reason, then the smallest change that passes. A bug fix starts with a test that reproduces it. Use the smallest boundary that shows the regression; [AGENTS.md](AGENTS.md#layout) says which test directory protects what.
+- **The whole change in one pull request.** Find every place the behaviour touches (callers, config keys, the YAML parser and its schema, the other database engines, Windows, the docs) and change them together.
+- **Docs.** A user-visible change gets a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) and an update to the page that documents it: [README.md](README.md) for the overview, or the reference page listed in [docs/README.md](docs/README.md). `test/repository/docs-links.test.ts` checks that relative links and heading anchors still resolve.
+- **Public surface.** Removing or renaming an export, config key, step kind, CLI flag or MCP tool is a breaking change: see [docs/stability.md](docs/stability.md). The tests in `test/repository/` pin these; regenerate the pinned declarations with `UPDATE_API=1 npx vitest run --project repository public-api-shape` when a change is intended.
+- **Windows.** No POSIX-only shell syntax in commands the package runs; process handling goes through `src/environment/app.ts`.
+- **Commit messages.** Imperative, one short summary line (`Add …`, `Fix …`).
+
+### Open the pull request
+
+Open it against `main` and fill in the template: the problem, the change, and the commands you ran with their results. Say which suites you couldn't run (for example, no container runtime). CI runs on Linux, macOS and Windows. Releases, version bumps and npm publishing are done by the maintainer.
+
+### Documentation-only changes
+
+Corrections and clarifications to the docs are welcome on their own. The [docs index](docs/README.md) lists every page. Keep statements to what the code and tests show, and run `npx vitest run --project repository docs-links` after moving or renaming a heading.
+
+### 日本語での要約
+
+大きな変更は先にIssueで範囲をご相談ください。誤字やリンク切れなどの小さな修正は直接PRで構いません。開発環境は Node.js（`^22.22.0`、`^24.7.0`、`^26.0.0`）で `npm ci` と `npm run typecheck` を実行します。unit と repository のテストは追加の準備なしで動きます。integration テストと例には Docker・Podman、ローカルの PostgreSQL、または `SLICETEST_DATABASE_URL` が、`npm test` 全体にはさらに `atlas` CLI と Python の venv が必要です。
+
+変更はテストを先に書き（不具合修正は再現テストから）、影響する箇所（設定キー、YAMLパーサーとスキーマ、他のDBエンジン、Windows、ドキュメント）をまとめて1つのPRで直してください。利用者に見える変更は `CHANGELOG.md` の `## Unreleased` と、該当する README か `docs/` のページを更新します。公開インターフェースの削除・改名は破壊的変更です（[docs/stability.md](docs/stability.md)）。PRは `main` 向けに、テンプレートに沿って課題・変更内容・実行したコマンドと結果を記載してください。詳細な規約は [AGENTS.md](AGENTS.md) にあります。リリースはメンテナーが行います。
