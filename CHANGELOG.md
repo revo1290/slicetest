@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - The HTML trace shows YAML source lines, per-step database changes, timestamped SQL, mail and logs, and a run summary with skipped and flaky scenarios. Use `--trace on` or `--trace retain-on-failure` and open it with `slicetest show-report`. The report also exports `trace.json` with `schemaVersion: 1`.
 

@@ -1,6 +1,6 @@
 {
   "name": "slicetest",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Framework-agnostic slice tests: drive a real app process over HTTP with a real Postgres, MySQL, SQL Server or SQLite and stubbed outbound APIs, checked against OpenAPI contracts.",
   "keywords": [
     "testing",
