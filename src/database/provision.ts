@@ -134,11 +134,16 @@ function atlasDirPath(dir: string, root: string) {
 /** Databases from runs that were killed before cleaning up, recognised by the timestamp in their name. */
 async function dropStale(admin: Admin) {
   for (const datname of await admin.databases(RUN_PREFIX)) {
-    const started = parseInt(datname.slice(RUN_PREFIX.length).split("_")[0]!, 36);
-    if (Number.isFinite(started) && Date.now() - started > STALE_MS) {
-      await admin.drop(datname).catch(() => {});
-    }
+    if (isStaleRunDatabase(datname, Date.now())) await admin.drop(datname).catch(() => {});
   }
+}
+
+// The whole name, not the prefix alone: `slicetest_reset_…` or a user's `slicetest_reports` parsed as 1970.
+const RUN_DATABASE = new RegExp(`^${RUN_PREFIX}([0-9a-z]+)_[0-9a-f]{6}_(?:template|w\\d+)$`);
+
+export function isStaleRunDatabase(name: string, now: number) {
+  const started = RUN_DATABASE.exec(name)?.[1];
+  return started !== undefined && now - parseInt(started, 36) > STALE_MS;
 }
 
 async function migrate(opts: ResolvedOptions, engine: Engine, url: string) {
