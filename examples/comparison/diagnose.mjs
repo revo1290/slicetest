@@ -3,18 +3,19 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, sym
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { containerRuntime } from "./runtime.mjs";
 
 const here = import.meta.dirname;
 const repo = path.resolve(here, "../..");
 const mutations = JSON.parse(readFileSync(path.join(here, "mutations/mutations.json"), "utf8"));
 const only = process.argv.slice(2);
 const sh = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", ...opts });
-const socket = sh("podman", ["machine", "inspect", "--format", "{{.ConnectionInfo.PodmanSocket.Path}}"]).stdout.trim();
+const runtime = containerRuntime();
 const JAVA_HOME = process.env.JAVA_HOME ?? "/opt/homebrew/opt/openjdk@21";
-const env = { ...process.env, DOCKER_HOST: `unix://${socket}`, TESTCONTAINERS_RYUK_DISABLED: "true", JAVA_HOME, PATH: `${JAVA_HOME}/bin:${process.env.PATH}` };
+const env = { ...process.env, ...runtime.env, JAVA_HOME, PATH: `${JAVA_HOME}/bin:${process.env.PATH}` };
 const plain = (s) => (s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
 // The results are committed to a public repository: no user name, home or temp paths.
-const replacements = [[os.homedir(), "~"], [os.userInfo().username, "<user>"], [realpathSync(os.tmpdir()), "<tmp>"], [os.tmpdir(), "<tmp>"], [socket, "<podman-socket>"], [repo, "<repo>"]].filter(([from]) => from && from.length > 2);
+const replacements = [[os.homedir(), "~"], [os.userInfo().username, "<user>"], [realpathSync(os.tmpdir()), "<tmp>"], [os.tmpdir(), "<tmp>"], [runtime.socket, "<podman-socket>"], [repo, "<repo>"]].filter(([from]) => from && from.length > 2);
 const scrub = (s) => replacements.reduce((text, [from, to]) => text.split(from).join(to), plain(s));
 
 // A copy of examples/ (not of the repo): the harness paths stay relative, the original app is never touched.

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { containerRuntime } from "./runtime.mjs";
 
 const here = import.meta.dirname;
 const repo = path.resolve(here, "../..");
@@ -12,11 +13,10 @@ const WARM = Number(process.env.WARM ?? 20);
 
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", ...opts });
 const out = (cmd, args) => (sh(cmd, args).stdout ?? "").trim();
-const socket = out("podman", ["machine", "inspect", "--format", "{{.ConnectionInfo.PodmanSocket.Path}}"]);
+const runtime = containerRuntime();
 const env = {
   ...process.env,
-  DOCKER_HOST: `unix://${socket}`,
-  TESTCONTAINERS_RYUK_DISABLED: "true",
+  ...runtime.env,
   JAVA_HOME: process.env.JAVA_HOME ?? "/opt/homebrew/opt/openjdk@21",
 };
 env.PATH = `${env.JAVA_HOME}/bin:${env.PATH}`;
@@ -30,9 +30,8 @@ function environment() {
     cpu: `${os.cpus()[0].model}, ${os.cpus().length} cores`,
     memoryGiB: Math.round(os.totalmem() / 2 ** 30),
     loadAverageAtStart: os.loadavg(),
-    podman: `${out("podman", ["--version"])}; machine: ${out("podman", ["info", "--format", "{{.Version.Version}}"])}`,
-    podmanMachine: out("podman", ["machine", "inspect", "--format", "{{.Resources.CPUs}} CPUs, {{.Resources.Memory}} MiB"]),
-    postgresImage: out("podman", ["image", "inspect", "postgres:19-alpine", "--format", "{{.Id}}"]),
+    ...runtime.describe(),
+    postgresImage: out(runtime.cli, ["image", "inspect", "postgres:19-alpine", "--format", "{{.Id}}"]),
     java: sh("java", ["-version"], { env }).stderr.split("\n")[0],
     maven: out("mvn", ["-v"]).split("\n")[0],
     springBoot: mvnVersion("project.parent.version"),

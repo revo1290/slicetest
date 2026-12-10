@@ -6,7 +6,7 @@ The same checks on the same app, written both ways, with the numbers and the fai
 
 | | A | B |
 |---|---|---|
-| Tests | JUnit 5, `@SpringBootTest(RANDOM_PORT)` (real HTTP), Testcontainers PostgreSQL, WireMock 3.13.2 | slicetest 0.9.0 + Vitest 5.0.2 |
+| Tests | JUnit 5, `@SpringBootTest(RANDOM_PORT)` (real HTTP), Testcontainers PostgreSQL, WireMock 3.13.2 | slicetest 0.13.0 + Vitest 5.1.2 |
 | App | `../spring-boot-api` inside the test JVM | the same app, built as a jar and started as a process |
 | Database | `postgres:19-alpine`, the migration in `../migrations`, `TRUNCATE … RESTART IDENTITY` and `../seed.sql` before each case | the same image, migration and seed; the reset is slicetest's |
 | Outbound stub | WireMock (`http2PlainDisabled`) | slicetest stub |
@@ -43,35 +43,33 @@ node examples/comparison/measure.mjs          # COLD=3 WARM=20 by default; write
 node examples/comparison/diagnose.mjs         # writes results/<date>-diagnose.json
 ```
 
-Needs JDK 21, Maven, Node, Podman or Docker, and the dependencies already downloaded (see below). The two test commands work with either container runtime; the scripts don't: they call `podman machine inspect`, `measure.mjs` also macOS's `sw_vers`, and both default `JAVA_HOME` to Homebrew's `openjdk@21`.
+Needs JDK 21, Maven, Node, Podman or Docker, and the dependencies already downloaded (see below). The two test commands and the scripts work with either container runtime: the scripts use a running Podman machine, and Docker otherwise (`runtime.mjs`). `measure.mjs` calls macOS's `sw_vers`, and both scripts default `JAVA_HOME` to Homebrew's `openjdk@21`.
 
-## Setup measured (2026-10-04)
+## Setup measured (2026-12-10)
 
 | | |
 |---|---|
-| Machine | Apple M5, 10 cores, 16 GiB, macOS 26.6.2 (arm64); Podman 5.8.2 client / 5.7.1 machine with 4 CPUs and 3814 MiB |
-| Load | Other work was running: the 1, 5 and 15 minute load averages at the start were 9.3, 7.4 and 6.5 on 10 cores. Nothing was stopped. |
-| Versions | Spring Boot 3.5.16 (with Tomcat 10.1.60 and the PostgreSQL JDBC driver 42.7.12 pinned in the pom, newer than its defaults), Testcontainers (Java) 1.21.4, WireMock 3.13.2, JDK 21.0.11, Maven 3.9.12, Node 24.13.0, Vitest 5.0.2, slicetest 0.9.0 with the uncommitted changes of this branch |
+| Machine | Apple M5, 10 cores, 16 GiB, macOS 26.6.2 (arm64); Docker Desktop 29.2.1 with 10 CPUs and 7836 MiB. The 2026-10-04 run used a Podman machine with 4 CPUs and 3814 MiB, which wouldn't start this time. |
+| Load | Other work may have been running: the 1, 5 and 15 minute load averages at the start were 3.1, 7.4 and 8.1 on 10 cores. Nothing was stopped. |
+| Versions | Spring Boot 4.2.0 (with Tomcat 11.0.29 and the PostgreSQL JDBC driver 42.7.15 pinned in the pom, newer than its defaults), Testcontainers (Java) 2.0.5, WireMock 3.13.2, JDK 21.0.11, Maven 3.9.12, Node 24.13.0, Vitest 5.1.2, slicetest 0.13.0 (commit 32a9395; the uncommitted changes were these scripts) |
 | Workers | A: one JVM, one test class, run serially. B: `workers: 1`. |
-| Warm | Maven's local repository and the `postgres:17-alpine` image already on the machine; the Podman machine already running. **Image pulls and dependency downloads are not measured.** |
+| Warm | Maven's local repository and the `postgres:19-alpine` image already on the machine, Docker already running, and both suites run once unmeasured beforehand. **Image pulls and dependency downloads are not measured.** |
 | Order | Every run is shuffled with a recorded seed (A: `junit.jupiter.execution.order.random.seed=i`, B: `--sequence.shuffle.tests --sequence.seed=i`, `i` = 1…20). A and B alternate run by run. |
 | Reuse | A starts a new container each run (Testcontainers' reuse is opt-in and off). B has two settings: `reuse off` (a new container and a migration each run, which is what CI does) and slicetest's local default, `reuse on` (the container and the migrated template are kept). |
 | Time | Wall clock of the whole command, including JVM / Node start. B's includes its `mvn package` (incremental after the first run); A's includes Maven's compile and surefire. |
 | Cold | `spring-boot-api/target` removed first. |
 
-Both suites now start `postgres:19-alpine`. The numbers below, and the versions in the table above, were measured on `postgres:17-alpine` before that change and haven't been re-measured.
-
 ## Results
 
-Wall-clock seconds. n is small and the machine was busy: read these as ranges, not as ratios.
+Wall-clock seconds. n is small and the load on the machine wasn't controlled: read these as ranges, not as ratios. The 2026-10-04 run (Podman, slicetest 0.9.0, Spring Boot 3.5) is in `results/` too.
 
 | Run | n | Median | Min – max | Failed runs |
 |---|---|---|---|---|
-| A cold | 3 | 5.48 | 5.34 – 5.56 | 0 |
-| A warm | 20 | 5.01 | 4.63 – 5.55 | 0 |
-| B cold, reuse off | 3 | 4.14 | 3.98 – 4.40 | 0 |
-| B warm, reuse off | 20 | 4.00 | 3.62 – 5.18 | 0 |
-| B warm, reuse on | 20 | 3.35 | 3.08 – 3.62 | 0 |
+| A cold | 3 | 4.69 | 4.64 – 5.02 | 0 |
+| A warm | 20 | 4.36 | 4.12 – 7.75 | 0 |
+| B cold, reuse off | 3 | 3.98 | 3.95 – 4.04 | 0 |
+| B warm, reuse off | 20 | 3.67 | 3.44 – 5.65 | 0 |
+| B warm, reuse on | 20 | 3.07 | 2.90 – 3.96 | 0 |
 
 All 66 runs passed all 9 cases, with 20 different shuffle seeds per side. That is the evidence for "no flaky failure seen in these runs", nothing more: 20 runs can't rule out a rare failure, and no percentile is claimed. The two sides don't do the same work: A runs the app inside the test JVM, B starts it as a process and talks to it over HTTP from Node, so the difference is not "the cost of slicetest".
 
@@ -114,6 +112,8 @@ Both detect all six, at the same cases. What differs is what the failure output 
 | M4 | `Expected exactly 1 requests matching the following pattern but received 2`, with the pattern. | The same count, then every call the stub received, with its body. |
 | M3 | `No requests exactly matched. Most similar request was:` with the expected and the closest actual request side by side. | The calls the stub received, with their bodies. |
 | M5, M6 | The expected and actual value (`expected: 404 but was: 204`). | The same, plus the response body (M6) or a diff of the JSON (M5). |
+
+Since the 2026-10-04 run, B's output for every failed case also lists the stub calls made during the scenario, with their status and body.
 
 Some of this is the author's A helper, not Spring's tooling: A's snapshot helper reports table names because that is what the case asserts, and could print rows. What was **not** measured: the time a person needs to find the cause from either output, and whether knowing the faults in advance (the same author wrote the faults, the suites and this page) changes it. That needs people who didn't write them.
 

@@ -1,0 +1,712 @@
+{
+  "environment": {
+    "date": "2026-12-10T11:17:31.047Z",
+    "os": "macOS 26.6.2 (arm64)",
+    "cpu": "Apple M5, 10 cores",
+    "memoryGiB": 16,
+    "loadAverageAtStart": [
+      3.10791015625,
+      7.3671875,
+      8.1298828125
+    ],
+    "containerRuntime": "Docker 29.2.1 (Docker Desktop)",
+    "containerResources": "10 CPUs, 7836 MiB",
+    "postgresImage": "sha256:5486f5ec5895b1865a92723024e364ed90d09f3def5380251a0523df50608baa",
+    "java": "openjdk version \"21.0.11\" 2026-04-21",
+    "maven": "Apache Maven 3.9.12 (848fbb4bf2d427b72bdb2471c22fced7ebd9a7a1)",
+    "springBoot": "4.2.0",
+    "testcontainers": "2.0.5",
+    "wiremock": "3.13.2 (wiremock-standalone, pinned in pom.xml)",
+    "node": "v24.13.0",
+    "vitest": "5.1.2",
+    "slicetest": "0.13.0, commit 32a9395 + uncommitted changes",
+    "workers": "A: one JVM, tests in one class, run serially. B: workers 1.",
+    "runnerNote": "Other processes on the machine were not stopped."
+  },
+  "cold": 3,
+  "warm": 20,
+  "loc": {
+    "A_support": {
+      "file": "ApiTestEnvironment.java",
+      "lines": 107
+    },
+    "A_cases": {
+      "file": "PollsApiTest.java",
+      "lines": 94
+    },
+    "A_config": {
+      "file": "pom.xml test dependencies + junit-platform.properties",
+      "lines": "see README"
+    },
+    "B_support": {
+      "file": "comparison/vitest.config.ts",
+      "lines": 29
+    },
+    "B_cases": {
+      "file": "comparison/slicetest/polls-comparison.test.ts",
+      "lines": 55
+    }
+  },
+  "runs": [
+    {
+      "side": "A",
+      "label": "A-cold",
+      "seed": 1,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 5020
+    },
+    {
+      "side": "B",
+      "label": "B-cold(reuse off)",
+      "seed": 1,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3978
+    },
+    {
+      "side": "A",
+      "label": "A-cold",
+      "seed": 2,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4642
+    },
+    {
+      "side": "B",
+      "label": "B-cold(reuse off)",
+      "seed": 2,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4043
+    },
+    {
+      "side": "A",
+      "label": "A-cold",
+      "seed": 3,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4692
+    },
+    {
+      "side": "B",
+      "label": "B-cold(reuse off)",
+      "seed": 3,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3947
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 1,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4597
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 1,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3787
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 1,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 2935
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 2,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4286
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 2,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3445
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 2,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 2924
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 3,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4117
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 3,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3551
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 3,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 2896
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 4,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4176
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 4,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3543
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 4,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 2946
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 5,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4206
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 5,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3481
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 5,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 2960
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 6,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4259
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 6,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3502
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 6,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 2966
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 7,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4210
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 7,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3526
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 7,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3067
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 8,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4189
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 8,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3503
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 8,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3046
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 9,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4342
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 9,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3515
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 9,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3324
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 10,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 5486
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 10,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3919
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 10,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3063
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 11,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 6167
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 11,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 5358
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 11,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3037
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 12,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 7750
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 12,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3775
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 12,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3202
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 13,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4365
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 13,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3821
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 13,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3100
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 14,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4432
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 14,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3653
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 14,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3097
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 15,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 6252
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 15,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4504
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 15,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3960
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 16,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 5863
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 16,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 5651
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 16,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3132
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 17,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4442
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 17,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3680
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 17,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3140
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 18,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4280
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 18,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3634
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 18,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3080
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 19,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4353
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 19,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3863
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 19,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3108
+    },
+    {
+      "side": "A",
+      "label": "A-warm",
+      "seed": 20,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 4769
+    },
+    {
+      "side": "B",
+      "label": "B-warm(reuse off)",
+      "seed": 20,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3835
+    },
+    {
+      "side": "B(reuse)",
+      "label": "B-reuse-warm",
+      "seed": 20,
+      "tests": 9,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "ms": 3014
+    }
+  ]
+}
