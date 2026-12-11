@@ -460,6 +460,16 @@ export const CONTAINER_KEYS = ["image", "port", "env", "command", "ready", "rese
 export const PROTO_KEYS = ["proto", "include"] as const satisfies readonly (keyof ProtoOptions)[];
 export const GRPC_KEYS = ["proto", "include", "separatePort", "minCoverage"] as const satisfies readonly (keyof GrpcAppOptions)[];
 export const DB_KEYS = ["engine", "image", "acceptEula", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
+/** One of these per `ready`, on the app and on services. */
+export const READY_KEYS = ["path", "log", "grpc"] as const;
+export const HOOK_KEYS = ["path", "method", "timeout"] as const satisfies readonly (keyof HookOptions)[];
+export const HTTP_KEYS = ["headers", "query", "follow", "timeout"] as const satisfies readonly (keyof RequestOptions)[];
+export const OPENAPI_KEYS = ["spec", "fromApp", "minCoverage"] as const;
+export const AUTH_KEYS = ["audience", "claims"] as const satisfies readonly (keyof AuthOptions)[];
+/** The keys each kind of `db.migrate` takes, the kind's own key first. */
+export const MIGRATE_KEYS = { atlas: ["atlas"], sql: ["sql"], command: ["command", "inputs", "env"] } as const;
+export const ATLAS_KEYS = ["dir"] as const;
+export const CONTAINER_READY_KEYS = ["log"] as const;
 
 function validate(opts: SlicetestOptions) {
   const fail = (msg: string) => {
@@ -515,7 +525,12 @@ function validate(opts: SlicetestOptions) {
     fail("app.command is required, e.g. { app: { command: \"node server.js\" } }");
   }
   const checkReady = (ready: AppOptions["ready"], where: string) => {
-    if (ready !== undefined && (!ready || typeof ready !== "object" || (!("path" in ready) && !("log" in ready) && !("grpc" in ready)))) fail(`${where}.ready must be { path }, { log } or { grpc: true }`);
+    if (ready === undefined) return;
+    const kinds = ready && typeof ready === "object" && !Array.isArray(ready) ? READY_KEYS.filter((k) => k in ready) : [];
+    if (ready && typeof ready === "object" && kinds.length === 0) checkKeys(ready, READY_KEYS, `${where}.ready.`);
+    if (kinds.length === 0) fail(`${where}.ready must be { path }, { log } or { grpc: true }`);
+    if (kinds.length > 1) fail(`${where}.ready takes one of path, log or grpc, got ${kinds.join(", ")}`);
+    checkKeys(ready, [kinds[0]!], `${where}.ready.`);
     if (ready && "grpc" in ready && ready.grpc !== true) fail(`${where}.ready.grpc must be true`);
     if (ready && "path" in ready && !(typeof ready.path === "string" && ready.path.startsWith("/"))) fail(`${where}.ready.path must start with "/", got ${JSON.stringify(ready.path)}`);
   };
@@ -536,7 +551,7 @@ function validate(opts: SlicetestOptions) {
   checkTimeout(opts.app.readyTimeout, "app.readyTimeout");
   if (opts.http !== undefined) {
     if (!opts.http || typeof opts.http !== "object" || Array.isArray(opts.http)) fail(`http must be { headers, timeout, follow }, got ${JSON.stringify(opts.http)}`);
-    checkKeys(opts.http, ["headers", "query", "follow", "timeout"], "http.");
+    checkKeys(opts.http, HTTP_KEYS, "http.");
     checkTimeout(opts.http.timeout, "http.timeout");
     if (opts.http.follow !== undefined && typeof opts.http.follow !== "boolean") fail(`http.follow must be true or false, got ${JSON.stringify(opts.http.follow)}`);
     const headers = opts.http.headers;
@@ -555,7 +570,7 @@ function validate(opts: SlicetestOptions) {
       const hook = p[key];
       if (hook === undefined) continue;
       if (!hook || typeof hook !== "object" || Array.isArray(hook)) fail(`${where}.${key} must be { path }, e.g. { path: "/__test/${key}" }`);
-      checkKeys(hook, ["path", "method", "timeout"], `${where}.${key}.`);
+      checkKeys(hook, HOOK_KEYS, `${where}.${key}.`);
       // Not just startsWith("/"): "//host/x" and "/\\host" resolve to another host.
       if (typeof hook.path !== "string" || !/^\/(?![/\\])[^\s\\]*$/.test(hook.path)) fail(`${where}.${key}.path must be a path on the app starting with "/" (no "//", backslash or spaces), got ${JSON.stringify(hook.path)}`);
       if (hook.method !== undefined && !(typeof hook.method === "string" && ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(hook.method.toUpperCase()))) fail(`${where}.${key}.method must be GET, POST, PUT, PATCH, DELETE or HEAD, got ${JSON.stringify(hook.method)}`);
@@ -579,6 +594,13 @@ function validate(opts: SlicetestOptions) {
       const v = c[key];
       if (v !== undefined && !(Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string"))) fail(`containers.${name}.${key} must be a list of strings, e.g. ["redis-cli", "FLUSHALL"]`);
     }
+    const ready = c.ready as unknown;
+    if (ready !== undefined) {
+      if (!isMapping(ready)) fail(`containers.${name}.ready must be { log }, e.g. { log: "Ready to accept connections" }, got ${JSON.stringify(ready)}`);
+      checkKeys(ready, CONTAINER_READY_KEYS, `containers.${name}.ready.`);
+      const log = (ready as { log?: unknown }).log;
+      if (!((typeof log === "string" && log) || log instanceof RegExp)) fail(`containers.${name}.ready.log must be text the container logs once it is ready, e.g. "Ready to accept connections", got ${JSON.stringify(log)}`);
+    }
   }
   if (opts.timeout !== undefined && !(Number.isInteger(opts.timeout) && opts.timeout >= 1)) fail(`timeout must be a positive whole number of milliseconds, got ${JSON.stringify(opts.timeout)}`);
   if (opts.workers !== undefined && !(Number.isInteger(opts.workers) && opts.workers >= 1)) fail(`workers must be a positive whole number, got ${JSON.stringify(opts.workers)}`);
@@ -598,7 +620,7 @@ function validate(opts: SlicetestOptions) {
   if (opts.mail !== undefined && typeof opts.mail !== "boolean") fail(`mail must be true or false, got ${JSON.stringify(opts.mail)}`);
   if (opts.auth !== undefined && typeof opts.auth !== "boolean") {
     if (!opts.auth || typeof opts.auth !== "object" || Array.isArray(opts.auth)) fail(`auth must be true or { audience, claims }, got ${JSON.stringify(opts.auth)}`);
-    for (const key of Object.keys(opts.auth)) if (key !== "audience" && key !== "claims") fail(`unknown key auth.${key} (expected audience, claims)`);
+    checkKeys(opts.auth, AUTH_KEYS, "auth.");
     if (opts.auth.audience !== undefined && typeof opts.auth.audience !== "string") fail("auth.audience must be a string");
     if (opts.auth.claims !== undefined && (!opts.auth.claims || typeof opts.auth.claims !== "object" || Array.isArray(opts.auth.claims))) fail("auth.claims must be a mapping of claim names to values");
   }
@@ -633,14 +655,27 @@ function validate(opts: SlicetestOptions) {
   if (migrate) {
     const keys = Object.keys(migrate).filter((k) => ["atlas", "sql", "command"].includes(k));
     if (keys.length !== 1) fail(`db.migrate takes exactly one of atlas / sql / command, got ${keys.join(", ") || "none"}`);
-    const menv = (migrate as { env?: unknown }).env;
-    if (menv !== undefined) {
-      if (!("command" in migrate)) fail("db.migrate.env is for a migration `command`; atlas and sql get the database URL themselves");
-      checkEnv(menv, "db.migrate.env");
+    const kind = keys[0] as keyof typeof MIGRATE_KEYS;
+    const m = migrate as Record<string, unknown>;
+    if (m.env !== undefined && kind !== "command") fail("db.migrate.env is for a migration `command`; atlas and sql get the database URL themselves");
+    if (m.inputs !== undefined && kind !== "command") fail("db.migrate.inputs is for a migration `command`; atlas and sql are cached by their own files");
+    checkKeys(m, MIGRATE_KEYS[kind], "db.migrate.");
+    if (kind === "atlas") {
+      if (!isMapping(m.atlas)) fail(`db.migrate.atlas must be { dir }, e.g. { dir: "file://migrations" }, got ${JSON.stringify(m.atlas)}`);
+      checkKeys(m.atlas, ATLAS_KEYS, "db.migrate.atlas.");
+      const dir = (m.atlas as { dir?: unknown }).dir;
+      if (typeof dir !== "string" || !dir) fail(`db.migrate.atlas.dir must be the migration directory, e.g. "file://migrations", got ${JSON.stringify(dir)}`);
+    }
+    if (kind === "sql" && (typeof m.sql !== "string" || !m.sql)) fail(`db.migrate.sql must be a SQL file or a directory of them, got ${JSON.stringify(m.sql)}`);
+    if (kind === "command") {
+      if (typeof m.command !== "string" || !m.command.trim()) fail(`db.migrate.command must be a command, e.g. "npx prisma migrate deploy", got ${JSON.stringify(m.command)}`);
+      if (m.inputs !== undefined && !(Array.isArray(m.inputs) && m.inputs.every((i) => typeof i === "string" && i))) fail(`db.migrate.inputs must be a list of files or directories, e.g. ["prisma/migrations"], got ${JSON.stringify(m.inputs)}`);
+      checkEnv(m.env, "db.migrate.env");
     }
   }
   const oas = opts.openapi;
   if (oas !== undefined) {
+    if (isMapping(oas)) checkKeys(oas, OPENAPI_KEYS, "openapi.");
     const spec = typeof oas === "object" && oas ? oas.spec : oas;
     const fromApp = typeof oas === "object" && oas ? oas.fromApp : undefined;
     if (fromApp !== undefined) {
