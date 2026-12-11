@@ -2,9 +2,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, NETWORK_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../../src/config/config.js";
+import {
+  APP_KEYS, ATLAS_KEYS, AUTH_KEYS, CONTAINER_KEYS, CONTAINER_READY_KEYS, DB_KEYS, GRPC_KEYS, HOOK_KEYS, HTTP_KEYS, MIGRATE_KEYS, NETWORK_KEYS, OPENAPI_KEYS, PROTO_KEYS,
+  READY_KEYS, resolveOptions, STUB_KEYS, TOP_LEVEL_KEYS, type SlicetestOptions,
+} from "../../src/config/config.js";
 import { RENAMED_KEYS } from "../../src/config/renamed-keys.js";
 import { REDACT_KEYS } from "../../src/reporting/redact.js";
 import { repoRoot } from "../support/paths.js";
@@ -51,6 +54,17 @@ test("the schema lists the keys config.ts accepts", () => {
   expect(current(p.grpc.properties).sort()).toEqual([...GRPC_KEYS].sort());
   expect(current(p.network.properties).sort()).toEqual([...NETWORK_KEYS].sort());
   expect(current(p.redact.oneOf[1].properties).sort()).toEqual([...REDACT_KEYS].sort());
+  const props = (nodes: Node[]) => nodes.map((n) => current(n.properties!).sort());
+  for (const at of [p.app, p.services.additionalProperties]) {
+    expect(props(at.properties.ready.oneOf).flat().sort()).toEqual([...READY_KEYS].sort());
+    for (const hook of ["reset", "idle"]) expect(current(at.properties[hook].properties).sort()).toEqual([...HOOK_KEYS].sort());
+  }
+  expect(current(p.http.properties).sort()).toEqual([...HTTP_KEYS].sort());
+  expect(current(p.openapi.oneOf[1].properties).sort()).toEqual([...OPENAPI_KEYS].sort());
+  expect(current(p.auth.oneOf[1].properties).sort()).toEqual([...AUTH_KEYS].sort());
+  expect(props(p.db.oneOf[1].properties.migrate.oneOf)).toEqual(Object.values(MIGRATE_KEYS).map((keys) => [...keys].sort()));
+  expect(current(p.db.oneOf[1].properties.migrate.oneOf[0].properties.atlas.properties).sort()).toEqual([...ATLAS_KEYS].sort());
+  expect(current(p.containers.additionalProperties.properties.ready.properties).sort()).toEqual([...CONTAINER_READY_KEYS].sort());
 });
 
 test.each(["examples/slicetest.config.yaml", "examples/slicetest.spring.config.yaml"])("%s matches the schema", (file) => {
@@ -108,4 +122,107 @@ include: [scenarios/**/*.scenario.yaml]
   expect(errors({ app: { command: "x" }, network: { proxy: false } })).toEqual([]);
   expect(errors({ app: { command: "x" }, network: { proxy: "socks5://p:1080" } })).toContain("/network/proxy must match pattern \"^https?://[^/]\"");
   expect(errors({ app: { command: "x" }, network: { ca: "corp.pem" } })).toContain("/network/ca must be array");
+});
+
+/** Every object the schema describes, as `path {key, …}`: one entry per oneOf / anyOf variant (`*`: every entry of a list or a map). */
+function objectShapes(node: Node = schema, at = ""): string[] {
+  const shapes: string[] = [];
+  if (node.properties) shapes.push(`${at || "(top level)"} {${Object.keys(node.properties).filter((k) => k !== "$schema").sort().join(", ")}}`);
+  for (const [key, child] of Object.entries(node.properties ?? {})) shapes.push(...objectShapes(child, at ? `${at}.${key}` : key));
+  const each = node.items ?? (typeof node.additionalProperties === "object" ? node.additionalProperties : undefined);
+  if (each) shapes.push(...objectShapes(each, `${at}.*`));
+  for (const variant of [...(node.oneOf ?? []), ...(node.anyOf ?? [])]) shapes.push(...objectShapes(variant, at));
+  return [...new Set(shapes)];
+}
+
+// A key the schema doesn't list must stop a run too: an editor without the schema, or `slicetest()` in vitest.config.ts, shows nothing.
+const X = { zzUnknown: 1 };
+const app = { command: "x" };
+const UNKNOWN_KEY_CASES: Record<string, [config: (x: object) => object, where: string]> = {
+  "(top level) {app, auth, containers, db, grpc, http, include, mail, network, offline, openapi, redact, services, strictStubs, stubs, timeout, workers}": [(x) => ({ app, ...x }), ""],
+  "app {build, command, cwd, env, idle, ready, readyTimeout, reset, restart, scope}": [(x) => ({ app: { ...app, ...x } }), "app."],
+  "app.ready {path}": [(x) => ({ app: { ...app, ready: { path: "/", ...x } } }), "app.ready."],
+  "app.ready {log}": [(x) => ({ app: { ...app, ready: { log: "up", ...x } } }), "app.ready."],
+  "app.ready {grpc}": [(x) => ({ app: { ...app, ready: { grpc: true, ...x } } }), "app.ready."],
+  "app.reset {method, path, timeout}": [(x) => ({ app: { ...app, reset: { path: "/r", ...x } } }), "app.reset."],
+  "app.idle {method, path, timeout}": [(x) => ({ app: { ...app, idle: { path: "/i", ...x } } }), "app.idle."],
+  "db {acceptEula, engine, ignoreChanges, image, keep, migrate, neon, queries, reuse, schemas, seed, server, url}": [(x) => ({ app, db: { ...x } }), "db."],
+  "db.migrate {atlas}": [(x) => ({ app, db: { migrate: { atlas: { dir: "file://m" }, ...x } } }), "db.migrate."],
+  "db.migrate.atlas {dir}": [(x) => ({ app, db: { migrate: { atlas: { dir: "file://m", ...x } } } }), "db.migrate.atlas."],
+  "db.migrate {sql}": [(x) => ({ app, db: { migrate: { sql: "schema.sql", ...x } } }), "db.migrate."],
+  "db.migrate {command, env, inputs}": [(x) => ({ app, db: { migrate: { command: "make migrate", ...x } } }), "db.migrate."],
+  "stubs.* {autoReply, grpc, hosts, name, openapi, recordings, upstream}": [(x) => ({ app, stubs: [{ name: "s", ...x }] }), "stubs.s."],
+  "stubs.*.grpc {include, proto}": [(x) => ({ app, stubs: [{ name: "s", grpc: { proto: "s.proto", ...x } }] }), "stubs.s.grpc."],
+  "openapi {fromApp, minCoverage, spec}": [(x) => ({ app, openapi: { spec: "openapi.yaml", ...x } }), "openapi."],
+  "http {follow, headers, query, timeout}": [(x) => ({ app, http: { ...x } }), "http."],
+  "grpc {include, minCoverage, proto, separatePort}": [(x) => ({ app, grpc: { proto: "a.proto", ...x } }), "grpc."],
+  "services.* {build, command, cwd, env, idle, ready, readyTimeout, reset, restart}": [(x) => ({ app, services: { w: { command: "w", ...x } } }), "services.w."],
+  "services.*.ready {path}": [(x) => ({ app, services: { w: { command: "w", ready: { path: "/", ...x } } } }), "services.w.ready."],
+  "services.*.ready {log}": [(x) => ({ app, services: { w: { command: "w", ready: { log: "up", ...x } } } }), "services.w.ready."],
+  "services.*.ready {grpc}": [(x) => ({ app, services: { w: { command: "w", ready: { grpc: true, ...x } } } }), "services.w.ready."],
+  "services.*.reset {method, path, timeout}": [(x) => ({ app, services: { w: { command: "w", reset: { path: "/r", ...x } } } }), "services.w.reset."],
+  "services.*.idle {method, path, timeout}": [(x) => ({ app, services: { w: { command: "w", idle: { path: "/i", ...x } } } }), "services.w.idle."],
+  "containers.* {command, env, image, port, ready, reset}": [(x) => ({ app, containers: { c: { image: "redis", port: 6379, ...x } } }), "containers.c."],
+  "containers.*.ready {log}": [(x) => ({ app, containers: { c: { image: "redis", port: 6379, ready: { log: "Ready", ...x } } } }), "containers.c.ready."],
+  "redact {columns, defaults, headers, keys, patterns}": [(x) => ({ app, redact: { ...x } }), "redact."],
+  "network {ca, noProxy, proxy}": [(x) => ({ app, network: { ...x } }), "network."],
+  "auth {audience, claims}": [(x) => ({ app, auth: { ...x } }), "auth."],
+};
+
+test("every object in the schema has a case below, so a new section can't skip the unknown-key check", () => {
+  expect(Object.keys(UNKNOWN_KEY_CASES).sort()).toEqual(objectShapes().sort());
+});
+
+describe.each(Object.entries(UNKNOWN_KEY_CASES))("%s", (_, [config, where]) => {
+  test("is accepted as written, by the schema and by a run", () => {
+    expect(errors(config({}))).toEqual([]);
+    expect(() => resolveOptions(config({}) as SlicetestOptions, "/")).not.toThrow();
+  });
+  test("rejects a key it doesn't list, in the schema and in a run", () => {
+    expect(errors(config(X)).join("\n")).toMatch(/must NOT have additional properties|must match exactly one schema/);
+    expect(() => resolveOptions(config(X) as SlicetestOptions, "/")).toThrow(`unknown key ${where}zzUnknown`);
+  });
+});
+
+/** Every key path of the schema, dotted (`*`: every entry of a list or a map), through oneOf / anyOf. */
+function keyPaths(node: Node = schema, at = ""): string[] {
+  const paths = Object.entries(node.properties ?? {}).flatMap(([key, child]) => {
+    const here = at ? `${at}.${key}` : key;
+    return [here, ...keyPaths(child, here)];
+  });
+  const each = node.items ?? (typeof node.additionalProperties === "object" ? node.additionalProperties : undefined);
+  if (each) paths.push(...keyPaths(each, `${at}.*`));
+  for (const variant of [...(node.oneOf ?? []), ...(node.anyOf ?? [])]) paths.push(...keyPaths(variant, at));
+  return [...new Set(paths)];
+}
+
+test("docs/configuration.md documents every key of the schema", () => {
+  const doc = readFileSync(path.join(root, "docs/configuration.md"), "utf8");
+  const reference = doc.slice(doc.indexOf("## Configuration reference"));
+  // A row per option; a nested key may be named in its parent's row (`app.reset`: `{ path, method?, timeout? }`).
+  const rows = new Map([...reference.matchAll(/^\| `([^`]+)` \|(.*)$/gm)].map(([, option, rest]) => [option!, rest!]));
+  const undocumented = keyPaths().filter((p) => p !== "$schema" && !schemaAt(p)?.deprecated).filter((p) => {
+    // A service takes the app's keys (pinned above), so `app.reset` documents `services.*.reset`.
+    const segments = p.replace(/^services\.\*\./, "app.").split(".").filter((s) => s !== "*");
+    const option = segments.join(".");
+    if (rows.has(option) || [...rows.keys()].some((k) => k.startsWith(`${option}.`))) return false;
+    for (let n = segments.length - 1; n > 0; n--) {
+      const row = rows.get(segments.slice(0, n).join("."));
+      if (row) return !new RegExp(`\\b${segments.at(-1)}\\b`).test(row);
+    }
+    return true;
+  });
+  expect(undocumented, "add a row to the table under \"Configuration reference\", or name the key in its parent's row").toEqual([]);
+});
+
+test("`npx slicetest --help` names every top-level key, and each section's keys, in its config summary", async () => {
+  const { HELP } = await import("../../src/cli/help.js");
+  const summary = HELP.slice(HELP.indexOf("\nConfig "));
+  // An entry may go on over lines indented deeper than its key.
+  const lines = new Map([...summary.matchAll(/^ {2}(\w+):\s+(.*(?:\n {3,}.*)*)$/gm)].map(([, key, rest]) => [key!, rest!]));
+  expect([...lines.keys()].sort()).toEqual([...TOP_LEVEL_KEYS].sort());
+  const sections = { app: APP_KEYS.filter((k) => k !== "baseEnv"), db: DB_KEYS, stubs: STUB_KEYS, containers: CONTAINER_KEYS, grpc: GRPC_KEYS, http: HTTP_KEYS, network: NETWORK_KEYS, redact: REDACT_KEYS, openapi: OPENAPI_KEYS, auth: AUTH_KEYS };
+  for (const [section, keys] of Object.entries(sections)) {
+    expect(keys.filter((k) => !new RegExp(`\\b${k}\\b`).test(lines.get(section)!)), `${section} keys missing from the --help config summary (src/cli/help.ts)`).toEqual([]);
+  }
 });
