@@ -70,6 +70,7 @@ test.each([
   [{ ...valid, http: { timout: 5 } }, 'unknown key http.timout; did you mean "timeout"?'],
   [{ app: { command: "x", ready: { grpc: "yes" } } }, "app.ready.grpc must be true"],
   [{ app: { command: "x", ready: { path: "/health", timeot: 5 } } }, "unknown key app.ready.timeot (expected path)"],
+  [{ app: { command: "x", ready: { path: "/health", "": 1 } } }, "unknown key app.ready. (expected path)"],
   [{ app: { command: "x", ready: { path: "/health", timeout: 180000 } } }, 'unknown key app.ready.timeout; did you mean "app.readyTimeout"?'],
   [{ app: { command: "x", ready: { path: "/health", log: "listening" } } }, "app.ready takes one of path, log or grpc, got path, log"],
   [{ ...valid, services: { worker: { command: "x", ready: { log: "up", timeout: 5 } } } }, 'unknown key services.worker.ready.timeout; did you mean "services.worker.readyTimeout"?'],

@@ -3,11 +3,7 @@ import { gradleShared } from "./project.js";
 const BOOT = "org.springframework.boot";
 const quoted = (id: string) => new RegExp(`["'\`]${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`]`);
 
-/**
- * The Gradle modules that apply the Spring Boot plugin: by its id, by a convention plugin of build-logic/ or
- * buildSrc/ that applies it (`conventions.boot-application`), or by the version catalog's alias for it.
- * `apply false` only makes the plugin available, so a line that has it doesn't count.
- */
+/** A line with `apply false` doesn't count: it only makes the plugin available to the modules. */
 export async function springBootModules(appRoot: string, buildFile: string, subprojects: { path: string; text: string }[]) {
   const shared = await gradleShared(appRoot);
   const ids = new Map<string, string | undefined>([[BOOT, undefined]]);

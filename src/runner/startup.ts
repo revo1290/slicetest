@@ -87,10 +87,8 @@ export async function noteStartupRows(rows: (readonly [string, number])[], marke
   if (markerDir) {
     const claimed = await writeFile(path.join(markerDir, "startup-rows"), "", { flag: "wx" }).then(
       () => true,
-      (e: NodeJS.ErrnoException) => {
-        if (e.code === "EEXIST") return false;
-        throw e;
-      },
+      // Any other failure (the directory is gone) still prints: a notice is not worth a worker that won't start.
+      (e: NodeJS.ErrnoException) => e.code !== "EEXIST",
     );
     if (!claimed) return;
   }

@@ -483,7 +483,7 @@ function validate(opts: SlicetestOptions) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
     for (const key of Object.keys(value)) {
       if (allowed.includes(key) || key === "$schema") continue;
-      const joined = parent && parent.key + key[0]!.toUpperCase() + key.slice(1);
+      const joined = parent && key && parent.key + key.charAt(0).toUpperCase() + key.slice(1);
       if (parent && joined && parent.allowed.includes(joined)) fail(`unknown key ${where}${key}; did you mean "${parent.where}${joined}"?`);
       // Close in spelling, or sharing the first four letters (`servers` / `services`, `migrations` / `migrate`).
       const near = allowed

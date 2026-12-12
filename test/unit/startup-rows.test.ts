@@ -6,6 +6,12 @@ import { noteStartupRows, rowsWrittenAtStartup } from "../../src/runner/startup.
 
 afterEach(() => vi.restoreAllMocks());
 
+test("a start-up directory that is gone doesn't stop the notice", async () => {
+  const text = written();
+  await noteStartupRows([["users", 1]], path.join(os.tmpdir(), "slicetest-gone", "nope"));
+  expect(text().join("")).toContain("the app wrote rows at start-up (users: 1)");
+});
+
 const written = () => {
   const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   return () => write.mock.calls.map(([text]) => String(text));
