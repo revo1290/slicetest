@@ -38,6 +38,8 @@ npx slicetest --timeout 30000 # how long a scenario may run, 5000 ms by default;
 npx slicetest --version       # the installed version; an unknown option names the nearest one
 ```
 
+A mistake in a scenario or the config, and a setup that failed (a build, a migration), print their message without the frames of slicetest, Vitest and Node. `SLICETEST_DEBUG=1 npx slicetest` keeps every frame, for reporting a bug in slicetest itself.
+
 ## Watch mode, and running only what failed
 
 `--watch` reruns a scenario file when you save it, as Vitest does, and also when the app's own source changes, whatever its language: every file under the `cwd` of `app` and of each of `services` counts, except what builds, runs and tools write there (`node_modules`, `__pycache__`, `target`, `build`, `dist`, `bin`, `obj`, `tmp`, `log`, `.venv`, `vendor`, `*.log`, SQLite files, snapshots, …), files git ignores, test files and scenarios (Vitest reruns those itself), and what the run writes (`--diagrams`, `--output-file`). After such a change, `app.build` (and each service's `build`) runs again, the app is started fresh for the rerun, and every scenario runs:

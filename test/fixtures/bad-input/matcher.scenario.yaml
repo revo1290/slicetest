@@ -1,0 +1,9 @@
+scenarios:
+  - name: an unknown matcher
+    steps:
+      - request: GET /
+        expect: { json: { name: { $notContains: x } } }
+  - name: a wrong value
+    steps:
+      - request: GET /
+        expect: { json: { name: grace } }

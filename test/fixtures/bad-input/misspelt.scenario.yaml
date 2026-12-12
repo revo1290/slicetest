@@ -1,0 +1,5 @@
+scenarios:
+  - name: a misspelt key
+    steps:
+      - request: GET /
+        expect: { status: 200, jsn: { name: ada } }

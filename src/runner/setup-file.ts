@@ -13,6 +13,8 @@ const shared = globalThis as { __slicetestRuntime?: Promise<Runtime> };
 
 beforeAll(async () => {
   const options = inject("slicetestOptions");
+  const setupError = inject("slicetestSetupError");
+  if (setupError) throw new Error(setupError);
   const buildError = inject("slicetestWatch")?.buildError;
   if (buildError) throw new Error(buildError);
   try {

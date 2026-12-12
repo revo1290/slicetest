@@ -27,6 +27,8 @@ export default defineConfig({
       "test/fixtures/migrate-env/vitest.config.ts",
       "test/fixtures/data-seed/vitest.config.ts",
       "test/fixtures/startup-rows/vitest.config.ts",
+      "test/fixtures/bad-input/vitest.config.ts",
+      "test/fixtures/bad-migration/vitest.config.ts",
     ],
   },
 });

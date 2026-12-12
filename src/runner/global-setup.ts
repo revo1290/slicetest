@@ -27,20 +27,19 @@ export default async function setup(project: TestProject) {
       const { trust } = await machineNetwork(opts.root, opts.network);
       for (const w of trust.warnings) process.stderr.write(`slicetest: ${w}\n`);
     } catch (e) {
-      markSetupFailed();
-      throw e;
+      return failSetup(project, opts, e);
     }
   }
   // Builds don't need the database, so they run while it starts.
   const builds = buildAll(opts);
   builds.catch(() => {});
   // No database (`db: false`): nothing to start or migrate, only the builds to wait for.
+  let failure: unknown;
   const database = await (opts.db.none ? builds.then(() => undefined) : startDatabase(opts, builds)).catch((e: unknown) => {
-    markSetupFailed();
-    // Build and migration output, database URLs included.
-    Redactor.from(opts.redact).error(e);
-    throw e;
+    failure = e;
+    return undefined;
   });
+  if (failure) return failSetup(project, opts, failure);
 
   // Each worker writes the documented responses it saw here; they are merged when the run ends.
   const coverageDir = opts.openapi.app || opts.openapi.fromApp ? await mkdtemp(path.join(os.tmpdir(), "slicetest-coverage-")) : undefined;
@@ -58,6 +57,7 @@ export default async function setup(project: TestProject) {
   // Workers add a record per scenario here (SLICETEST_REPORT); the page is rendered from them when the run ends.
   const reportDir = process.env.SLICETEST_REPORT ? path.resolve(opts.root, process.env.SLICETEST_REPORT) : undefined;
   if (reportDir) await clearRecords(reportDir);
+  project.provide("slicetestSetupError", "");
   project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir, startupDir });
 
   return async () => {
@@ -78,6 +78,19 @@ export default async function setup(project: TestProject) {
       await recordResults(project, opts.root);
     }
   };
+}
+
+/**
+ * A setup that failed (a build, a migration, a container) fails every test file with its message. Thrown from here, Vitest
+ * would print it under "Unhandled Errors" with a warning about false positives, as if slicetest had crashed.
+ */
+function failSetup(project: TestProject, opts: ResolvedOptions, error: unknown) {
+  markSetupFailed();
+  // Build and migration output, database URLs included.
+  Redactor.from(opts.redact).error(error);
+  project.provide("slicetestDb", { adminUrl: "", template: "", prefix: "" });
+  project.provide("slicetestSetupError", error instanceof Error ? error.message : String(error));
+  return async () => {};
 }
 
 /** The HTML report of the run. A page that can't be written is said so; it never fails the run. */
