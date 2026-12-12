@@ -8,7 +8,7 @@ import { Dependency } from "../environment/containers.js";
 import { formatGrpcCall, formatStubCall } from "../reporting/call-format.js";
 import { callHook, pollIdle, probeIdle } from "./hooks.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
-import { blockedHint, ensureWorkerDatabase, fetchAppSpec, wireFallbacks } from "./startup.js";
+import { blockedHint, ensureWorkerDatabase, fetchAppSpec, noteStartupRows, rowsWrittenAtStartup, wireFallbacks } from "./startup.js";
 import { connectionVars } from "../database/connection.js";
 import { Db, observeDbChanges, formatChanges, noDatabase } from "../database/db.js";
 import { diagramPage, failureDiagram, sequenceDiagram } from "../reporting/diagram.js";
@@ -151,7 +151,7 @@ export class Runtime {
     return this.#http;
   }
 
-  static async start(opts: ResolvedOptions, shared: { adminUrl: string; template: string; prefix: string; coverageDir?: string; recordDir?: string; usageDir?: string; grpcCoverageDir?: string }) {
+  static async start(opts: ResolvedOptions, shared: { adminUrl: string; template: string; prefix: string; coverageDir?: string; recordDir?: string; usageDir?: string; grpcCoverageDir?: string; startupDir?: string }) {
     const engine = opts.db.none ? undefined : await engineFor(opts);
     const url = engine ? await ensureWorkerDatabase(engine, shared.adminUrl, shared.template, shared.prefix) : "";
     const stubs = new Map<string, Stub>();
@@ -186,6 +186,8 @@ export class Runtime {
             seedFiles: seedFiles(opts.db.seed).map((f) => path.resolve(opts.root, f)),
           })
         : noDatabase();
+      // Taken before anything starts: a row the app writes while booting is what the first reset would empty without a word.
+      const rowsBefore = engine ? await db.rowCounts().catch(() => undefined) : undefined;
       const started = await Promise.allSettled(Object.entries(opts.containers).map(async ([name, c]) => containers.set(name, await Dependency.start(name, c))));
       const failed = started.find((r) => r.status === "rejected");
       if (failed) throw failed.reason;
@@ -241,6 +243,11 @@ export class Runtime {
         vars[`service.${name}.port`] = String(started.port);
       }
       const app = await App.start(opts.app, opts.root, vars);
+      if (db && rowsBefore) {
+        // A notice only: a count that fails here is not a reason to stop the run.
+        const rows = await db.rowCounts().then((after) => rowsWrittenAtStartup(rowsBefore, after), () => []);
+        await noteStartupRows(rows, shared.startupDir);
+      }
       if (opts.openapi.fromApp) specs.app = await fetchAppSpec(app.url, opts.openapi.fromApp, shared.coverageDir);
       const runtime = new Runtime(app, services, db, stubs, opts, vars, specs, shared.coverageDir, recorders, shared.recordDir, containers, mailbox, issuer, queryLog, interceptor, neon);
       runtime.#usageDir = shared.usageDir;

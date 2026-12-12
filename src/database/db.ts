@@ -228,6 +228,16 @@ export class Db {
     return log.queries(mark);
   }
 
+  /** Rows in each table a reset empties, by table name. */
+  async rowCounts(): Promise<Map<string, number>> {
+    const tables = await this.#listTables();
+    const counts = new Map<string, number>();
+    if (!tables.length) return counts;
+    const results = await this.#driver.queryAll(tables.map((t) => `SELECT count(*) AS n FROM ${t.quoted}`));
+    tables.forEach((t, i) => counts.set(t.name, Number(results[i]![0]?.n ?? 0)));
+    return counts;
+  }
+
   /** Empty every data table without dropping the app's connections, then re-apply the seed. */
   async reset() {
     // Listed again each time: a table the app or a scenario created since the last reset must be emptied too.

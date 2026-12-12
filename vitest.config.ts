@@ -26,6 +26,7 @@ export default defineConfig({
       "test/fixtures/grpc/vitest.config.ts",
       "test/fixtures/migrate-env/vitest.config.ts",
       "test/fixtures/data-seed/vitest.config.ts",
+      "test/fixtures/startup-rows/vitest.config.ts",
     ],
   },
 });

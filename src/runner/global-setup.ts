@@ -53,10 +53,12 @@ export default async function setup(project: TestProject) {
   const usageDir = Object.keys(opts.openapi.stubs).length || Object.keys(opts.grpc.stubs).length ? await mkdtemp(path.join(os.tmpdir(), "slicetest-usage-")) : undefined;
   // The app's gRPC methods (and statuses) the scenarios called.
   const grpcCoverageDir = opts.grpc.app ? await mkdtemp(path.join(os.tmpdir(), "slicetest-grpc-coverage-")) : undefined;
+  // The first worker whose app wrote rows while starting says so here; the others stay quiet.
+  const startupDir = opts.db.none ? undefined : await mkdtemp(path.join(os.tmpdir(), "slicetest-startup-"));
   // Workers add a record per scenario here (SLICETEST_REPORT); the page is rendered from them when the run ends.
   const reportDir = process.env.SLICETEST_REPORT ? path.resolve(opts.root, process.env.SLICETEST_REPORT) : undefined;
   if (reportDir) await clearRecords(reportDir);
-  project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir });
+  project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir, startupDir });
 
   return async () => {
     try {
@@ -68,6 +70,7 @@ export default async function setup(project: TestProject) {
         if (coverageDir) coverage = await reportCoverage(opts, coverageDir, partial);
         if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, partial);
       }
+      if (startupDir) await rm(startupDir, { recursive: true, force: true });
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
