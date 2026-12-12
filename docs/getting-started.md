@@ -10,6 +10,8 @@ npm i -D slicetest vitest
 
 In a project without a `package.json` (Python, Go, Ruby, PHP, Java, …), run `npm init -y` first; the app itself doesn't change.
 
+If npm stops with `ERESOLVE` and names `@types/node`, the project has a version Vitest 5 doesn't accept (it asks for 22, or 24 and later; a project made by `create-next-app` had 20 when this was written). Install a newer one in the same command: `npm i -D @types/node@22 vitest slicetest`.
+
 A database in a container needs Docker or Podman; without them, PostgreSQL installed on the machine is used instead ([Without Docker](databases.md#without-docker-postgresql-installed-on-the-machine)). SQLite needs nothing, and an existing Postgres server works too: set `SLICETEST_DATABASE_URL`.
 
 ## 2. From nothing to a first run

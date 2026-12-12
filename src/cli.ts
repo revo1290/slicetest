@@ -37,8 +37,9 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (positionals[0] === "init") {
     const { init } = await import("./cli/init.js");
-    const { files, notes } = await init(process.cwd(), { force: values.force });
+    const { files, notes, tips } = await init(process.cwd(), { force: values.force });
     process.stdout.write(`Created ${files.join(", ")}.\n\nWhat was detected (check these in the config):\n${notes.map((n) => `  - ${n}`).join("\n")}\n`);
+    if (tips.length) process.stdout.write(`\nTips:\n${tips.map((n) => `  - ${n}`).join("\n")}\n`);
     if (!values.run) {
       process.stdout.write("\nNext: npx slicetest doctor checks what a run needs, then npx slicetest runs the scenarios.\n(npx slicetest init --run does all three.)\n");
       return;

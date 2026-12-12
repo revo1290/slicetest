@@ -60,14 +60,25 @@ test.each([
 });
 
 test("an unknown project gets a placeholder command and explanations", async () => {
-  const { config, notes } = await detect(await project({}));
+  const { config, notes, tips } = await detect(await project({}));
   expect(config.app.command).toContain("TODO");
   expect(config.db).toBeUndefined();
-  expect(notes).toEqual([
-    "app: couldn't tell how to start the app. Set app.command.",
-    "db: no migrations found; the database starts empty. Set db.migrate.",
-    "network: URLs written in the code (https://api.example.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls",
-  ]);
+  expect(notes).toEqual(["app: couldn't tell how to start the app. Set app.command.", "db: no migrations found; the database starts empty. Set db.migrate."]);
+  // Fixed advice, not something found in the project: kept apart so it isn't read as a detection.
+  expect(tips).toEqual(["network: calls to URLs written in the code (such as https://api.github.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls"]);
+});
+
+test("@vercel/blob becomes a stub on vercel.com, with the placeholder token the SDK parses a store id from", async () => {
+  const root = await project({
+    "package.json": JSON.stringify({ scripts: { start: "next start" }, dependencies: { next: "16", "@vercel/blob": "2" } }),
+    ".env.example": "BLOB_READ_WRITE_TOKEN=\n",
+  });
+
+  const { config, notes } = await detect(root);
+
+  expect(config.stubs).toContainEqual({ name: "blob", hosts: ["vercel.com"] });
+  expect(config.app.env).toMatchObject({ BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_slicetest_slicetest" });
+  expect(notes).toContain("stubs.blob: @vercel/blob calls vercel.com; the stub answers there (register its routes in scenarios)");
 });
 
 test("init writes a config with the detections as comments, and refuses to overwrite", async () => {
@@ -82,6 +93,8 @@ test("init writes a config with the detections as comments, and refuses to overw
   expect(text.split("\n")[0]).toBe(`# yaml-language-server: $schema=https://unpkg.com/slicetest@${version}/schema/config.schema.json`);
   expect(text).toContain("# - db: schema.sql");
   expect(parse(text)).toMatchObject({ app: { command: "npm start", env: { PORT: "{{app.port}}" } }, db: { migrate: { sql: "schema.sql" } } });
+  // The fixed advice sits under its own heading, below what was found.
+  expect(text).toMatch(/# - db: schema\.sql[^\n]*\n(# - [^\n]*\n)*#\n# Tips:\n# - network: calls to URLs written in the code \(such as https:\/\/api\.github\.com\)/);
   await expect(init(root)).rejects.toThrow("already exists. Use --force to overwrite.");
   await expect(init(root, { force: true })).resolves.toBeDefined();
 });

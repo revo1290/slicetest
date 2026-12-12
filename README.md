@@ -103,6 +103,8 @@ The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASC
 npm i -D slicetest vitest
 ```
 
+If npm stops with `ERESOLVE` and names `@types/node` (Vitest 5 asks for 22, or 24 and later; a project made by `create-next-app` had 20 when this was written), install it in the same command: `npm i -D @types/node@22 vitest slicetest`.
+
 You also need Docker or Podman, or PostgreSQL installed on the machine (`npx slicetest doctor` checks). slicetest finds a running Podman machine on its own (on Windows too). Alternatively, pass `db.url` or set `SLICETEST_DATABASE_URL` to use an existing Postgres server, for example a CI service container.
 
 The engines other than Postgres, running without a container runtime, and the differences on Windows are in [Databases and platforms](docs/databases.md): [PostgreSQL installed on the machine](docs/databases.md#without-docker-postgresql-installed-on-the-machine), [MySQL and MariaDB](docs/databases.md#mysql), [SQL Server](docs/databases.md#sql-server) and [SQLite](docs/databases.md#sqlite).
