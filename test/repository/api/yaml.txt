@@ -196,6 +196,7 @@ interface RequestStep {
         headers?: Record<string, unknown>;
         json?: unknown;
         text?: unknown;
+        html?: unknown;
         queries?: number;
         schema?: string | object;
     };
@@ -290,6 +291,7 @@ interface SubmitStep {
         headers?: Record<string, unknown>;
         json?: unknown;
         text?: unknown;
+        html?: unknown;
         schema?: string | object;
     };
     capture?: Record<string, string>;

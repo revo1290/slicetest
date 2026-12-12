@@ -1,0 +1,27 @@
+import { expect, test } from "vitest";
+import { verifyResponse } from "../../src/scenario-yaml/verify.js";
+import { hasRenderedElements, visibleHtml } from "../../src/protocols/html.js";
+import type { HttpResponse } from "../../src/protocols/http.js";
+
+// What Next.js 16 sends for a page whose client provider renders nothing before it mounts.
+const rscOnly = `<!DOCTYPE html><html><head><style>.a{content:"hello"}</style><script>window.x="hello"</script></head><body><div hidden=""><!--$--><!--/$--></div><script>self.__next_f.push([1,"{\\"initialItems\\":[{\\"title\\":\\"hello\\"}]}"])</script></body></html>`;
+
+const response = (text: string): HttpResponse => ({ method: "GET", url: "http://app/", status: 200, headers: new Headers({ "content-type": "text/html" }), text, json: undefined, durationMs: 1 });
+
+test("visibleHtml drops scripts, styles, templates and comments, and keeps the markup and text between them", () => {
+  expect(visibleHtml(rscOnly)).toBe(`<!DOCTYPE html><html><head></head><body><div hidden=""></div></body></html>`);
+  expect(visibleHtml("<p>a</p><SCRIPT type='x'>1 < 2</SCRIPT><template><b>t</b></template><!-- c --><p>b</p>")).toBe("<p>a</p><p>b</p>");
+});
+
+test("hasRenderedElements is false when the body holds only scripts, comments and hidden elements", () => {
+  expect(hasRenderedElements(rscOnly)).toBe(false);
+  expect(hasRenderedElements("<html><body><script>1</script></body></html>")).toBe(false);
+  expect(hasRenderedElements("<html><body><main><h1>Items</h1></main><script>1</script></body></html>")).toBe(true);
+  expect(hasRenderedElements("<p>a fragment</p>")).toBe(true);
+});
+
+test("expect.html matches the page without its scripts, so text that only the RSC payload holds does not pass", () => {
+  expect(() => verifyResponse(response(rscOnly), { text: { $contains: "hello" } }, {})).not.toThrow();
+  expect(() => verifyResponse(response(rscOnly), { html: { $contains: "hello" } }, {})).toThrow("response html");
+  expect(() => verifyResponse(response("<body><ul><li>hello</li></ul><script>x</script></body>"), { html: { $contains: "<li>hello</li>" } }, {})).not.toThrow();
+});

@@ -6,6 +6,8 @@
  * forms carry the action id and bound arguments in hidden inputs.
  */
 
+import { hasRenderedElements } from "./html.js";
+
 export interface SubmitOptions {
   /**
    * The submit button to press, by its text, `value`, `name` or `id`. Pressing it
@@ -180,7 +182,10 @@ function describe(form: ParsedForm, i: number) {
 export function formRequest(html: string, opts: SubmitOptions = {}): FormRequest {
   const forms = parseForms(html);
   const list = () => (forms.length ? forms.map((f, i) => `  ${describe(f, i)}`).join("\n") : "  (none)");
-  if (forms.length === 0) throw new Error("slicetest: submit: the page has no <form>");
+  if (forms.length === 0) {
+    const drawn = hasRenderedElements(html) ? "" : "; its <body> holds no elements besides scripts, so the form is probably drawn by JavaScript in a browser, which slicetest doesn't run";
+    throw new Error(`slicetest: submit: the page has no <form>${drawn}`);
+  }
 
   let form: ParsedForm | undefined;
   if (opts.form !== undefined) {
@@ -285,6 +290,11 @@ export function formRequest(html: string, opts: SubmitOptions = {}): FormRequest
   const pick = (attr: string) => (button && button.attrs[`form${attr}`] !== undefined ? button.attrs[`form${attr}`] : form.attrs[attr]);
   const method = (pick("method") ?? "get").toUpperCase() === "POST" ? "POST" : "GET";
   const action = pick("action") ?? "";
+  if (/^\s*javascript:/i.test(action)) {
+    throw new Error(
+      `slicetest: submit: the form's action is ${JSON.stringify(action)}, a script that only runs in a browser. React writes it for a form whose action is a client function; pass a Server Action to \`action\` directly, or call the Route Handler with \`request:\``,
+    );
+  }
   const multipart = method === "POST" && (pick("enctype") ?? "").toLowerCase() === "multipart/form-data";
   if (files.size && !multipart) {
     throw new Error(`slicetest: submit: the form sends ${method === "GET" ? "a GET" : "urlencoded"} data, which can't carry files; a browser would send only the file name. Upload forms need method="post" enctype="multipart/form-data"`);

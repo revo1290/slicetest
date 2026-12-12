@@ -913,6 +913,9 @@
                   "description": "Subset of the response JSON"
                 },
                 "text": {},
+                "html": {
+                  "description": "A matcher for the HTML response without comments and the content of <script>, <style> and <template>: { $contains: \"<li>hello</li>\" }. `text` matches the whole body, which in a Next.js page includes the payload React hydrates from"
+                },
                 "events": {
                   "type": "array",
                   "items": {
@@ -1286,6 +1289,9 @@
                   "description": "Subset of the response JSON"
                 },
                 "text": {},
+                "html": {
+                  "description": "A matcher for the HTML response without comments and the content of <script>, <style> and <template>: { $contains: \"<li>hello</li>\" }. `text` matches the whole body, which in a Next.js page includes the payload React hydrates from"
+                },
                 "events": {
                   "type": "array",
                   "items": {

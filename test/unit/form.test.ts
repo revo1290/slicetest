@@ -87,6 +87,7 @@ test("explains what is on the page when the form, button or field doesn't exist"
   const html = `<form id="a" method="post" action="/a"><input name="email"><button>Save</button></form><form action="/s"><button>Search</button></form>`;
 
   expect(() => formRequest("<p>no forms</p>")).toThrow("the page has no <form>");
+  expect(() => formRequest("<p>no forms</p>")).not.toThrow("JavaScript");
   expect(() => formRequest(html)).toThrow(/the page has 2 forms; pick one with `button` or `form`. Forms:\n  #a \(POST \/a; buttons: "Save"\)\n  form 1 \(GET \/s; buttons: "Search"\)/);
   expect(() => formRequest(html, { button: "Delete" })).toThrow('no submit button "Delete"');
   expect(() => formRequest(html, { form: "x" })).toThrow('no form "x" on the page');
@@ -200,4 +201,21 @@ test("form bodies with __proto__ or constructor keys stay plain fields and leave
 test("a numeric character reference outside Unicode reads as U+FFFD, as browsers read it, instead of failing the submit", () => {
   const page = `<form method="post" action="/x"><input name="a" value="&#999999999;&#x110000;&#0;&#xD800;&#65;"><button>Go</button></form>`;
   expect(parseForm(String(formRequest(page).body))).toEqual({ a: "����A" });
+});
+
+test("a page whose body only holds scripts says it is drawn by JavaScript, which slicetest doesn't run", () => {
+  const html = `<html><body><script>self.__next_f.push([1,"x"])</script></body></html>`;
+
+  expect(() => formRequest(html)).toThrow("the page has no <form>; its <body> holds no elements besides scripts, so the form is probably drawn by JavaScript in a browser, which slicetest doesn't run");
+});
+
+test("a form React gives a client function as its action is refused: it can't be sent without JavaScript", () => {
+  // React 19 writes this for <form action={fn}> where fn isn't a Server Action; Next.js 16 keeps it in the HTML.
+  const html = `<form action="javascript:throw new Error(&#x27;React form unexpectedly submitted.&#x27;)"><input name="title"/><button type="submit">作成</button></form>`;
+
+  expect(() => formRequest(html, { button: "作成", fields: { title: "hello" } })).toThrow(
+    `slicetest: submit: the form's action is "javascript:throw new Error('React form unexpectedly submitted.')", a script that only runs in a browser. React writes it for a form whose action is a client function; pass a Server Action to \`action\` directly, or call the Route Handler with \`request:\``,
+  );
+  // The same for a button's own formaction.
+  expect(() => formRequest(`<form action="/ok"><button formaction="JavaScript:void(0)">go</button></form>`)).toThrow("a script that only runs in a browser");
 });
