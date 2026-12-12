@@ -65,6 +65,7 @@ class Db {
         schemas: string[];
         keep: string[];
         ignoreChanges?: string[];
+        epoch?: string;
         seedFiles?: string[];
     }): Promise<Db>;
     query<T extends Row = Row>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -677,6 +678,9 @@ interface DbOptions {
     schemas?: string[];
     keep?: string[];
     ignoreChanges?: string[];
+    factory?: {
+        epoch?: string;
+    };
     reuse?: boolean;
     queries?: boolean;
     neon?: boolean;

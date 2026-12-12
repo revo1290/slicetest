@@ -102,7 +102,7 @@ export class Db {
   private constructor(
     driver: Driver,
     readonly url: string,
-    private readonly opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[] },
+    private readonly opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[]; epoch?: string },
   ) {
     this.#driver = driver;
     observers.set(this, async () => {
@@ -120,10 +120,11 @@ export class Db {
     this.#factory = new Factory(
       (table) => driver.describe(table),
       (table, row) => this.#insertRow(table, row),
+      opts.epoch,
     );
   }
 
-  static async connect(driver: Driver, url: string, opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[]; seedFiles?: string[] }) {
+  static async connect(driver: Driver, url: string, opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[]; epoch?: string; seedFiles?: string[] }) {
     const db = new Db(driver, url, opts);
     db.#seeds = await Promise.all((opts.seedFiles ?? []).map(async (file) => {
       const text = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {

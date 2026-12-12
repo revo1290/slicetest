@@ -183,6 +183,7 @@ export class Runtime {
             schemas: opts.db.schemas,
             keep: opts.db.keep,
             ignoreChanges: opts.db.ignoreChanges,
+            epoch: opts.db.factory?.epoch,
             seedFiles: seedFiles(opts.db.seed).map((f) => path.resolve(opts.root, f)),
           })
         : noDatabase();

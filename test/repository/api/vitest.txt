@@ -86,6 +86,9 @@ interface DbOptions {
     schemas?: string[];
     keep?: string[];
     ignoreChanges?: string[];
+    factory?: {
+        epoch?: string;
+    };
     reuse?: boolean;
     queries?: boolean;
     neon?: boolean;

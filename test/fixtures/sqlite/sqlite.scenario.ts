@@ -42,6 +42,14 @@ scenario("db.make fills required columns and creates the parent rows foreign key
   await expect(db.make("posts", { body: "x" })).rejects.toThrow(/there is no column "body"/);
 });
 
+scenario("db.factory.epoch: now makes a date that follows the database's own default", async ({ db }) => {
+  const entry = await db.make("entries");
+  // Without the setting it is 2026-01-01 00:00:01, before the created_at the database wrote.
+  expect(String(entry.updated_at) >= String(entry.created_at)).toBe(true);
+  const [second] = await db.makeMany("entries", 1);
+  expect(String(second!.updated_at) > String(entry.updated_at)).toBe(true);
+});
+
 scenario("http.submit refuses a form that only JavaScript can send, and explains a page with no form in its HTML", async ({ http, db, trace }) => {
   const form = await http.get("/client-form");
   await expect(http.submit(form, { fields: { name: "ada" } })).rejects.toThrow("a script that only runs in a browser");

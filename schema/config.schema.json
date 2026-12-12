@@ -327,6 +327,17 @@
               },
               "description": "updated_at, orders.synced_at, sessions.*"
             },
+            "factory": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "epoch": {
+                  "type": "string",
+                  "pattern": "^(now|\\d{4}-\\d{2}-\\d{2}([T ]\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?)?(Z|[+-]\\d{2}:\\d{2})?)$",
+                  "description": "now, or a date such as 2026-06-01 or 2026-06-01T09:00:00Z. Where db.make starts counting the dates it fills in; 2026-01-01 without it."
+                }
+              }
+            },
             "reuse": {
               "type": "boolean"
             },

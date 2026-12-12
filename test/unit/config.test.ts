@@ -201,6 +201,15 @@ test("app.scope and workers are validated", () => {
   expect(resolveOptions({ app: { command: "x", scope: "worker" }, workers: 2 }, "/")).toMatchObject({ app: { scope: "worker" }, workers: 2 });
 });
 
+test("db.factory.epoch is now, or a date", () => {
+  expect(resolveOptions({ ...valid, db: { factory: { epoch: "now" } } }, "/").db.factory).toEqual({ epoch: "now" });
+  expect(resolveOptions({ ...valid, db: { factory: { epoch: "2027-03-01" } } }, "/").db.factory).toEqual({ epoch: "2027-03-01" });
+  expect(() => resolveOptions({ ...valid, db: { factory: { epoch: "tomorrow" } } }, "/")).toThrow('db.factory.epoch must be "now" or a date such as 2026-06-01 or 2026-06-01T09:00:00Z, got "tomorrow"');
+  expect(() => resolveOptions({ ...valid, db: { factory: { epoch: 5 as never } } }, "/")).toThrow("db.factory.epoch must be");
+  expect(() => resolveOptions({ ...valid, db: { factory: { start: "now" } as never } }, "/")).toThrow("unknown key db.factory.start");
+  expect(() => resolveOptions({ ...valid, db: { factory: "now" as never } }, "/")).toThrow("db.factory must be { epoch }");
+});
+
 test("db.ignoreChanges is a list of columns or tables", () => {
   expect(resolveOptions({ ...valid, db: { ignoreChanges: ["updated_at", "sessions.*"] } }, "/").db.ignoreChanges).toEqual(["updated_at", "sessions.*"]);
   expect(() => resolveOptions({ ...valid, db: { ignoreChanges: "updated_at" as never } }, "/")).toThrow("db.ignoreChanges must be a list of columns or tables");

@@ -130,6 +130,7 @@ It works by name and shape, so it is a safety net, not a guarantee: [what it mis
 | `db.schemas` | `["public"]` (`["dbo"]` on SQL Server) | Schemas whose tables are reset. |
 | `db.keep` | `[]` | Extra tables (`name` or `schema.name`) never truncated. |
 | `db.ignoreChanges` | `[]` | Columns (`updated_at`, `orders.synced_at`) and tables (`sessions.*`) left out of `db.changes()`, `trace()` and the failure output. |
+| `db.factory` | `{ epoch: "2026-01-01" }` | Where `db.make` starts counting the dates it fills in (a required `timestamp` or `date` column without a default). `epoch: now` counts from the moment of the call, so a made `updated_at` comes after a `created_at` the database filled with `DEFAULT now()`; the values then differ from run to run. A date (`"2026-06-01"`, `"2026-06-01T09:00:00Z"`, UTC unless it names a zone) moves the fixed start. See [`db.make()`](api.md#dbmake--rows-from-the-schema-not-from-fixtures). |
 | `db.neon` | `false` | For Neon's serverless driver over HTTP: `{{db.url}}` is a Neon-style URL and slicetest answers the driver's queries from the test database ([Neon](frameworks.md#neon-and-vercel-postgres)). |
 | `db.queries` | `false` | Point the app at a proxy that records its SQL (Postgres, MySQL), for [`db.queries()`](api.md#dbqueries--the-sql-the-app-ran-from-any-language). |
 | `db.url` | `$SLICETEST_DATABASE_URL`, else a container | Use an existing Postgres server (e.g. a CI service container) instead of Testcontainers. |

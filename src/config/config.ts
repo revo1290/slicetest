@@ -3,6 +3,7 @@ import type { RequestOptions } from "../protocols/http.js";
 import type { NetworkOptions } from "../network/network.js";
 import { REDACT_KEYS, type RedactOptions } from "../reporting/redact.js";
 import { editDistance } from "../util/edit-distance.js";
+import { epochOf } from "../database/factory.js";
 import { RENAMED_KEYS, withCurrentKeys, type RenamedKey } from "./renamed-keys.js";
 
 export interface SlicetestOptions {
@@ -275,6 +276,12 @@ export interface DbOptions {
    */
   ignoreChanges?: string[];
   /**
+   * Where `db.make` starts counting the dates it fills in (a required `timestamp` or `date` column without a default).
+   * `epoch`: "2026-01-01" (the default), `now`, or a date such as "2026-06-01T09:00:00Z". With `now`, a made `updated_at`
+   * follows a `created_at` the database filled with `DEFAULT now()`, but the values differ from run to run.
+   */
+  factory?: { epoch?: string };
+  /**
    * Keep the Postgres container running between runs and cache the migrated
    * template by the contents of the migrations, so a run with unchanged
    * migrations skips both container start-up and migrating.
@@ -461,7 +468,8 @@ export const STUB_KEYS = ["name", "openapi", "grpc", "autoReply", "upstream", "r
 export const CONTAINER_KEYS = ["image", "port", "env", "command", "ready", "reset"] as const satisfies readonly (keyof ContainerOptions)[];
 export const PROTO_KEYS = ["proto", "include"] as const satisfies readonly (keyof ProtoOptions)[];
 export const GRPC_KEYS = ["proto", "include", "separatePort", "minCoverage"] as const satisfies readonly (keyof GrpcAppOptions)[];
-export const DB_KEYS = ["engine", "image", "acceptEula", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
+export const FACTORY_KEYS = ["epoch"] as const;
+export const DB_KEYS = ["engine", "image", "acceptEula", "server", "url", "migrate", "seed", "schemas", "keep", "ignoreChanges", "factory", "reuse", "queries", "neon"] as const satisfies readonly (keyof DbOptions)[];
 /** One of these per `ready`, on the app and on services. */
 export const READY_KEYS = ["path", "log", "grpc"] as const;
 export const HOOK_KEYS = ["path", "method", "timeout"] as const satisfies readonly (keyof HookOptions)[];
@@ -639,6 +647,13 @@ function validate(opts: SlicetestOptions) {
   if (dbOpts?.acceptEula !== undefined && inferred !== "mssql") fail(`db.acceptEula is for the SQL Server container (db.engine: mssql); it doesn't apply to ${inferred}`);
   if (dbOpts?.ignoreChanges !== undefined && !(Array.isArray(dbOpts.ignoreChanges) && dbOpts.ignoreChanges.every((c) => typeof c === "string" && c && !c.startsWith(".")))) {
     fail(`db.ignoreChanges must be a list of columns or tables, e.g. [updated_at, orders.synced_at, sessions.*], got ${JSON.stringify(dbOpts.ignoreChanges)}`);
+  }
+  if (dbOpts?.factory !== undefined) {
+    const factory = dbOpts.factory as unknown;
+    if (!factory || typeof factory !== "object" || Array.isArray(factory)) fail(`db.factory must be { epoch }, got ${JSON.stringify(factory)}`);
+    checkKeys(factory, FACTORY_KEYS, "db.factory.");
+    const epoch = (factory as { epoch?: unknown }).epoch;
+    if (epoch !== undefined && !(typeof epoch === "string" && epochOf(epoch) !== undefined)) fail(`db.factory.epoch must be "now" or a date such as 2026-06-01 or 2026-06-01T09:00:00Z, got ${JSON.stringify(epoch)}`);
   }
   if (dbOpts?.queries !== undefined && typeof dbOpts!.queries !== "boolean") fail(`db.queries must be true or false, got ${JSON.stringify(dbOpts!.queries)}`);
   if (dbOpts?.neon !== undefined && typeof dbOpts.neon !== "boolean") fail(`db.neon must be true or false, got ${JSON.stringify(dbOpts.neon)}`);
