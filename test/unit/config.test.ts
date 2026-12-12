@@ -70,8 +70,10 @@ test.each([
   [{ ...valid, http: { timout: 5 } }, 'unknown key http.timout; did you mean "timeout"?'],
   [{ app: { command: "x", ready: { grpc: "yes" } } }, "app.ready.grpc must be true"],
   [{ app: { command: "x", ready: { path: "/health", timeot: 5 } } }, "unknown key app.ready.timeot (expected path)"],
+  [{ app: { command: "x", ready: { path: "/health", "": 1 } } }, "unknown key app.ready. (expected path)"],
+  [{ app: { command: "x", ready: { path: "/health", timeout: 180000 } } }, 'unknown key app.ready.timeout; did you mean "app.readyTimeout"?'],
   [{ app: { command: "x", ready: { path: "/health", log: "listening" } } }, "app.ready takes one of path, log or grpc, got path, log"],
-  [{ ...valid, services: { worker: { command: "x", ready: { log: "up", timeout: 5 } } } }, "unknown key services.worker.ready.timeout (expected log)"],
+  [{ ...valid, services: { worker: { command: "x", ready: { log: "up", timeout: 5 } } } }, 'unknown key services.worker.ready.timeout; did you mean "services.worker.readyTimeout"?'],
   [{ ...valid, openapi: { spec: "openapi.yaml", mincoverage: 80 } }, 'unknown key openapi.mincoverage; did you mean "minCoverage"?'],
   [{ ...valid, db: { migrate: { sql: "schema.sql", input: ["db"] } } }, "unknown key db.migrate.input (expected sql)"],
   [{ ...valid, db: { migrate: { sql: "schema.sql", inputs: ["db"] } } }, "db.migrate.inputs is for a migration `command`; atlas and sql are cached by their own files"],
@@ -85,6 +87,7 @@ test.each([
   [{ ...valid, grpc: { proto: [] } }, "grpc.proto must be a .proto file or a list of them, got []"],
   [{ ...valid, grpc: { proto: "a.proto", include: "protos" } }, 'grpc.include must be a list of directories, e.g. ["protos"], got "protos"'],
   [{ ...valid, grpc: { proto: "a.proto", separatePort: "yes" } }, 'grpc.separatePort must be true or false, got "yes"'],
+  [{ ...valid, openapi: { spec: "openapi.yaml", report: "all" } }, 'openapi.report must be "summary" or "full", got "all"'],
   [{ ...valid, grpc: { proto: "a.proto", minCoverage: 120 } }, "grpc.minCoverage must be a percentage between 0 and 100"],
   [{ ...valid, grpc: { protos: "a.proto" } }, 'unknown key grpc.protos; did you mean "proto"?'],
   [{ ...valid, stubs: [{ name: "billing", grpc: { proto: "b.proto", includes: [] } }] }, 'unknown key stubs.billing.grpc.includes; did you mean "include"?'],
@@ -196,6 +199,15 @@ test("app.scope and workers are validated", () => {
   expect(() => resolveOptions({ app: { command: "x", scope: "run" as never } }, "/")).toThrow('app.scope must be "file" or "worker", got "run"');
   expect(() => resolveOptions({ ...valid, workers: 0 }, "/")).toThrow("workers must be a positive whole number, got 0");
   expect(resolveOptions({ app: { command: "x", scope: "worker" }, workers: 2 }, "/")).toMatchObject({ app: { scope: "worker" }, workers: 2 });
+});
+
+test("db.factory.epoch is now, or a date", () => {
+  expect(resolveOptions({ ...valid, db: { factory: { epoch: "now" } } }, "/").db.factory).toEqual({ epoch: "now" });
+  expect(resolveOptions({ ...valid, db: { factory: { epoch: "2027-03-01" } } }, "/").db.factory).toEqual({ epoch: "2027-03-01" });
+  expect(() => resolveOptions({ ...valid, db: { factory: { epoch: "tomorrow" } } }, "/")).toThrow('db.factory.epoch must be "now" or a date such as 2026-06-01 or 2026-06-01T09:00:00Z, got "tomorrow"');
+  expect(() => resolveOptions({ ...valid, db: { factory: { epoch: 5 as never } } }, "/")).toThrow("db.factory.epoch must be");
+  expect(() => resolveOptions({ ...valid, db: { factory: { start: "now" } as never } }, "/")).toThrow("unknown key db.factory.start");
+  expect(() => resolveOptions({ ...valid, db: { factory: "now" as never } }, "/")).toThrow("db.factory must be { epoch }");
 });
 
 test("db.ignoreChanges is a list of columns or tables", () => {

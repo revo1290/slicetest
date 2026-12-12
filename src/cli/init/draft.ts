@@ -5,6 +5,8 @@ import type { AppPlan } from "./app.js";
 export interface Draft {
   /** One line per guess, e.g. "app: package.json has a start script". */
   notes: string[];
+  /** Fixed advice for every project: not something found in this one, so it is listed apart from the notes. */
+  tips: string[];
   app: AppPlan;
   migrate?: MigrateOptions;
   db: DbOptions;

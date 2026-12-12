@@ -15,6 +15,7 @@ import { engineFor } from "../database/drivers/index.js";
 import { findPostgres, imageMajor, lookedIn, serverUser, type PostgresInstall } from "../database/drivers/local-postgres.js";
 import { connectVia, needsNetwork, trustedCertificates, Upstream, type ProxyServer } from "../network/network.js";
 import { OpenApiSpec } from "../protocols/openapi.js";
+import { prismaDatasourceEnv } from "./prisma.js";
 
 /**
  * `slicetest doctor`: everything a run needs, checked up front, each problem
@@ -206,6 +207,8 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
     }
   }
 
+  if (m && "command" in m && /\bprisma\b/.test(m.command)) await checkPrisma(add, opts, root, env);
+
   for (const [label, p] of [["app", opts.app], ...Object.entries(opts.services).map(([n, s]) => [`service ${n}`, s] as const)] as const) {
     if (p.cwd) await checkPath(add, `${label} cwd`, p.cwd, root, rel);
     const seen = new Set<string>();
@@ -240,6 +243,24 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   }
   await checkNetwork(add, probes, opts, env, rel);
   return checks;
+}
+
+/** A Prisma schema reads its datasource from variables; `prisma migrate` gets DATABASE_URL and `db.migrate.env`, not `app.env`. */
+async function checkPrisma(add: (s: Check["status"], l: string, d?: string) => void, opts: ResolvedOptions, root: string, env: NodeJS.ProcessEnv) {
+  const m = opts.db.migrate;
+  if (!m || !("command" in m)) return;
+  const schemaFile = [path.resolve(root, "prisma/schema.prisma"), path.resolve(root, opts.app.cwd ?? ".", "prisma/schema.prisma")].find((f) => existsSync(f));
+  if (!schemaFile) return;
+  const seen = new Set<string>();
+  for (const { field, name } of prismaDatasourceEnv(await readFile(schemaFile, "utf8"))) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const set = `\`${name}: "{{db.url}}"\``;
+    if (name !== "DATABASE_URL" && !(name in (m.env ?? {})) && !(name in env)) {
+      add("fail", `prisma migrate doesn't get ${name}`, `prisma/schema.prisma reads it (${field}) and \`${m.command}\` fails with P1012 without it. Add ${set} to db.migrate.env: app.env is not passed to the migration`);
+    }
+    if (!(name in (opts.app.env ?? {})) && !(name in env)) add("warn", `the app doesn't get ${name}`, `prisma/schema.prisma reads it. Add ${set} to app.env`);
+  }
 }
 
 /**

@@ -39,6 +39,8 @@ npx slicetest init --run    # スタックを検出し、設定と最初のシ�
 npx slicetest --watch       # あとはアプリかシナリオを編集すれば再実行
 ```
 
+`npm i` が `@types/node` で `ERESOLVE` になるときは、`@types/node` を Vitest 5 が受け付ける 22 以上（24 以降を含む）にして同じコマンドで入れてください: `npm i -D @types/node@22 vitest slicetest`（`create-next-app` で作ったプロジェクトは、この記述の時点で 20 でした）。
+
 データベースは Docker か Podman、またはマシンに入っている PostgreSQL で動きます。SQLite ならどちらも要りません。
 
 ### `init --run` がすること

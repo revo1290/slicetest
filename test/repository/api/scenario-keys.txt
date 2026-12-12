@@ -23,6 +23,7 @@ define.*.steps[].expect.count
 define.*.steps[].expect.duration
 define.*.steps[].expect.events
 define.*.steps[].expect.headers
+define.*.steps[].expect.html
 define.*.steps[].expect.json
 define.*.steps[].expect.message
 define.*.steps[].expect.messages
@@ -210,6 +211,7 @@ define.*[].expect.count
 define.*[].expect.duration
 define.*[].expect.events
 define.*[].expect.headers
+define.*[].expect.html
 define.*[].expect.json
 define.*[].expect.message
 define.*[].expect.messages
@@ -409,6 +411,7 @@ scenarios[].steps[].expect.count
 scenarios[].steps[].expect.duration
 scenarios[].steps[].expect.events
 scenarios[].steps[].expect.headers
+scenarios[].steps[].expect.html
 scenarios[].steps[].expect.json
 scenarios[].steps[].expect.message
 scenarios[].steps[].expect.messages
@@ -599,6 +602,7 @@ setup[].expect.count
 setup[].expect.duration
 setup[].expect.events
 setup[].expect.headers
+setup[].expect.html
 setup[].expect.json
 setup[].expect.message
 setup[].expect.messages

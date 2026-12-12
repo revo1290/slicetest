@@ -20,6 +20,17 @@ scenarios:
       - db: authors
         expect: { rows: [{ id: 1, name: grace (news) }] }
 
+  - name: html leaves out the payload that text matches
+    steps:
+      - request: GET /hydrating
+        expect:
+          status: 200
+          text: { $contains: hello }
+          html: { $contains: "<div hidden" }
+      - request: GET /hydrating
+        expect:
+          html: { $regex: "^(?![\\s\\S]*hello)" }
+
   - name: the token is what makes it pass
     steps:
       - request: GET /signup

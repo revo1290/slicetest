@@ -33,6 +33,8 @@ containers.*.reset
 db
 db.acceptEula
 db.engine enum: postgres|mysql|mssql|sqlite
+db.factory
+db.factory.epoch
 db.ignoreChanges
 db.image
 db.keep
@@ -70,6 +72,7 @@ offline
 openapi
 openapi.fromApp
 openapi.minCoverage
+openapi.report enum: summary|full
 openapi.spec
 redact
 redact.columns

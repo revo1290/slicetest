@@ -27,20 +27,19 @@ export default async function setup(project: TestProject) {
       const { trust } = await machineNetwork(opts.root, opts.network);
       for (const w of trust.warnings) process.stderr.write(`slicetest: ${w}\n`);
     } catch (e) {
-      markSetupFailed();
-      throw e;
+      return failSetup(project, opts, e);
     }
   }
   // Builds don't need the database, so they run while it starts.
   const builds = buildAll(opts);
   builds.catch(() => {});
   // No database (`db: false`): nothing to start or migrate, only the builds to wait for.
+  let failure: unknown;
   const database = await (opts.db.none ? builds.then(() => undefined) : startDatabase(opts, builds)).catch((e: unknown) => {
-    markSetupFailed();
-    // Build and migration output, database URLs included.
-    Redactor.from(opts.redact).error(e);
-    throw e;
+    failure = e;
+    return undefined;
   });
+  if (failure) return failSetup(project, opts, failure);
 
   // Each worker writes the documented responses it saw here; they are merged when the run ends.
   const coverageDir = opts.openapi.app || opts.openapi.fromApp ? await mkdtemp(path.join(os.tmpdir(), "slicetest-coverage-")) : undefined;
@@ -53,10 +52,13 @@ export default async function setup(project: TestProject) {
   const usageDir = Object.keys(opts.openapi.stubs).length || Object.keys(opts.grpc.stubs).length ? await mkdtemp(path.join(os.tmpdir(), "slicetest-usage-")) : undefined;
   // The app's gRPC methods (and statuses) the scenarios called.
   const grpcCoverageDir = opts.grpc.app ? await mkdtemp(path.join(os.tmpdir(), "slicetest-grpc-coverage-")) : undefined;
+  // The first worker whose app wrote rows while starting says so here; the others stay quiet.
+  const startupDir = opts.db.none ? undefined : await mkdtemp(path.join(os.tmpdir(), "slicetest-startup-"));
   // Workers add a record per scenario here (SLICETEST_REPORT); the page is rendered from them when the run ends.
   const reportDir = process.env.SLICETEST_REPORT ? path.resolve(opts.root, process.env.SLICETEST_REPORT) : undefined;
   if (reportDir) await clearRecords(reportDir);
-  project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir });
+  project.provide("slicetestSetupError", "");
+  project.provide("slicetestDb", { adminUrl: database?.adminUrl ?? "", template: database?.template ?? "", prefix: database?.prefix ?? "", coverageDir, recordDir, ciDir, usageDir, grpcCoverageDir, startupDir });
 
   return async () => {
     try {
@@ -68,6 +70,7 @@ export default async function setup(project: TestProject) {
         if (coverageDir) coverage = await reportCoverage(opts, coverageDir, partial);
         if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, partial);
       }
+      if (startupDir) await rm(startupDir, { recursive: true, force: true });
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
@@ -75,6 +78,19 @@ export default async function setup(project: TestProject) {
       await recordResults(project, opts.root);
     }
   };
+}
+
+/**
+ * A setup that failed (a build, a migration, a container) fails every test file with its message. Thrown from here, Vitest
+ * would print it under "Unhandled Errors" with a warning about false positives, as if slicetest had crashed.
+ */
+function failSetup(project: TestProject, opts: ResolvedOptions, error: unknown) {
+  markSetupFailed();
+  // Build and migration output, database URLs included.
+  Redactor.from(opts.redact).error(error);
+  project.provide("slicetestDb", { adminUrl: "", template: "", prefix: "" });
+  project.provide("slicetestSetupError", error instanceof Error ? error.message : String(error));
+  return async () => {};
 }
 
 /** The HTML report of the run. A page that can't be written is said so; it never fails the run. */
@@ -193,7 +209,7 @@ async function reportCoverage(opts: ResolvedOptions, dir: string, partial?: stri
     // For `slicetest gen --uncovered`.
     const cache = coverageCacheFile(opts.root);
     if (!partial) await mkdir(path.dirname(cache), { recursive: true }).then(() => writeFile(cache, JSON.stringify([...hits]))).catch(() => {});
-    console.log(`\n${report.text}${partial ? `\n(partial run: ${partial}; openapi.minCoverage is checked on full runs)` : ""}\n`);
+    console.log(`\n${opts.openapi.report === "full" ? report.text : report.summary}${partial ? `\n(partial run: ${partial}; openapi.minCoverage is checked on full runs)` : ""}\n`);
     await appendSummary(report.markdown);
     const shortfall = coverageShortfall(report, minCoverage);
     if (!partial && shortfall) failCoverage("OpenAPI", `OpenAPI coverage ${shortfall} is below openapi.minCoverage (${minCoverage}%)`, file);

@@ -52,6 +52,13 @@ At the end of the run, slicetest prints which documented responses your scenario
 
 ```
 slicetest: OpenAPI coverage (openapi.yaml): 8/9 documented responses (89%)
+  operations: 4 with a covered response, 0 with none yet. The full list: `openapi: { report: full }`, the HTML report (--report) or the GitHub job summary
+```
+
+That is all the terminal gets by default: on an API with hundreds of documented responses a line per operation pushes the failures of the run off the screen. The list, one line per operation with a ✓ or ✗ for each documented status, is in the HTML report (`--report <dir>`, then `npx slicetest show-report`) and in the GitHub job summary, and `openapi: { spec: "openapi.yaml", report: full }` prints it at the end of the run too:
+
+```
+slicetest: OpenAPI coverage (openapi.yaml): 8/9 documented responses (89%)
   GET    /health            200 ✓
   POST   /polls             201 ✓  400 ✓  502 ✓
   GET    /polls/{id}        200 ✓  404 ✗

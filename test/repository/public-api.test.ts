@@ -113,7 +113,7 @@ const CONFIG_KEYS = {
   top: ["app", "auth", "containers", "db", "grpc", "http", "include", "mail", "network", "offline", "openapi", "redact", "services", "strictStubs", "stubs", "timeout", "workers"],
   // baseEnv is set by slicetest itself, but config.ts accepts it, so it is pinned with the rest.
   app: ["baseEnv", "build", "command", "cwd", "env", "idle", "ready", "readyTimeout", "reset", "restart", "scope"],
-  db: ["acceptEula", "engine", "ignoreChanges", "image", "keep", "migrate", "neon", "queries", "reuse", "schemas", "seed", "server", "url"],
+  db: ["acceptEula", "engine", "factory", "ignoreChanges", "image", "keep", "migrate", "neon", "queries", "reuse", "schemas", "seed", "server", "url"],
   stub: ["autoReply", "grpc", "hosts", "name", "openapi", "recordings", "upstream"],
   container: ["command", "env", "image", "port", "ready", "reset"],
   proto: ["include", "proto"],

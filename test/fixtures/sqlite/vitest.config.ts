@@ -10,7 +10,7 @@ export default defineConfig({
   plugins: [
     slicetest({
       app: { command: `${python} app.py`, env: { PORT: "{{app.port}}", DB_PATH: "{{db.path}}" }, ready: { log: "app ready" } },
-      db: { engine: "sqlite", migrate: { sql: "schema.sql" }, seed: "seed.sql" },
+      db: { engine: "sqlite", migrate: { sql: "schema.sql" }, seed: "seed.sql", factory: { epoch: "now" } },
     }),
   ],
   test: { name: "sqlite", include: ["*.scenario.ts", "*.scenario.yaml"] },

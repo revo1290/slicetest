@@ -1,0 +1,5 @@
+scenarios:
+  - name: the row the app wrote at start-up is gone before the scenario (a)
+    steps:
+      - request: GET /
+        expect: { json: { n: 0 } }

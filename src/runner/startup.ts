@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { rename, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { Engine } from "../database/drivers/index.js";
 import { appSpecFile, OpenApiSpec } from "../protocols/openapi.js";
 import type { Recorder } from "../stubs/recording.js";
@@ -70,4 +71,27 @@ export function blockedHint(hosts: string[]) {
   const registries = hosts.filter((h) => REGISTRIES.test(h));
   if (registries.length === 0) return message;
   return `${message}\n${registries.join(", ")} ${registries.length > 1 ? "are package registries" : "is a package registry"}: the command that starts the app (gradle bootRun, mvn spring-boot:run, go run, …) is downloading dependencies, through slicetest's proxy. Download them in \`app.build\` (./gradlew bootJar, mvn package), or start a built artifact (java -jar).`;
+}
+
+/** Tables that hold more rows once the app is up than when its database was cloned from the template: rows the first reset empties. */
+export function rowsWrittenAtStartup(before: Map<string, number>, after: Map<string, number>) {
+  return [...after].filter(([table, n]) => n > (before.get(table) ?? 0)).map(([table, n]) => [table, n - (before.get(table) ?? 0)] as const);
+}
+
+/**
+ * Says once per run (the marker file is created by the first worker only) that rows written at start-up are emptied
+ * before every scenario. Without `markerDir`, a session or a recorder, it says so each time it starts the app.
+ */
+export async function noteStartupRows(rows: (readonly [string, number])[], markerDir?: string) {
+  if (!rows.length) return;
+  if (markerDir) {
+    const claimed = await writeFile(path.join(markerDir, "startup-rows"), "", { flag: "wx" }).then(
+      () => true,
+      // Any other failure (the directory is gone) still prints: a notice is not worth a worker that won't start.
+      (e: NodeJS.ErrnoException) => e.code !== "EEXIST",
+    );
+    if (!claimed) return;
+  }
+  const shown = rows.slice(0, 5).map(([table, n]) => `${table}: ${n}`).join(", ");
+  process.stderr.write(`slicetest: the app wrote rows at start-up (${shown}${rows.length > 5 ? ", …" : ""}). They are emptied before every scenario; put them in db.seed, or keep the table with db.keep.\n`);
 }

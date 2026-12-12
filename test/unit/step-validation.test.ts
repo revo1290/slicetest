@@ -83,7 +83,7 @@ const REJECTED: [string, string][] = [
   E(`{ request: GET /, expect: { duration: -1 } }`, "`expect.duration` is a number of milliseconds (at most), or a matcher such as { $lt: 200 }"),
   E(`{ request: GET /, capture: { a: 1 } }`, "capture \"a\" must be a path such as json.id"),
   E(`{ request: GET /, capture: [a] }`, "`capture` must be a mapping"),
-  E(`{ request: GET /, expect: { wat: 1 } }`, "unknown key \"wat\" in expect (allowed: status, statuses, headers, json, text, queries, schema, duration, cookies, events)"),
+  E(`{ request: GET /, expect: { wat: 1 } }`, "unknown key \"wat\" in expect (allowed: status, statuses, headers, json, text, html, queries, schema, duration, cookies, events)"),
   E(`{ request: GET /, expect: [a] }`, "`expect` must be a mapping"),
   E(`{ request: GET /, expect: { schema: 5 } }`, "`expect.schema` is a JSON Schema, or a file such as openapi.yaml#/components/schemas/Poll"),
   E(`{ stub: s, on: GET /x, when: { wat: 1 }, reply: {} }`, "unknown key \"wat\" in when (allowed: query, headers, json, form, body, variables)"),

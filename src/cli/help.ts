@@ -75,13 +75,13 @@ Config (paths are relative to the config file; every option: docs/configuration.
   app:      { command, build, env, cwd, ready: { path } | { log } | { grpc: true }, readyTimeout,
               scope, restart, reset: { path }, idle: { path } }
   db:       false | { migrate: { atlas: { dir } } | { sql } | { command, inputs, env }, engine, seed,
-              url, image, server, acceptEula, schemas, keep, ignoreChanges, reuse, queries, neon }
+              url, image, server, acceptEula, schemas, keep, ignoreChanges, factory: { epoch }, reuse, queries, neon }
   stubs:    [name | { name, openapi | grpc: { proto, include }, autoReply, upstream, recordings, hosts }]
   services: { name: { command, build, env, cwd, ready, readyTimeout, restart, reset: { path }, idle: { path } } }
   containers: { name: { image, port, env, command, ready: { log }, reset } }
   mail:     true    SMTP server at {{mail.host}} / {{mail.port}}
   auth:     true | { audience, claims }   OpenID issuer at {{auth.issuer}} / {{auth.jwks}}
-  openapi:  file | { spec, minCoverage } | { fromApp: "/v3/api-docs" }
+  openapi:  file | { spec, minCoverage, report: summary | full } | { fromApp: "/v3/api-docs" }
   grpc:     { proto, include, separatePort, minCoverage }   the app's own gRPC API
   http:     { headers, query, follow, timeout }   defaults for every request
   redact:   false | { keys, headers, columns, patterns, defaults }   hidden from output

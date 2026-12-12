@@ -3,6 +3,7 @@ import { mssqlNote } from "./compose.js";
 import type { Draft } from "./draft.js";
 import { ODBC_DRIVER, djangoDbEnv, djangoSettingsModule, pythonUsesSqlite, sqlalchemyDriver } from "./python.js";
 import type { Project } from "./project.js";
+import { prismaDatasourceEnv } from "../prisma.js";
 
 /** Where the project says it uses SQLite, and the URL form its framework reads. */
 async function detectSqlite({ appRoot: root, read, deps, python, gemfile, django }: Project) {
@@ -128,6 +129,18 @@ export function tuneDatabase(p: Project, d: Draft) {
     }
   }
   d.migrate = migrate;
+}
+
+/** The variables a Prisma datasource reads (`url`, `directUrl`, `shadowDatabaseUrl`) besides DATABASE_URL, which the app and `migrate` already get. */
+export async function prismaEnv(p: Project, d: Draft) {
+  if (!p.has("prisma/schema.prisma") || !d.migrate || !("command" in d.migrate)) return;
+  const names = [...new Set(prismaDatasourceEnv(await p.read("prisma/schema.prisma")).map((v) => v.name))].filter((n) => n !== "DATABASE_URL");
+  if (!names.length) return;
+  // The same URL the app gets for DATABASE_URL: SQLite's file URL, or the test database's.
+  const url = d.app.env.DATABASE_URL ?? "{{db.url}}";
+  for (const name of names) d.app.env[name] ??= url;
+  d.migrate = { ...d.migrate, env: { ...d.migrate.env, ...Object.fromEntries(names.map((n) => [n, url])) } };
+  d.notes.push(`db: Prisma's schema reads ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}, so the app and prisma migrate get the test database in ${names.length > 1 ? "each" : "it"}`);
 }
 
 /** The OpenAPI file next to the app, whose responses every scenario is checked against. */

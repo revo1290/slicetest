@@ -3,6 +3,7 @@ import type { ExpectedStatus } from "../assertions/matchers.js";
 import { schemaProblems } from "../assertions/schema.js";
 import type { GrpcResponse } from "../protocols/grpc-client.js";
 import type { GrpcStatus } from "../protocols/grpc.js";
+import { visibleHtml } from "../protocols/html.js";
 import type { HttpResponse } from "../protocols/http.js";
 import { interpolate, type Vars } from "./interpolate.js";
 import { check, subsetEquals, toMatchers } from "./matchers.js";
@@ -23,7 +24,7 @@ export function verifyGrpc(res: GrpcResponse, e: { status?: string | number; sta
   }
 }
 
-export function verifyResponse(res: HttpResponse, e: { events?: Record<string, unknown>[]; cookies?: Record<string, Record<string, unknown> | null>; duration?: number | Record<string, unknown>; status?: ExpectedStatus; headers?: Record<string, unknown>; json?: unknown; text?: unknown; schema?: string | object } | undefined, vars: Vars, base?: string) {
+export function verifyResponse(res: HttpResponse, e: { events?: Record<string, unknown>[]; cookies?: Record<string, Record<string, unknown> | null>; duration?: number | Record<string, unknown>; status?: ExpectedStatus; headers?: Record<string, unknown>; json?: unknown; text?: unknown; html?: unknown; schema?: string | object } | undefined, vars: Vars, base?: string) {
   if (e?.status !== undefined) expect(res).toHaveStatus(interpolate(e.status, vars) as never);
   if (e?.headers !== undefined) {
     // `null`: the response must not send that header (`x-powered-by: null`), as in `cookies`.
@@ -36,6 +37,7 @@ export function verifyResponse(res: HttpResponse, e: { events?: Record<string, u
   }
   if (e?.json !== undefined) check(res.json, e.json, vars, "response JSON");
   if (e?.text !== undefined) check(res.text, e.text, vars, "response text");
+  if (e?.html !== undefined) check(visibleHtml(res.text), e.html, vars, "response html");
   if (e?.events !== undefined) {
     if (!res.events) throw new Error(`${res.method} ${res.url}: expected server-sent events, but the response is ${res.headers.get("content-type") ?? "without a content type"}, not text/event-stream`);
     const wanted = toMatchers(interpolate(e.events, vars)) as unknown[];

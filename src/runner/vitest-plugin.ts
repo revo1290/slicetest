@@ -7,6 +7,7 @@ import { CONFIG_NAMES, resolveOptions, type ResolvedOptions, type SlicetestOptio
 import { buildAll } from "../environment/build.js";
 import { parseConfigText } from "../config/config-file.js";
 import { parseScenarioFile } from "../scenario-yaml/parse.js";
+import { userFrames } from "./stack-frames.js";
 import { setupFailed } from "./setup-state.js";
 import { appDirs, classifyChange, gitIgnored } from "./watch.js";
 import type { TestProject, Vitest } from "vitest/node";
@@ -84,6 +85,12 @@ export function slicetestPlugin(options?: SlicetestOptions | string, cli: { incl
     // Vitest answers a failed global setup with "No test files found" above the real error, whatever files there are.
     configureVitest({ vitest, project }) {
       if (vitest.config.watch) watch?.start(vitest, project);
+      // Vitest reads this from the root config; the project's own copy answers for errors found while collecting.
+      const keep = userFrames(path.resolve(here, ".."));
+      for (const config of [vitest.config, project.config]) {
+        const theirs = config.onStackTrace;
+        config.onStackTrace = (error, frame) => (theirs?.(error, frame) === false ? false : keep(error, frame));
+      }
       const { logger } = vitest;
       const print = logger.printNoTestFound as typeof logger.printNoTestFound | undefined;
       if (!print) return;

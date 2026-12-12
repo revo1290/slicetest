@@ -3,8 +3,8 @@ import { GRPC_CONDITION_KEYS, GRPC_METHOD, HTTP_CONDITION_KEYS, isMapping, type 
 
 const EXPECT_KEYS: Partial<Record<StepKind, string[]>> = {
   grpc: ["status", "statusMessage", "message", "messages", "metadata", "trailers", "duration"],
-  request: ["status", "statuses", "headers", "json", "text", "queries", "schema", "duration", "cookies", "events"],
-  submit: ["status", "headers", "json", "text", "schema", "duration", "cookies", "events"],
+  request: ["status", "statuses", "headers", "json", "text", "html", "queries", "schema", "duration", "cookies", "events"],
+  submit: ["status", "headers", "json", "text", "html", "schema", "duration", "cookies", "events"],
   sql: ["rows", "count"],
   db: ["rows", "count"],
 };

@@ -60,14 +60,25 @@ test.each([
 });
 
 test("an unknown project gets a placeholder command and explanations", async () => {
-  const { config, notes } = await detect(await project({}));
+  const { config, notes, tips } = await detect(await project({}));
   expect(config.app.command).toContain("TODO");
   expect(config.db).toBeUndefined();
-  expect(notes).toEqual([
-    "app: couldn't tell how to start the app. Set app.command.",
-    "db: no migrations found; the database starts empty. Set db.migrate.",
-    "network: URLs written in the code (https://api.example.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls",
-  ]);
+  expect(notes).toEqual(["app: couldn't tell how to start the app. Set app.command.", "db: no migrations found; the database starts empty. Set db.migrate."]);
+  // Fixed advice, not something found in the project: kept apart so it isn't read as a detection.
+  expect(tips).toEqual(["network: calls to URLs written in the code (such as https://api.github.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls"]);
+});
+
+test("@vercel/blob becomes a stub on vercel.com, with the placeholder token the SDK parses a store id from", async () => {
+  const root = await project({
+    "package.json": JSON.stringify({ scripts: { start: "next start" }, dependencies: { next: "16", "@vercel/blob": "2" } }),
+    ".env.example": "BLOB_READ_WRITE_TOKEN=\n",
+  });
+
+  const { config, notes } = await detect(root);
+
+  expect(config.stubs).toContainEqual({ name: "blob", hosts: ["vercel.com"] });
+  expect(config.app.env).toMatchObject({ BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_slicetest_slicetest" });
+  expect(notes).toContain("stubs.blob: @vercel/blob calls vercel.com; the stub answers there (register its routes in scenarios)");
 });
 
 test("init writes a config with the detections as comments, and refuses to overwrite", async () => {
@@ -82,6 +93,8 @@ test("init writes a config with the detections as comments, and refuses to overw
   expect(text.split("\n")[0]).toBe(`# yaml-language-server: $schema=https://unpkg.com/slicetest@${version}/schema/config.schema.json`);
   expect(text).toContain("# - db: schema.sql");
   expect(parse(text)).toMatchObject({ app: { command: "npm start", env: { PORT: "{{app.port}}" } }, db: { migrate: { sql: "schema.sql" } } });
+  // The fixed advice sits under its own heading, below what was found.
+  expect(text).toMatch(/# - db: schema\.sql[^\n]*\n(# - [^\n]*\n)*#\n# Tips:\n# - network: calls to URLs written in the code \(such as https:\/\/api\.github\.com\)/);
   await expect(init(root)).rejects.toThrow("already exists. Use --force to overwrite.");
   await expect(init(root, { force: true })).resolves.toBeDefined();
 });
@@ -627,4 +640,104 @@ test("Django settings that read DATABASE_URL are left to do so", async () => {
   expect(config.app.env).toMatchObject({ DATABASE_URL: "{{db.url}}" });
   expect(config.app.env).not.toHaveProperty("DJANGO_SETTINGS_MODULE");
   expect(files).toBeUndefined();
+});
+
+test("Prisma's directUrl and shadowDatabaseUrl names get the test database too, for the app and for prisma migrate", async () => {
+  const schema = `datasource db {
+  provider  = "postgresql"
+  url       = env("POSTGRES_PRISMA_URL")
+  directUrl = env("POSTGRES_URL_NON_POOLING") // pooled for the app, direct for migrations
+  shadowDatabaseUrl = env("SHADOW_URL")
+}
+generator client { provider = "prisma-client-js" }
+`;
+  const { config, notes } = await detect(await project({ "package.json": JSON.stringify({ scripts: { start: "node ." } }), "prisma/schema.prisma": schema }));
+
+  const url = { POSTGRES_PRISMA_URL: "{{db.url}}", POSTGRES_URL_NON_POOLING: "{{db.url}}", SHADOW_URL: "{{db.url}}" };
+  expect(config.app.env).toMatchObject({ DATABASE_URL: "{{db.url}}", ...url });
+  // The migration command gets DATABASE_URL on its own, but not the app's `env`.
+  expect(config.db).toMatchObject({ migrate: { command: "npx prisma migrate deploy", env: url } });
+  expect(notes).toContain("db: Prisma's schema reads POSTGRES_PRISMA_URL, POSTGRES_URL_NON_POOLING and SHADOW_URL, so the app and prisma migrate get the test database in each");
+});
+
+test("a Prisma schema that only reads DATABASE_URL gets no extra variables, and a SQLite one gives them its file URL", async () => {
+  const plain = await detect(await project({ "package.json": "{}", "prisma/schema.prisma": 'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n' }));
+  expect(plain.config.db).toEqual({ migrate: { command: "npx prisma migrate deploy", inputs: ["prisma/migrations"] } });
+  expect(plain.notes.join("\n")).not.toContain("Prisma's schema reads");
+
+  const sqlite = await detect(await project({ "package.json": "{}", "prisma/schema.prisma": 'datasource db {\n  provider = "sqlite"\n  url = env("LOCAL_DB")\n}\n' }));
+  expect(sqlite.config.app.env).toMatchObject({ DATABASE_URL: "file:{{db.path}}", LOCAL_DB: "file:{{db.path}}" });
+});
+
+const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
+const catalog = (plugin: string) => `[versions]\nspringBoot = "4.0.0"\n[plugins]\n${plugin}\n`;
+
+test("Spring Boot applied by a convention plugin in build-logic to one subproject: that module is built and run", async () => {
+  const root = await project({
+    "gradlew": "",
+    "settings.gradle.kts": 'pluginManagement { includeBuild("build-logic") }\nrootProject.name = "shop"\ninclude("core", "boot")\n',
+    "build.gradle.kts": 'plugins { id("conventions.java") apply false }\n',
+    "build-logic/build.gradle.kts": 'plugins { `kotlin-dsl` }\ndependencies { implementation(libs.spring.boot.plugin) }\n',
+    "build-logic/src/main/kotlin/conventions.java.gradle.kts": "plugins { java }\n",
+    "build-logic/src/main/kotlin/conventions.boot-application.gradle.kts": 'plugins {\n  id("conventions.java")\n  id("org.springframework.boot")\n}\n',
+    "gradle/libs.versions.toml": catalog('spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }'),
+    "core/build.gradle.kts": 'plugins { id("conventions.java") }\n',
+    "boot/build.gradle.kts": 'plugins { id("conventions.boot-application") }\ndependencies { implementation(project(":core"))\n  implementation("org.springframework.boot:spring-boot-starter-actuator") }\n',
+    "compose.yaml": "services:\n  db:\n    image: postgres:16\n",
+  });
+
+  const { config, notes } = await detect(root);
+
+  expect(config.app).toMatchObject({
+    build: `${gradlew} :boot:bootJar -q`,
+    command: `${gradlew} :boot:bootRun -q`,
+    env: { SERVER_PORT: "{{app.port}}", SPRING_DATASOURCE_URL: "{{db.jdbcUrl}}", SPRING_DATASOURCE_USERNAME: "{{db.user}}", SPRING_DATASOURCE_PASSWORD: "{{db.password}}" },
+    ready: { path: "/actuator/health" },
+    readyTimeout: 120000,
+    scope: "worker",
+  });
+  expect(config.app.env).not.toHaveProperty("DATABASE_URL");
+  expect(notes).toContain("app: Spring Boot (Gradle), the module :boot applies the Spring Boot plugin (through build-logic's conventions.boot-application)");
+});
+
+test("Spring Boot applied through the version catalog's plugin alias, or by name in the subproject", async () => {
+  const viaAlias = await detect(
+    await project({
+      "settings.gradle.kts": 'include("api")\n',
+      "build.gradle.kts": "// nothing here\n",
+      "gradle/libs.versions.toml": catalog('spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }\nspring-dependency-management = { id = "io.spring.dependency-management", version = "1.1.7" }'),
+      "api/build.gradle.kts": "plugins {\n  alias(libs.plugins.spring.boot)\n  alias(libs.plugins.spring.dependency.management)\n}\n",
+    }),
+  );
+  expect(viaAlias.config.app).toMatchObject({ build: "gradle :api:bootJar -q", command: "gradle :api:bootRun -q", env: { SERVER_PORT: "{{app.port}}" } });
+
+  const byName = await detect(await project({ "settings.gradle": "include 'services:orders'\n", "build.gradle": "", "services/orders/build.gradle": "plugins { id 'org.springframework.boot' version '3.4.0' }\n" }));
+  expect(byName.config.app).toMatchObject({ command: "gradle :services:orders:bootRun -q" });
+});
+
+test("several modules that apply Spring Boot leave the module to you, and the note says so", async () => {
+  const several = await detect(
+    await project({
+      "settings.gradle.kts": 'include("a", "b")\n',
+      "build.gradle.kts": "",
+      "a/build.gradle.kts": 'plugins { id("org.springframework.boot") version "3.4.0" }\n',
+      "b/build.gradle.kts": 'plugins { id("org.springframework.boot") version "3.4.0" }\n',
+    }),
+  );
+  expect(several.config.app).toMatchObject({ command: "gradle bootRun -q", env: { SERVER_PORT: "{{app.port}}" } });
+  expect(several.notes).toContain("app: Spring Boot (Gradle), but several modules apply the Spring Boot plugin (a, b): bootRun at the root would start them all. Put the one to run in app.build and app.command (`gradle :a:bootRun -q`)");
+});
+
+test("a multi-module Gradle build where nothing applies Spring Boot stays a plain Gradle project", async () => {
+  const { config, notes } = await detect(
+    await project({
+      "settings.gradle.kts": 'include("lib")\n',
+      "build.gradle.kts": "",
+      "build-logic/build.gradle.kts": 'dependencies { implementation("org.springframework.boot:spring-boot-gradle-plugin:4.0.0") }\n',
+      "lib/build.gradle.kts": 'plugins { `java-library` }\ndependencies { api("org.springframework.boot:spring-boot-starter-json:4.0.0") }\n',
+    }),
+  );
+
+  expect(config.app.command).toBe("gradle run -q");
+  expect(notes).toContain("app: Gradle project. Check the command; the app must listen on the port in {{app.port}}");
 });

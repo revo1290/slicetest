@@ -14,6 +14,7 @@ export class Factory {
   constructor(
     private readonly describe: (table: string) => Promise<TableShape>,
     private readonly insert: (table: string, row: Row) => Promise<Row[]>,
+    private readonly epoch?: string,
   ) {}
 
   /** Restart numbering; called when the database is reset. */
@@ -29,6 +30,8 @@ export class Factory {
       }
     }
     const n = ++this.#n;
+    // `now` is read for each row: a made timestamp has to come after the insert's own `DEFAULT now()`.
+    const epoch = epochOf(this.epoch);
     const row: Row = { ...overrides };
     const byName = new Map(shape.columns.map((c) => [c.name, c]));
     const needed = (name: string) => {
@@ -49,7 +52,7 @@ export class Factory {
     }
 
     for (const c of shape.columns) {
-      if (needed(c.name)) row[c.name] = valueFor(table, c, n, allowedValues(c.name, shape.checks));
+      if (needed(c.name)) row[c.name] = valueFor(table, c, n, allowedValues(c.name, shape.checks), epoch);
     }
 
     try {
@@ -97,9 +100,25 @@ export function allowedValues(column: string, checks: string[]): string[] | unde
 }
 
 const EPOCH = Date.UTC(2026, 0, 1);
+const DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|[+-]\d{2}:\d{2})?$/;
+
+/**
+ * The instant `db.make` counts its dates from: 2026-01-01 without a setting, `now` for a made row that must follow
+ * what the database wrote with `DEFAULT now()`, or a date (UTC unless it names a zone). Undefined: not a date.
+ */
+export function epochOf(spec: string | undefined, now = Date.now()) {
+  if (spec === undefined) return EPOCH;
+  if (spec === "now") return now;
+  const m = DATE.exec(spec);
+  if (!m) return undefined;
+  let iso = spec.replace(" ", "T");
+  if (!iso.includes("T")) iso += "T00:00:00";
+  const at = Date.parse(m[1] ? iso : `${iso}Z`);
+  return Number.isNaN(at) ? undefined : at;
+}
 
 /** A value of `column`'s type, distinct for each `n`. */
-export function valueFor(table: string, column: Column, n: number, allowed?: string[]): unknown {
+export function valueFor(table: string, column: Column, n: number, allowed?: string[], epoch = EPOCH): unknown {
   const values = column.values?.length ? column.values : allowed;
   if (values?.length) return values[0];
   const t = column.type.toLowerCase();
@@ -107,8 +126,8 @@ export function valueFor(table: string, column: Column, n: number, allowed?: str
   if (/^bool/.test(t) || t === "tinyint(1)" || t === "bit") return false;
   if (/uuid|uniqueidentifier/.test(t)) return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
   if (/json/.test(t)) return "{}";
-  if (/^(timestamp|datetime|smalldatetime)/.test(t)) return new Date(EPOCH + n * 1000).toISOString().slice(0, 19).replace("T", " ");
-  if (/^date/.test(t)) return new Date(EPOCH + (n - 1) * 86_400_000).toISOString().slice(0, 10);
+  if (/^(timestamp|datetime|smalldatetime)/.test(t)) return new Date(epoch + n * 1000).toISOString().slice(0, 19).replace("T", " ");
+  if (/^date/.test(t)) return new Date(epoch + (n - 1) * 86_400_000).toISOString().slice(0, 10);
   if (/^time/.test(t)) return "00:00:00";
   if (/int|serial|numeric|decimal|real|double|float|money|number/.test(t)) return n;
   if (/bytea|blob|binary/.test(t)) return Buffer.from(String(n));

@@ -11,6 +11,7 @@ const KNOWN_APIS: { packages: string[]; stub: string; hosts: string[]; env: Reco
   { packages: ["@sendgrid/mail", "sendgrid"], stub: "sendgrid", hosts: ["api.sendgrid.com"], env: { SENDGRID_API_KEY: "SG.slicetest" } },
   { packages: ["@slack/web-api", "slack_sdk"], stub: "slack", hosts: ["slack.com"], env: { SLACK_BOT_TOKEN: "xoxb-slicetest" } },
   { packages: ["@octokit/rest", "octokit", "PyGithub"], stub: "github", hosts: ["api.github.com"], env: { GITHUB_TOKEN: "ghp_slicetest" } },
+  { packages: ["@vercel/blob"], stub: "blob", hosts: ["vercel.com"], env: { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_slicetest_slicetest" } },
   { packages: ["twilio"], stub: "twilio", hosts: ["api.twilio.com"], env: { TWILIO_ACCOUNT_SID: "AC00000000000000000000000000000000", TWILIO_AUTH_TOKEN: "slicetest" } },
 ];
 
@@ -58,5 +59,5 @@ export function detectServices(p: Project, d: Draft) {
     stubs.push({ name: "clerk", hosts: ["api.clerk.com", "clerk.slicetest.test"] });
     notes.push("auth: Clerk. Sessions are tokens from slicetest's issuer (auth: true); the clerk stub serves its keys at /v1/jwks and users at /v1/users/:id. See the README's Clerk section");
   }
-  notes.push("network: URLs written in the code (https://api.example.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls");
+  d.tips.push("network: calls to URLs written in the code (such as https://api.github.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls");
 }
