@@ -80,6 +80,13 @@ export async function observeDbChanges(db: Db) {
   return observers.get(db)?.();
 }
 
+const counters = new WeakMap<Db, () => Promise<Map<string, number>>>();
+
+/** Rows in each table a reset empties, by table name. Not a method: it isn't for scenarios. */
+export async function countRows(db: Db) {
+  return (await counters.get(db)?.()) ?? new Map<string, number>();
+}
+
 /** Test-side handle to the database the app under test is using. */
 export class Db {
   #driver: Driver;
@@ -101,6 +108,14 @@ export class Db {
     observers.set(this, async () => {
       const base = await this.#snapshot();
       return async () => diff(this.#tables ?? [], base, await this.#snapshot(), this.opts.ignoreChanges ?? []);
+    });
+    counters.set(this, async () => {
+      const tables = await this.#listTables();
+      const counts = new Map<string, number>();
+      if (!tables.length) return counts;
+      const results = await driver.queryAll(tables.map((t) => `SELECT count(*) AS n FROM ${t.quoted}`));
+      tables.forEach((t, i) => counts.set(t.name, Number(results[i]![0]?.n ?? 0)));
+      return counts;
     });
     this.#factory = new Factory(
       (table) => driver.describe(table),
@@ -226,16 +241,6 @@ export class Db {
     // Let statements already on the wire arrive.
     await sleep(10);
     return log.queries(mark);
-  }
-
-  /** Rows in each table a reset empties, by table name. */
-  async rowCounts(): Promise<Map<string, number>> {
-    const tables = await this.#listTables();
-    const counts = new Map<string, number>();
-    if (!tables.length) return counts;
-    const results = await this.#driver.queryAll(tables.map((t) => `SELECT count(*) AS n FROM ${t.quoted}`));
-    tables.forEach((t, i) => counts.set(t.name, Number(results[i]![0]?.n ?? 0)));
-    return counts;
   }
 
   /** Empty every data table without dropping the app's connections, then re-apply the seed. */
