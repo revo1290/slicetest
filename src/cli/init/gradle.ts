@@ -1,7 +1,8 @@
 import { gradleShared } from "./project.js";
 
 const BOOT = "org.springframework.boot";
-const quoted = (id: string) => new RegExp(`["'\`]${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`]`);
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const quoted = (id: string) => new RegExp(`["'\`]${escaped(id)}["'\`]`);
 
 /** A line with `apply false` doesn't count: it only makes the plugin available to the modules. */
 export async function springBootModules(appRoot: string, buildFile: string, subprojects: { path: string; text: string }[]) {
@@ -21,7 +22,7 @@ export async function springBootModules(appRoot: string, buildFile: string, subp
   const applying = (text: string) => {
     const id = [...ids.keys()].find((i) => applies(text, i));
     if (id) return { via: ids.get(id) };
-    const alias = accessors.find((a) => text.split("\n").some((line) => new RegExp(`${a.replace(/\./g, "\\.")}(?![\\w.])`).test(line) && !/\bapply\s+false\b/.test(line)));
+    const alias = accessors.find((a) => text.split("\n").some((line) => new RegExp(`${escaped(a)}(?![\\w.])`).test(line) && !/\bapply\s+false\b/.test(line)));
     return alias ? { via: undefined } : undefined;
   };
   const modules: { path: string; via: string | undefined }[] = [];

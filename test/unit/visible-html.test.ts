@@ -34,6 +34,16 @@ test("hasRenderedElements sees what follows a closed hidden element, and takes a
   expect(hasRenderedElements(`<body><div id="root"><img src="a.png"></div></body>`)).toBe(true);
 });
 
+test("a page of unclosed comments, scripts and tags is read in linear time", () => {
+  const started = performance.now();
+  for (const piece of ["<!--", "<script>", "<a x='", "<a ", '<a x="" ', "<template>", "</script "]) {
+    const page = `<div hidden>${piece.repeat(60_000)}`;
+    visibleHtml(page);
+    hasRenderedElements(page);
+  }
+  expect(performance.now() - started).toBeLessThan(3000);
+});
+
 test("expect.html matches the page without its scripts, so text that only the RSC payload holds does not pass", () => {
   expect(() => verifyResponse(response(rscOnly), { text: { $contains: "hello" } }, {})).not.toThrow();
   expect(() => verifyResponse(response(rscOnly), { html: { $contains: "hello" } }, {})).toThrow("response html");
