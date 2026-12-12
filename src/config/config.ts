@@ -476,10 +476,13 @@ function validate(opts: SlicetestOptions) {
     throw new Error(`slicetest: invalid config: ${msg}`);
   };
   // A misspelt key (`stub:`, `strictstubs:`) would otherwise be ignored without a word; YAML configs have no type checker.
-  const checkKeys = (value: unknown, allowed: readonly string[], where: string) => {
+  // `parent` is the object this one sits in: `ready: { timeout }` is read as `readyTimeout` of that parent.
+  const checkKeys = (value: unknown, allowed: readonly string[], where: string, parent?: { key: string; allowed: readonly string[]; where: string }) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
     for (const key of Object.keys(value)) {
       if (allowed.includes(key) || key === "$schema") continue;
+      const joined = parent && parent.key + key[0]!.toUpperCase() + key.slice(1);
+      if (parent && joined && parent.allowed.includes(joined)) fail(`unknown key ${where}${key}; did you mean "${parent.where}${joined}"?`);
       // Close in spelling, or sharing the first four letters (`servers` / `services`, `migrations` / `migrate`).
       const near = allowed
         .map((k) => ({ k, d: editDistance(k.toLowerCase(), key.toLowerCase()) }))
@@ -527,10 +530,11 @@ function validate(opts: SlicetestOptions) {
   const checkReady = (ready: AppOptions["ready"], where: string) => {
     if (ready === undefined) return;
     const kinds = ready && typeof ready === "object" && !Array.isArray(ready) ? READY_KEYS.filter((k) => k in ready) : [];
-    if (ready && typeof ready === "object" && kinds.length === 0) checkKeys(ready, READY_KEYS, `${where}.ready.`);
+    const parent = { key: "ready", allowed: APP_KEYS, where: `${where}.` };
+    if (ready && typeof ready === "object" && kinds.length === 0) checkKeys(ready, READY_KEYS, `${where}.ready.`, parent);
     if (kinds.length === 0) fail(`${where}.ready must be { path }, { log } or { grpc: true }`);
     if (kinds.length > 1) fail(`${where}.ready takes one of path, log or grpc, got ${kinds.join(", ")}`);
-    checkKeys(ready, [kinds[0]!], `${where}.ready.`);
+    checkKeys(ready, [kinds[0]!], `${where}.ready.`, parent);
     if (ready && "grpc" in ready && ready.grpc !== true) fail(`${where}.ready.grpc must be true`);
     if (ready && "path" in ready && !(typeof ready.path === "string" && ready.path.startsWith("/"))) fail(`${where}.ready.path must start with "/", got ${JSON.stringify(ready.path)}`);
   };
