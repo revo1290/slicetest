@@ -6,7 +6,7 @@ import type { CliConfig } from "../config/config.js";
 import { schemaLine } from "../config/schema-ref.js";
 import { detectApp } from "./init/app.js";
 import { fromCompose } from "./init/compose.js";
-import { detectOpenapi, finishDatabase, pickSqlite, tuneDatabase } from "./init/database.js";
+import { detectOpenapi, finishDatabase, pickSqlite, prismaEnv, tuneDatabase } from "./init/database.js";
 import { type Draft, toConfig } from "./init/draft.js";
 import { detectMigrations } from "./init/migrations.js";
 import { readProject } from "./init/project.js";
@@ -42,6 +42,7 @@ export async function detect(root: string): Promise<Detected> {
   await pickSqlite(p, d);
   detectServices(p, d);
   tuneDatabase(p, d);
+  await prismaEnv(p, d);
   detectOpenapi(p, d);
   finishDatabase(p, d);
   return { config: toConfig(p.appDir, d), notes, tips, ...(Object.keys(d.files).length ? { files: d.files } : {}) };

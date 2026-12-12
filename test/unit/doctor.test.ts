@@ -294,3 +294,31 @@ test("a config that isn't valid YAML fails the config check with the file's path
   expect(failed?.label).toContain("config");
   expect(failed?.detail).toContain(`${config} is not valid YAML`);
 });
+
+const prismaSchema = 'datasource db {\n  provider  = "postgresql"\n  url       = env("DATABASE_URL")\n  directUrl = env("POSTGRES_URL")\n}\n';
+// What init wrote before it knew about directUrl: DATABASE_URL for the app, and `extra` where a test adds POSTGRES_URL.
+const prismaConfig = ({ app = "", migrate = "" } = {}) => `app: { command: node server.js, env: { DATABASE_URL: '{{db.url}}'${app} } }\ndb: { migrate: { command: npx prisma migrate deploy${migrate} } }\n`;
+const PATH = path.dirname(process.execPath);
+
+test("a Prisma schema that reads a variable neither the migration nor the app gets fails, naming where to set it", async () => {
+  const config = await project(prismaConfig(), { "prisma/schema.prisma": prismaSchema });
+  const checks = await doctor(config, healthy, { PATH });
+
+  expect(checks.filter((c) => c.status !== "ok").map((c) => [c.status, c.label, c.detail])).toEqual([
+    ["fail", "prisma migrate doesn't get POSTGRES_URL", 'prisma/schema.prisma reads it (directUrl) and `npx prisma migrate deploy` fails with P1012 without it. Add `POSTGRES_URL: "{{db.url}}"` to db.migrate.env: app.env is not passed to the migration'],
+    ["warn", "the app doesn't get POSTGRES_URL", 'prisma/schema.prisma reads it. Add `POSTGRES_URL: "{{db.url}}"` to app.env'],
+  ]);
+});
+
+test("a Prisma variable set in db.migrate.env, app.env or the environment satisfies the check", async () => {
+  const url = "POSTGRES_URL: '{{db.url}}'";
+  const both = await project(prismaConfig({ app: `, ${url}`, migrate: `, env: { ${url} }` }), { "prisma/schema.prisma": prismaSchema });
+  expect((await doctor(both, healthy, { PATH })).filter((c) => c.status !== "ok")).toEqual([]);
+
+  // In app.env only: the app is fine, the migration still isn't.
+  const appOnly = await project(prismaConfig({ app: `, ${url}` }), { "prisma/schema.prisma": prismaSchema });
+  expect(summary(await doctor(appOnly, healthy, { PATH })).filter((s) => !s.startsWith("ok"))).toEqual(["fail prisma migrate doesn't get POSTGRES_URL"]);
+
+  const fromEnvironment = await project(prismaConfig(), { "prisma/schema.prisma": prismaSchema });
+  expect((await doctor(fromEnvironment, healthy, { PATH, POSTGRES_URL: "postgres://x" })).filter((c) => c.status !== "ok")).toEqual([]);
+});

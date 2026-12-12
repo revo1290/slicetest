@@ -641,3 +641,30 @@ test("Django settings that read DATABASE_URL are left to do so", async () => {
   expect(config.app.env).not.toHaveProperty("DJANGO_SETTINGS_MODULE");
   expect(files).toBeUndefined();
 });
+
+test("Prisma's directUrl and shadowDatabaseUrl names get the test database too, for the app and for prisma migrate", async () => {
+  const schema = `datasource db {
+  provider  = "postgresql"
+  url       = env("POSTGRES_PRISMA_URL")
+  directUrl = env("POSTGRES_URL_NON_POOLING") // pooled for the app, direct for migrations
+  shadowDatabaseUrl = env("SHADOW_URL")
+}
+generator client { provider = "prisma-client-js" }
+`;
+  const { config, notes } = await detect(await project({ "package.json": JSON.stringify({ scripts: { start: "node ." } }), "prisma/schema.prisma": schema }));
+
+  const url = { POSTGRES_PRISMA_URL: "{{db.url}}", POSTGRES_URL_NON_POOLING: "{{db.url}}", SHADOW_URL: "{{db.url}}" };
+  expect(config.app.env).toMatchObject({ DATABASE_URL: "{{db.url}}", ...url });
+  // The migration command gets DATABASE_URL on its own, but not the app's `env`.
+  expect(config.db).toMatchObject({ migrate: { command: "npx prisma migrate deploy", env: url } });
+  expect(notes).toContain("db: Prisma's schema reads POSTGRES_PRISMA_URL, POSTGRES_URL_NON_POOLING and SHADOW_URL, so the app and prisma migrate get the test database in each");
+});
+
+test("a Prisma schema that only reads DATABASE_URL gets no extra variables, and a SQLite one gives them its file URL", async () => {
+  const plain = await detect(await project({ "package.json": "{}", "prisma/schema.prisma": 'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n' }));
+  expect(plain.config.db).toEqual({ migrate: { command: "npx prisma migrate deploy", inputs: ["prisma/migrations"] } });
+  expect(plain.notes.join("\n")).not.toContain("Prisma's schema reads");
+
+  const sqlite = await detect(await project({ "package.json": "{}", "prisma/schema.prisma": 'datasource db {\n  provider = "sqlite"\n  url = env("LOCAL_DB")\n}\n' }));
+  expect(sqlite.config.app.env).toMatchObject({ DATABASE_URL: "file:{{db.path}}", LOCAL_DB: "file:{{db.path}}" });
+});

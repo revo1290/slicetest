@@ -65,6 +65,7 @@ jobs:
         include:
           - { stack: node-express }
           - { stack: node-prisma }
+          - { stack: node-prisma-direct-url }
           - { stack: fastapi-alembic, python: "3.15" }
           - { stack: fastapi-sqlite, python: "3.15" }
           - { stack: fastapi-sqlserver, python: "3.15" }
