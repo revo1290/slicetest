@@ -449,6 +449,13 @@
               "type": "number",
               "minimum": 0,
               "maximum": 100
+            },
+            "report": {
+              "enum": [
+                "summary",
+                "full"
+              ],
+              "description": "What the run prints about coverage: a summary (default), or a line per operation with `full`. The HTML report and the GitHub job summary always list every operation"
             }
           }
         }

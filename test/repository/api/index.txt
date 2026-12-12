@@ -498,6 +498,7 @@ interface SlicetestOptions {
         spec?: string;
         fromApp?: string;
         minCoverage?: number;
+        report?: "summary" | "full";
     };
     http?: RequestOptions;
     grpc?: GrpcAppOptions;

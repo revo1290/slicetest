@@ -70,6 +70,7 @@ offline
 openapi
 openapi.fromApp
 openapi.minCoverage
+openapi.report enum: summary|full
 openapi.spec
 redact
 redact.columns

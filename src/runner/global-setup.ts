@@ -196,7 +196,7 @@ async function reportCoverage(opts: ResolvedOptions, dir: string, partial?: stri
     // For `slicetest gen --uncovered`.
     const cache = coverageCacheFile(opts.root);
     if (!partial) await mkdir(path.dirname(cache), { recursive: true }).then(() => writeFile(cache, JSON.stringify([...hits]))).catch(() => {});
-    console.log(`\n${report.text}${partial ? `\n(partial run: ${partial}; openapi.minCoverage is checked on full runs)` : ""}\n`);
+    console.log(`\n${opts.openapi.report === "full" ? report.text : report.summary}${partial ? `\n(partial run: ${partial}; openapi.minCoverage is checked on full runs)` : ""}\n`);
     await appendSummary(report.markdown);
     const shortfall = coverageShortfall(report, minCoverage);
     if (!partial && shortfall) failCoverage("OpenAPI", `OpenAPI coverage ${shortfall} is below openapi.minCoverage (${minCoverage}%)`, file);

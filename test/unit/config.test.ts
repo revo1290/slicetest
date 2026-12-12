@@ -86,6 +86,7 @@ test.each([
   [{ ...valid, grpc: { proto: [] } }, "grpc.proto must be a .proto file or a list of them, got []"],
   [{ ...valid, grpc: { proto: "a.proto", include: "protos" } }, 'grpc.include must be a list of directories, e.g. ["protos"], got "protos"'],
   [{ ...valid, grpc: { proto: "a.proto", separatePort: "yes" } }, 'grpc.separatePort must be true or false, got "yes"'],
+  [{ ...valid, openapi: { spec: "openapi.yaml", report: "all" } }, 'openapi.report must be "summary" or "full", got "all"'],
   [{ ...valid, grpc: { proto: "a.proto", minCoverage: 120 } }, "grpc.minCoverage must be a percentage between 0 and 100"],
   [{ ...valid, grpc: { protos: "a.proto" } }, 'unknown key grpc.protos; did you mean "proto"?'],
   [{ ...valid, stubs: [{ name: "billing", grpc: { proto: "b.proto", includes: [] } }] }, 'unknown key stubs.billing.grpc.includes; did you mean "include"?'],

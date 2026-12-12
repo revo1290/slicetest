@@ -49,3 +49,21 @@ test("the OpenAPI coverage table has a Markdown form for the job summary", async
   expect(report.markdown).toMatch(/\| `\w+ \/\S*` \| ✅ \d{3}/);
   expect(report.markdown).toContain("❌");
 });
+
+test("the terminal gets a summary of the coverage; the full list stays in `text` for the HTML report and `openapi.report: full`", async () => {
+  const { OpenApiSpec, formatCoverage } = await import("../../src/protocols/openapi.js");
+  const spec = await OpenApiSpec.load(path.join(repoRoot, "examples/openapi.yaml"), "openapi.yaml");
+  const keys = spec.responseKeys();
+  const report = formatCoverage(spec, new Set([keys[0]!]));
+  const operations = new Set(keys.map((k) => k.slice(0, k.lastIndexOf(" ")))).size;
+
+  expect(report.summary).toBe(
+    [
+      `slicetest: OpenAPI coverage (openapi.yaml): 1/${keys.length} documented responses (${report.percent}%)`,
+      `  operations: 1 with a covered response, ${operations - 1} with none yet. The full list: \`openapi: { report: full }\`, the HTML report (--report) or the GitHub job summary`,
+    ].join("\n"),
+  );
+  expect(report.summary.split("\n")).toHaveLength(2);
+  expect(report.text.split("\n").length).toBeGreaterThan(operations);
+  expect(report.text.startsWith(report.summary.split("\n")[0]!)).toBe(true);
+});

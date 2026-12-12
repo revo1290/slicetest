@@ -497,7 +497,11 @@ export function formatCoverage(spec: OpenApiSpec, hits: Set<string>) {
     ...[...byOp].map(([op, statuses]) => `| \`${op}\` | ${statuses.map((s) => `${hits.has(`${op} ${s}`) ? "✅" : "❌"} ${s}`).join(" ")} |`),
     "",
   ].join("\n");
-  return { covered, total: keys.length, percent, markdown, text: `slicetest: OpenAPI coverage (${spec.file}): ${covered}/${keys.length} documented responses (${percent}%)\n${lines.join("\n")}` };
+  const head = `slicetest: OpenAPI coverage (${spec.file}): ${covered}/${keys.length} documented responses (${percent}%)`;
+  const reached = [...byOp].filter(([op, statuses]) => statuses.some((s) => hits.has(`${op} ${s}`))).length;
+  // A line per operation runs to hundreds on a large API and pushes the failures off the screen.
+  const summary = `${head}\n  operations: ${reached} with a covered response, ${byOp.size - reached} with none yet. The full list: \`openapi: { report: full }\`, the HTML report (--report) or the GitHub job summary`;
+  return { covered, total: keys.length, percent, markdown, summary, text: `${head}\n${lines.join("\n")}` };
 }
 
 function isJson(media: string) {

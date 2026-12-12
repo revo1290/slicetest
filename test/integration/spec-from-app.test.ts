@@ -16,7 +16,9 @@ test("parallel workers check their responses against the spec the app serves", (
 });
 
 test("coverage is reported against that spec, and minCoverage applies", () => {
-  expect(full.output).toMatch(/GET\s+\/items\/\{id\}\s+200 ✓\s+404 ✗/);
+  expect(full.output).toContain("slicetest: OpenAPI coverage (GET /v3/api-docs): 1/2 documented responses (50%)\n  operations: 1 with a covered response, 0 with none yet.");
+  // Not a line per operation: that list runs to hundreds of lines on a large API and pushes the failures off the screen.
+  expect(full.output).not.toMatch(/GET\s+\/items\/\{id\}\s+200 ✓/);
   expect(full.output).toContain("OpenAPI coverage 50% is below openapi.minCoverage (100%)");
 });
 

@@ -21,9 +21,10 @@ export interface SlicetestOptions {
    * response the app gives during a scenario must be documented and match its
    * schema, or the scenario fails. At the end of the run, slicetest prints which
    * documented responses the scenarios produced; with `minCoverage` (percent),
-   * a lower coverage fails the run.
+   * a lower coverage fails the run. `report: "full"` prints a line per operation
+   * (the default is a summary; the HTML report and the CI job summary list them all).
    */
-  openapi?: string | { spec?: string; fromApp?: string; minCoverage?: number };
+  openapi?: string | { spec?: string; fromApp?: string; minCoverage?: number; report?: "summary" | "full" };
   /** Defaults for every request made with `http`, e.g. `{ headers: { accept: "application/json" } }`. */
   http?: RequestOptions;
   /**
@@ -334,7 +335,7 @@ export interface ResolvedOptions {
   stubs: string[];
   /** Spec files, resolved against the root: the app's, and per stub name. */
   /** `fromApp`: a path the running app serves its own spec at (springdoc, FastAPI, NestJS). */
-  openapi: { app?: string; fromApp?: string; minCoverage?: number; stubs: Record<string, string>; autoReply: string[] };
+  openapi: { app?: string; fromApp?: string; minCoverage?: number; report: "summary" | "full"; stubs: Record<string, string>; autoReply: string[] };
   /** Stubs backed by recordings of a real service; `record` when SLICETEST_RECORD selects them. */
   recordings: Record<string, { file: string; upstream: string; record: boolean }>;
   /** Intercepted host (lower case) → the stub that answers it. */
@@ -373,6 +374,7 @@ export function resolveOptions(opts: SlicetestOptions, root: string, source = "s
       app: typeof opts.openapi === "object" ? opts.openapi.spec : opts.openapi,
       fromApp: typeof opts.openapi === "object" ? opts.openapi.fromApp : undefined,
       minCoverage: typeof opts.openapi === "object" ? opts.openapi.minCoverage : undefined,
+      report: (typeof opts.openapi === "object" && opts.openapi.report) || "summary",
       stubs: Object.fromEntries((opts.stubs ?? []).flatMap((s) => (typeof s === "object" && s.openapi ? [[s.name, s.openapi]] : []))),
       autoReply: (opts.stubs ?? []).flatMap((s) => (typeof s === "object" && s.autoReply ? [s.name] : [])),
     },
@@ -464,7 +466,7 @@ export const DB_KEYS = ["engine", "image", "acceptEula", "server", "url", "migra
 export const READY_KEYS = ["path", "log", "grpc"] as const;
 export const HOOK_KEYS = ["path", "method", "timeout"] as const satisfies readonly (keyof HookOptions)[];
 export const HTTP_KEYS = ["headers", "query", "follow", "timeout"] as const satisfies readonly (keyof RequestOptions)[];
-export const OPENAPI_KEYS = ["spec", "fromApp", "minCoverage"] as const;
+export const OPENAPI_KEYS = ["spec", "fromApp", "minCoverage", "report"] as const;
 export const AUTH_KEYS = ["audience", "claims"] as const satisfies readonly (keyof AuthOptions)[];
 /** The keys each kind of `db.migrate` takes, the kind's own key first. */
 export const MIGRATE_KEYS = { atlas: ["atlas"], sql: ["sql"], command: ["command", "inputs", "env"] } as const;
@@ -688,6 +690,8 @@ function validate(opts: SlicetestOptions) {
     } else if (typeof spec !== "string" || !spec) fail('openapi must be the path of an OpenAPI file, or { spec, minCoverage }, or { fromApp: "/v3/api-docs" }');
     const min = typeof oas === "object" ? oas.minCoverage : undefined;
     if (min !== undefined && !(typeof min === "number" && min >= 0 && min <= 100)) fail("openapi.minCoverage must be a percentage between 0 and 100");
+    const report = typeof oas === "object" ? oas.report : undefined;
+    if (report !== undefined && report !== "summary" && report !== "full") fail(`openapi.report must be "summary" or "full", got ${JSON.stringify(report)}`);
   }
   const checkProto = (p: unknown, where: string) => {
     if (!p || typeof p !== "object" || Array.isArray(p)) fail(`${where} must be { proto, include }, e.g. { proto: "protos/billing/v1/billing.proto" }`);

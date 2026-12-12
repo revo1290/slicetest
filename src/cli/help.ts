@@ -81,7 +81,7 @@ Config (paths are relative to the config file; every option: docs/configuration.
   containers: { name: { image, port, env, command, ready: { log }, reset } }
   mail:     true    SMTP server at {{mail.host}} / {{mail.port}}
   auth:     true | { audience, claims }   OpenID issuer at {{auth.issuer}} / {{auth.jwks}}
-  openapi:  file | { spec, minCoverage } | { fromApp: "/v3/api-docs" }
+  openapi:  file | { spec, minCoverage, report: summary | full } | { fromApp: "/v3/api-docs" }
   grpc:     { proto, include, separatePort, minCoverage }   the app's own gRPC API
   http:     { headers, query, follow, timeout }   defaults for every request
   redact:   false | { keys, headers, columns, patterns, defaults }   hidden from output
