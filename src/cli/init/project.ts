@@ -60,21 +60,51 @@ export function runnable(dir: string) {
 
 const ENV_EXAMPLES = [".env.example", ".env.sample", ".env.template", ".env.dist"];
 
-/** Build files of a Gradle or Maven multi-project build (two levels down), for dependencies declared in a subproject. */
-export async function subprojectBuildFiles(dir: string, gradle: boolean) {
+/** Build files of a Gradle or Maven multi-project build (two levels down), with the subproject's directory relative to `dir` (`services/orders`). */
+export async function subprojects(dir: string, gradle: boolean) {
   const names = gradle ? ["build.gradle", "build.gradle.kts"] : ["pom.xml"];
-  const texts: string[] = [];
+  const found: { path: string; text: string }[] = [];
   const walk = async (d: string, depth: number) => {
     if (depth > 2) return;
     for (const entry of await readdir(d, { withFileTypes: true }).catch(() => [])) {
       if (!entry.isDirectory() || entry.name.startsWith(".") || ["build", "target", "node_modules", "src", "gradle"].includes(entry.name)) continue;
       const sub = path.join(d, entry.name);
-      for (const n of names) if (existsSync(path.join(sub, n))) texts.push(await readFile(path.join(sub, n), "utf8"));
+      for (const n of names) if (existsSync(path.join(sub, n))) found.push({ path: path.relative(dir, sub).split(path.sep).join("/"), text: await readFile(path.join(sub, n), "utf8") });
       await walk(sub, depth + 1);
     }
   };
   await walk(dir, 1);
-  return texts;
+  return found;
+}
+
+/**
+ * What a Gradle build shares between its modules: the precompiled script plugins of `build-logic/` and
+ * `buildSrc/` (a convention plugin's id is its file name, behind the `package` of the script if it has one)
+ * and the plugin aliases of the version catalog.
+ */
+export async function gradleShared(dir: string) {
+  const plugins: { id: string; text: string; from: string }[] = [];
+  const walk = async (d: string, depth: number, from: string) => {
+    if (depth > 6) return;
+    for (const entry of await readdir(d, { withFileTypes: true }).catch(() => [])) {
+      const file = path.join(d, entry.name);
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith(".") && !["build", "node_modules"].includes(entry.name)) await walk(file, depth + 1, from);
+        continue;
+      }
+      const m = /^(.+)\.gradle(?:\.kts)?$/.exec(entry.name);
+      // build.gradle(.kts) and settings.gradle(.kts) of the build itself are not plugins.
+      if (!m || ["build", "settings"].includes(m[1]!) || !file.split(path.sep).includes("src")) continue;
+      const text = await readFile(file, "utf8");
+      const pkg = /^\s*package\s+([\w.]+)/m.exec(text)?.[1];
+      plugins.push({ id: pkg ? `${pkg}.${m[1]}` : m[1]!, text, from });
+    }
+  };
+  for (const build of ["build-logic", "buildSrc"]) await walk(path.join(dir, build), 0, build);
+  const toml = await readFile(path.join(dir, "gradle", "libs.versions.toml"), "utf8").catch(() => "");
+  const section = /^\[plugins\]\s*$([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(toml)?.[1] ?? "";
+  const aliases = [...section.matchAll(/^\s*([\w.-]+)\s*=\s*(?:\{[^}]*\bid\s*=\s*"([^"]+)"|"([^":]+)(?::[^"]*)?")/gm)].map((m) => ({ key: m[1]!, id: m[2] ?? m[3]! }));
+  return { plugins, aliases, toml };
 }
 
 /** The ASP.NET Core project (Sdk="Microsoft.NET.Sdk.Web") in `dir` or two levels below it (src/Api/Api.csproj). */

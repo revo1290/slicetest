@@ -77,6 +77,7 @@ jobs:
           - { stack: go, go: "1.27" }
           - { stack: dotnet, dotnet: "11.0.x" }
           - { stack: dotnet-sqlserver, dotnet: "11.0.x" }
+          - { stack: spring-gradle-modules, java: "21" }
     name: stack ${{ matrix.stack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,6 +95,9 @@ jobs:
       - if: matrix.go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: "${{ matrix.go }}", cache: false }
+      - if: matrix.java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "${{ matrix.java }}" }
       - if: matrix.dotnet
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { dotnet-version: "${{ matrix.dotnet }}" }

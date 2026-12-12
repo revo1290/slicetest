@@ -668,3 +668,76 @@ test("a Prisma schema that only reads DATABASE_URL gets no extra variables, and 
   const sqlite = await detect(await project({ "package.json": "{}", "prisma/schema.prisma": 'datasource db {\n  provider = "sqlite"\n  url = env("LOCAL_DB")\n}\n' }));
   expect(sqlite.config.app.env).toMatchObject({ DATABASE_URL: "file:{{db.path}}", LOCAL_DB: "file:{{db.path}}" });
 });
+
+const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
+const catalog = (plugin: string) => `[versions]\nspringBoot = "4.0.0"\n[plugins]\n${plugin}\n`;
+
+test("Spring Boot applied by a convention plugin in build-logic to one subproject: that module is built and run", async () => {
+  const root = await project({
+    "gradlew": "",
+    "settings.gradle.kts": 'pluginManagement { includeBuild("build-logic") }\nrootProject.name = "shop"\ninclude("core", "boot")\n',
+    "build.gradle.kts": 'plugins { id("conventions.java") apply false }\n',
+    "build-logic/build.gradle.kts": 'plugins { `kotlin-dsl` }\ndependencies { implementation(libs.spring.boot.plugin) }\n',
+    "build-logic/src/main/kotlin/conventions.java.gradle.kts": "plugins { java }\n",
+    "build-logic/src/main/kotlin/conventions.boot-application.gradle.kts": 'plugins {\n  id("conventions.java")\n  id("org.springframework.boot")\n}\n',
+    "gradle/libs.versions.toml": catalog('spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }'),
+    "core/build.gradle.kts": 'plugins { id("conventions.java") }\n',
+    "boot/build.gradle.kts": 'plugins { id("conventions.boot-application") }\ndependencies { implementation(project(":core"))\n  implementation("org.springframework.boot:spring-boot-starter-actuator") }\n',
+    "compose.yaml": "services:\n  db:\n    image: postgres:16\n",
+  });
+
+  const { config, notes } = await detect(root);
+
+  expect(config.app).toMatchObject({
+    build: `${gradlew} :boot:bootJar -q`,
+    command: `${gradlew} :boot:bootRun -q`,
+    env: { SERVER_PORT: "{{app.port}}", SPRING_DATASOURCE_URL: "{{db.jdbcUrl}}", SPRING_DATASOURCE_USERNAME: "{{db.user}}", SPRING_DATASOURCE_PASSWORD: "{{db.password}}" },
+    ready: { path: "/actuator/health" },
+    readyTimeout: 120000,
+    scope: "worker",
+  });
+  expect(config.app.env).not.toHaveProperty("DATABASE_URL");
+  expect(notes).toContain("app: Spring Boot (Gradle), the module :boot applies the Spring Boot plugin (through build-logic's conventions.boot-application)");
+});
+
+test("Spring Boot applied through the version catalog's plugin alias, or by name in the subproject", async () => {
+  const viaAlias = await detect(
+    await project({
+      "settings.gradle.kts": 'include("api")\n',
+      "build.gradle.kts": "// nothing here\n",
+      "gradle/libs.versions.toml": catalog('spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }\nspring-dependency-management = { id = "io.spring.dependency-management", version = "1.1.7" }'),
+      "api/build.gradle.kts": "plugins {\n  alias(libs.plugins.spring.boot)\n  alias(libs.plugins.spring.dependency.management)\n}\n",
+    }),
+  );
+  expect(viaAlias.config.app).toMatchObject({ build: "gradle :api:bootJar -q", command: "gradle :api:bootRun -q", env: { SERVER_PORT: "{{app.port}}" } });
+
+  const byName = await detect(await project({ "settings.gradle": "include 'services:orders'\n", "build.gradle": "", "services/orders/build.gradle": "plugins { id 'org.springframework.boot' version '3.4.0' }\n" }));
+  expect(byName.config.app).toMatchObject({ command: "gradle :services:orders:bootRun -q" });
+});
+
+test("several modules that apply Spring Boot leave the module to you, and the note says so", async () => {
+  const several = await detect(
+    await project({
+      "settings.gradle.kts": 'include("a", "b")\n',
+      "build.gradle.kts": "",
+      "a/build.gradle.kts": 'plugins { id("org.springframework.boot") version "3.4.0" }\n',
+      "b/build.gradle.kts": 'plugins { id("org.springframework.boot") version "3.4.0" }\n',
+    }),
+  );
+  expect(several.config.app).toMatchObject({ command: "gradle bootRun -q", env: { SERVER_PORT: "{{app.port}}" } });
+  expect(several.notes).toContain("app: Spring Boot (Gradle), but several modules apply the Spring Boot plugin (a, b): bootRun at the root would start them all. Put the one to run in app.build and app.command (`gradle :a:bootRun -q`)");
+});
+
+test("a multi-module Gradle build where nothing applies Spring Boot stays a plain Gradle project", async () => {
+  const { config, notes } = await detect(
+    await project({
+      "settings.gradle.kts": 'include("lib")\n',
+      "build.gradle.kts": "",
+      "build-logic/build.gradle.kts": 'dependencies { implementation("org.springframework.boot:spring-boot-gradle-plugin:4.0.0") }\n',
+      "lib/build.gradle.kts": 'plugins { `java-library` }\ndependencies { api("org.springframework.boot:spring-boot-starter-json:4.0.0") }\n',
+    }),
+  );
+
+  expect(config.app.command).toBe("gradle run -q");
+  expect(notes).toContain("app: Gradle project. Check the command; the app must listen on the port in {{app.port}}");
+});

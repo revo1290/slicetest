@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { type Project, subprojectBuildFiles } from "./project.js";
+import { springBootModules } from "./gradle.js";
+import { type Project, subprojects } from "./project.js";
 
 const TODO_COMMAND = "echo 'TODO: the command that starts your app' && exit 1";
 
@@ -138,15 +139,21 @@ export async function detectApp(p: Project, notes: string[]): Promise<AppPlan> {
   } else if (has("build.gradle") || has("build.gradle.kts") || has("pom.xml")) {
     const gradle = !has("pom.xml");
     const buildFile = await read(gradle ? (has("build.gradle.kts") ? "build.gradle.kts" : "build.gradle") : "pom.xml");
-    jvmBuild = [buildFile, ...(await subprojectBuildFiles(appRoot, gradle))].join("\n");
+    const subs = await subprojects(appRoot, gradle);
+    // Spring Boot is often applied by a convention plugin in a subproject, so the root build file says nothing.
+    const boot = gradle ? await springBootModules(appRoot, buildFile, subs) : undefined;
+    jvmBuild = [buildFile, ...subs.map((s) => s.text), ...(boot?.shared.plugins.map((s) => s.text) ?? []), boot?.shared.toml ?? ""].join("\n");
     const wrapper = gradle ? (process.platform === "win32" ? "gradlew.bat" : "./gradlew") : process.platform === "win32" ? "mvnw.cmd" : "./mvnw";
     const tool = has(gradle ? "gradlew" : "mvnw") ? wrapper : gradle ? "gradle" : "mvn";
-    if (/spring-boot|org\.springframework\.boot/.test(buildFile)) {
+    if (/spring-boot|org\.springframework\.boot/.test(buildFile) || (boot && (boot.rootApplies || boot.modules.length > 0))) {
+      // One module applies the plugin: `./gradlew bootRun` at the root would run every module that has the task.
+      const module = boot && !boot.rootApplies && boot.modules.length === 1 ? boot.modules[0] : undefined;
+      const task = (name: string) => `${tool} ${module ? `:${module.path.replace(/\//g, ":")}:` : ""}${name} -q`;
       // Built once up front: bootRun / spring-boot:run in several workers would otherwise all compile
       // changed sources at the same moment, and download missing dependencies while the app runs
       // with slicetest's proxy settings (which `offline` refuses). bootJar / package resolve them all.
-      build = gradle ? `${tool} bootJar -q` : `${tool} -q package -DskipTests`;
-      command = gradle ? `${tool} bootRun -q` : `${tool} -q spring-boot:run`;
+      build = gradle ? task("bootJar") : `${tool} -q package -DskipTests`;
+      command = gradle ? task("bootRun") : `${tool} -q spring-boot:run`;
       // Spring reads these variables (relaxed binding).
       delete env.PORT;
       delete env.DATABASE_URL;
@@ -160,7 +167,11 @@ export async function detectApp(p: Project, notes: string[]): Promise<AppPlan> {
       // A JVM takes seconds to start: start it once per worker, and only in a couple of workers.
       scope = "worker";
       workers = 2;
-      if (/actuator/.test(buildFile) || (await subprojectBuildFiles(appRoot, gradle)).some((t) => /actuator/.test(t))) readyPath = "/actuator/health";
+      if (/actuator/.test(jvmBuild)) readyPath = "/actuator/health";
+      if (module) notes.push(`app: Spring Boot (Gradle), the module :${module.path.replace(/\//g, ":")} applies the Spring Boot plugin${module.via ? ` (through ${module.via})` : ""}`);
+      else if (boot && boot.modules.length > 1) {
+        notes.push(`app: Spring Boot (Gradle), but several modules apply the Spring Boot plugin (${boot.modules.map((m) => m.path).join(", ")}): bootRun at the root would start them all. Put the one to run in app.build and app.command (\`${tool} :${boot.modules[0]!.path.replace(/\//g, ":")}:bootRun -q\`)`);
+      }
       notes.push(`app: Spring Boot (${gradle ? "Gradle" : "Maven"}). SERVER_PORT and SPRING_DATASOURCE_* override application.yml; {{db.jdbcUrl}} is the JDBC URL`);
       notes.push("app: started once per worker (scope: worker) in 2 workers (workers: 2), since the JVM takes seconds to start");
     } else {
