@@ -42,6 +42,11 @@ class Handler(BaseHTTPRequestHandler):
                 <input name="name"><label><input type="checkbox" name="newsletter" value="yes"> News</label>
                 <button name="intent" value="join">Sign up</button></form>
                 <form action="/search"><input name="q"><button>Search</button></form>""", [("set-cookie", f"csrf={token}; Path=/")])
+        # What Next.js 16 sends for a form whose action is a client function, and for a page whose provider renders nothing before it mounts.
+        if self.path == "/client-form":
+            return self.page(200, """<html><body><form action="javascript:throw new Error(&#x27;React form unexpectedly submitted.&#x27;)"><input name="name"><button>Create</button></form></body></html>""")
+        if self.path == "/hydrating":
+            return self.page(200, """<html><body><div hidden=""><!--$--><!--/$--></div><script>self.__next_f.push([1,"{\\"items\\":[\\"hello\\"]}"])</script></body></html>""")
         if self.path.startswith("/authors/"):
             row = db.execute("SELECT name FROM authors WHERE id = ?", (int(self.path.split("/")[2]),)).fetchone()
             return self.page(200, f"<h1>Welcome, {html.escape(row[0])}</h1>") if row else self.send(404)

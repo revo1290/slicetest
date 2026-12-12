@@ -42,6 +42,14 @@ scenario("db.make fills required columns and creates the parent rows foreign key
   await expect(db.make("posts", { body: "x" })).rejects.toThrow(/there is no column "body"/);
 });
 
+scenario("http.submit refuses a form that only JavaScript can send, and explains a page with no form in its HTML", async ({ http, db, trace }) => {
+  const form = await http.get("/client-form");
+  await expect(http.submit(form, { fields: { name: "ada" } })).rejects.toThrow("a script that only runs in a browser");
+  expect((await trace()).http.map((h) => h.request)).toEqual(["GET /client-form"]);
+  expect(await db.count("authors")).toBe(0);
+  await expect(http.submit(await http.get("/hydrating"))).rejects.toThrow("probably drawn by JavaScript");
+});
+
 scenario("http.submit picks the form by its button and says what's on the page otherwise", async ({ http }) => {
   const page = await http.get("/signup");
 
