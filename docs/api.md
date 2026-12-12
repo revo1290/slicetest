@@ -70,6 +70,8 @@ await db.makeMany("users", 2, (i) => ({ name: `user ${i}` }));
 
 Generated values are numbered per scenario (`title-1`, `orders-2@example.test`, UUIDs, dates from 2026-01-01), so they are unique and identical on every run, which keeps `trace()` snapshots stable. Works the same on Postgres, MySQL and SQLite. When a column needs a value slicetest can't guess (a custom type, a check it can't satisfy), the error names the column to pass.
 
+The generated dates are fixed, not the clock's: a `timestamp` column `make` fills starts at 2026-01-01, while a column the database fills itself (`DEFAULT now()`) gets the time of the insert, which is later. Rows made with `make` and rows the app writes can therefore sort the opposite way to what the order of creation suggests (an `ORDER BY created_at DESC` puts a made row last). Pass the timestamps you sort by (`created_at: new Date()`) to `make` when a scenario depends on that order.
+
 ### `db.changes()` — assert on everything the app wrote
 
 Instead of guessing which tables to query, ask for the diff. Rows are matched by primary key, so updates show which columns changed:
