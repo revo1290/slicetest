@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **`db.factory.epoch`** sets where `db.make` starts counting the dates it fills in. A required `timestamp` or `date` column without a default got `2026-01-01 00:00:01`, `00:00:02`, …, while a column with `DEFAULT now()` got the time of the insert, so Prisma's `@updatedAt` (no database default) came out before its `createdAt`. `epoch: now` counts from the moment of each `make`, so the made date follows the database's `now()`; `epoch: "2026-06-01"` (or with a time, UTC unless it names a zone) moves the fixed start. Without the key nothing changes, and the values stay the same on every run. `schema/config.schema.json` has the key.
 - docs/api.md says that `db.make` dates start at 2026-01-01 while a `DEFAULT now()` column gets the time of the insert, so made rows and rows the app writes can sort the other way round to their creation order, and to pass the timestamps a scenario sorts by.
