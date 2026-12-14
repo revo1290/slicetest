@@ -118,7 +118,8 @@ export class App {
     }
     try {
       await app.#waitReady(opts);
-      app.#listened = (await probePort(port, 0)) === "open";
+      // A path or gRPC readiness check was answered on the port; the probe would miss an app already going away.
+      app.#listened = (!!opts.ready && !("log" in opts.ready)) || (await probePort(port, 0)) === "open";
     } catch (e) {
       await app.stop();
       if (app.#exit && ADDRESS_IN_USE.test(app.logs())) throw new PortInUse((e as Error).message);

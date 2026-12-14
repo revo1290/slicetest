@@ -167,7 +167,14 @@ export async function detectApp(p: Project, notes: string[]): Promise<AppPlan> {
       // A JVM takes seconds to start: start it once per worker, and only in a couple of workers.
       scope = "worker";
       workers = 2;
-      if (/actuator/.test(jvmBuild)) readyPath = "/actuator/health";
+      if (/actuator/.test(jvmBuild)) {
+        readyPath = "/actuator/health";
+        // With probes on, health answers 503 until the runners have run (measured on Boot 2.7, 3.5 and 4.1;
+        // 4.x turns them on by itself). The port alone opens before them, so a runner's rows or crash land in a scenario.
+        env.MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED = "true";
+      } else {
+        notes.push("app: without spring-boot-starter-actuator, the app counts as ready once it answers on its port, before its CommandLineRunner and ApplicationRunner beans have run. Add the actuator and run init again, so that it waits on /actuator/health");
+      }
       if (module) notes.push(`app: Spring Boot (Gradle), the module :${module.path.replace(/\//g, ":")} applies the Spring Boot plugin${module.via ? ` (through ${module.via})` : ""}`);
       else if (boot && boot.modules.length > 1) {
         notes.push(`app: Spring Boot (Gradle), but several modules apply the Spring Boot plugin (${boot.modules.map((m) => m.path).join(", ")}): bootRun at the root would start them all. Put the one to run in app.build and app.command (\`${tool} :${boot.modules[0]!.path.replace(/\//g, ":")}:bootRun -q\`)`);
