@@ -265,6 +265,16 @@ test("a Spring Boot app in backend/ with Atlas migrations named in atlas/atlas.h
   expect(notes).toContain("app: in backend/ (app.cwd); commands for it run there");
 });
 
+test("Spring Boot waits for readiness, so CommandLineRunners finish before the first scenario", async () => {
+  const pom = (deps: string) => `<parent><artifactId>spring-boot-starter-parent</artifactId></parent>${deps}`;
+  const actuator = await detect(await project({ "pom.xml": pom("<dependency><artifactId>spring-boot-starter-actuator</artifactId></dependency>") }));
+  expect(actuator.config.app).toMatchObject({ ready: { path: "/actuator/health" }, env: { MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true" } });
+
+  const plain = await detect(await project({ "pom.xml": pom("<dependency><artifactId>spring-boot-starter-web</artifactId></dependency>") }));
+  expect(plain.config.app.env).not.toHaveProperty("MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED");
+  expect(plain.notes.join("\n")).toContain("app: without spring-boot-starter-actuator, the app counts as ready once it answers on its port, before its CommandLineRunner and ApplicationRunner beans have run");
+});
+
 test("migrations of an app in a subdirectory are found and run there", async () => {
   const root = await project({
     "package.json": JSON.stringify({ scripts: { prepare: "lefthook install" } }),
