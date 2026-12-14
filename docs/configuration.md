@@ -86,7 +86,7 @@ TypeError: Cannot read properties of undefined (reading 'email')
 -----------------
 ```
 
-For a call no route answered, slicetest names the route it came closest to and the first thing that differed: the method, a path off by a trailing slash, letter case or a base-URL prefix (`/api/v1/charges` against `/v1/charges`), a missing header, or the JSON field and value (`json.items.0.sku: expected "a", got "b"`), the GraphQL operation or variables, or a `once()` route that was already used. Only this scenario's app output is shown. The database section is a diff against the state right after the reset and seed. Requests that never got a response (for example because the app crashed) appear as `failed`.
+For a call no route answered, slicetest names the route it came closest to and the first thing that differed: the method, a path off by a trailing slash, letter case or a base-URL prefix (`/api/v1/charges` against `/v1/charges`), a missing header, or the JSON field and value (`json.items.0.sku: expected "a", got "b"`), the GraphQL operation or variables, or a `once()` route that was already used. Only this scenario's app output is shown. The database section is a diff against the state right after the reset and seed. Requests that never got a response (for example because the app crashed) appear as `failed`; the app's exit is then waited for, and its last lines from before the scenario are shown too, since an app that stopped right after its readiness check printed why before the scenario began.
 
 ## Secrets in output: `redact`
 

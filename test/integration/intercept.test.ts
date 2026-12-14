@@ -169,6 +169,26 @@ https.get("https://api.weather.test/agent", { agent }, (r) => { let b = ""; r.on
   expect(interceptor.env({ NODE_OPTIONS: "--max-old-space-size=512" }).NODE_OPTIONS).toMatch(/^--max-old-space-size=512 --require .*preload[\\/]node-proxy\.cjs$/);
 });
 
+test("the preload leaves agents that pick their own connections alone (agent-base: https-proxy-agent, gaxios)", async () => {
+  // agent-base 7's shape: \`protocol\` reads state that its constructor sets only after super() returns.
+  const code = `const http = require("http"); const https = require("https"); const net = require("net"); const tls = require("tls");
+const S = Symbol("state");
+class ProxyAgent extends http.Agent {
+  get protocol() { return this[S].protocol ?? "https:"; }
+  set protocol(v) { if (this[S]) this[S].protocol = v; }
+  constructor(proxy) { super(); this[S] = {}; this.proxy = new URL(proxy); }
+  createConnection(options, cb) {
+    const socket = net.connect(Number(this.proxy.port), this.proxy.hostname, () => {
+      socket.write("CONNECT " + options.host + ":443 HTTP/1.1\\r\\nhost: " + options.host + ":443\\r\\n\\r\\n");
+      socket.once("data", () => cb(null, tls.connect({ socket, servername: options.host })));
+    });
+  }
+}
+const agent = new ProxyAgent(process.env.HTTPS_PROXY);
+https.get("https://api.weather.test/own-agent", { agent }, (r) => { let b = ""; r.on("data", (d) => (b += d)); r.on("end", () => console.log(b)); });`;
+  expect(await client(process.execPath, ["-e", code])).toEqual({ host: "api.weather.test", path: "/own-agent" });
+});
+
 test("the JVM trust store leaves out certificates the JVM can't load, which would make it unreadable", async () => {
   const { createPublicKey } = await import("node:crypto");
   const { javaReadable } = await import("../../src/network/intercept.js");

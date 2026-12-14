@@ -59,11 +59,14 @@ app:
     SPRING_DATASOURCE_URL: "{{db.jdbcUrl}}"       # overrides application.yml
     SPRING_DATASOURCE_USERNAME: "{{db.user}}"
     SPRING_DATASOURCE_PASSWORD: "{{db.password}}"
+    MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"   # with the actuator: health is 503 until the runners have run
   ready: { path: /actuator/health }
   readyTimeout: 120000
   scope: worker                    # one JVM per worker, kept for all of its test files
 workers: 2
 ```
+
+The port opens before Spring calls the `CommandLineRunner` and `ApplicationRunner` beans, so an app that answers there would count as ready while a runner still writes its rows (which then show up in the first scenario's changes instead of being emptied by the reset) or fails and stops the app. With the actuator, `init` turns on the health probes: `/actuator/health` then answers 503 until the runners have run (Spring Boot 4 does this by itself; 2.7 and 3.x need the variable). Without the actuator, the note says so; add it, or wait for a log line the app prints at the end of its runners with `ready: { log: ... }`.
 
 In a multi-module Gradle build the plugin is usually not in the root build file. `init` also looks at the subprojects, at the precompiled script plugins of `build-logic/` and `buildSrc/` (a convention plugin such as `conventions.boot-application` that applies `org.springframework.boot`) and at the plugin aliases of `gradle/libs.versions.toml`. When exactly one subproject applies the plugin, the tasks are that module's (`./gradlew :boot:bootJar -q`, `./gradlew :boot:bootRun -q`), because a `bootRun` at the root runs every module that has the task. When several do, the root tasks are kept and the note says to name the module.
 

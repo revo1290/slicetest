@@ -615,6 +615,10 @@ export class Runtime {
   /** What happened during the current scenario, printed when it fails. */
   async diagnostics() {
     const sections: string[] = [];
+    // A request the app never answered: it may be on its way out (a Spring runner that failed after the port
+    // opened). Wait for its exit, and show what it printed before the scenario, where the cause usually is.
+    const unanswered = this.http.history.some((r) => !r.status);
+    if (unanswered) await Promise.all(this.#processes().map((p) => p.settle()));
     for (const p of this.#processes()) {
       const exit = p.exited;
       if (exit) sections.push(`the ${p.label} exited (code ${exit.code}, signal ${exit.signal}); it will be restarted for the next scenario`);
@@ -645,6 +649,9 @@ export class Runtime {
       sections.push(`database changes during this scenario: unavailable (${(e as Error).message})`);
     }
     if (this.mailbox) sections.push(this.mailbox.describe());
+    if (this.interceptor?.blocked.size) {
+      sections.push(`calls refused by \`offline\` (no stub answers these hosts; add them to a stub's \`hosts\`):\n${[...this.interceptor.blocked].map((h) => `  ${h}`).join("\n")}`);
+    }
     if (this.interceptor?.passedThrough.size) {
       sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${[...this.interceptor.passedThrough].map((h) => `  ${this.#passedLine(h)}`).join("\n")}`);
     }
@@ -654,6 +661,8 @@ export class Runtime {
       sections.push(q.length ? `SQL the app ran during this scenario (${q.length} statements, most frequent first):\n${top.join("\n")}` : "SQL the app ran during this scenario: (none)");
     }
     const logs = this.app.scenarioLogs();
+    const earlier = unanswered ? linesBefore(this.app.logs(), logs, 40) : "";
+    if (earlier) sections.push(`app output before this scenario (a request got no answer; the last lines it printed earlier):\n${earlier}`);
     sections.push(logs ? `app output during this scenario:\n${logs}` : "app output during this scenario: (none)");
     for (const [name, service] of this.services) {
       const out = service.scenarioLogs();
@@ -837,4 +846,10 @@ async function writeShard(dir: string, data: unknown, prefix = "") {
 /** `{{app.url}}` and `{{app.port}}`, for services started after the app and for `browser.url`. */
 function appVars(app: App) {
   return { "app.url": app.url, "app.port": String(app.port) };
+}
+
+/** The last `n` lines of `all` (the app's recent output) that come before `scenario`, its last lines. */
+function linesBefore(all: string, scenario: string, n: number) {
+  const before = scenario ? all.slice(0, Math.max(0, all.length - scenario.length - 1)) : all;
+  return before ? before.split("\n").slice(-n).join("\n") : "";
 }
