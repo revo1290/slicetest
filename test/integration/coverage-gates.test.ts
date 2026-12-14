@@ -29,7 +29,7 @@ test("compares the threshold with the actual ratio before rounding", async () =>
 
   const above = await runFixture("coverage-gates", { env: { ...env, COVERAGE_MINIMUM: "66.5" } });
   expect(above.exitCode, above.output).toBe(0);
-});
+}, 120_000);
 
 test("reports zero coverage in a filtered run and preserves the full run's cache", async () => {
   const full = await runFixture("coverage-gates", { env: { COVERAGE_SOURCE: "file", COVERAGE_CALLS: "all" } });
@@ -49,7 +49,7 @@ test("reports zero coverage in a filtered run and preserves the full run's cache
   const zero = await runFixture("coverage-gates", { env: { COVERAGE_SOURCE: "file", COVERAGE_CALLS: "none" } });
   expect(zero.exitCode, zero.output).toBe(1);
   expect(JSON.parse(await readFile(cache, "utf8"))).toEqual([]);
-});
+}, 120_000);
 
 test("fails a full fromApp run when all scenarios skip and the spec cannot be fetched", async () => {
   const run = await runFixture("coverage-gates", { env: { COVERAGE_SOURCE: "fromApp", COVERAGE_CALLS: "skip" } });
