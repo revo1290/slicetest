@@ -67,8 +67,21 @@ To keep recordings honest, re-record on a schedule (delete the entries, run once
 | `redact.columns` in changes, rows and `db` results. In a query's result or an assertion, which don't say their table, a listed column name is hidden under any. | A listed column selected under another name (`SELECT ssn AS n`). |
 | The same values re-encoded as a JSON string inside JSON. | Transformed values (base64, hashes, reversed, split across lines). |
 | Assertion messages, stacks and diffs of a scenario. | The source lines a test runner quotes (a literal written in the test file), and what your own test code or the app writes elsewhere (`console.log` in a test, files). |
+| The page's URLs, requests and console lines in a browser scenario's failure output. | What a screenshot shows: it is an image. `browser.screenshots: false` turns them off. |
 
 Generated YAML from `record` and `session save` replaces detected secret inputs with environment references. This lets replay run with test credentials held outside the file. The detection limits above apply.
+
+## Browser scenarios
+
+[`slicetest/browser`](browser.md) checks the app through a page on the same database and stubs.
+
+| Catches | Can't catch |
+|---|---|
+| A flow that breaks between the page and the database: the form posts the wrong field, the frontend forwards to the wrong place, the page shows an error instead of the result, or the rows and outbound calls behind a click aren't what the scenario expects. | What the page looks like (no visual comparison), and differences between browsers it wasn't run in (`browser.name` picks one). |
+| State one scenario leaves in the browser (cookies, storage) reaching the next: each gets a new browser context. | Calls the browser makes to third parties itself: stubs answer the app's calls only, and `offline` doesn't apply to the browser. |
+| | A page that works only by timing: Playwright waits for what a locator asks for, so a slow render passes where a user might have clicked earlier. |
+
+A screenshot shows whatever the page displayed and isn't [redacted](#redaction).
 
 ## `trace()` and snapshots
 

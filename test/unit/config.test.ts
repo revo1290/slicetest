@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test } from "vitest";
 import { resolveOptions, type SlicetestOptions } from "../../src/config/config.js";
 
@@ -56,12 +57,18 @@ test.each([
   [{ ...valid, stub: ["slack"] }, 'unknown key stub; did you mean "stubs"?'],
   [{ ...valid, strictstubs: true }, 'unknown key strictstubs; did you mean "strictStubs"?'],
   [{ ...valid, servers: {} }, 'unknown key servers; did you mean "services"?'],
-  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, grpc, services, containers, mail, offline, redact, network, strictStubs, workers, timeout, auth, include)"],
+  [{ ...valid, database: {} }, "unknown key database (expected app, db, stubs, openapi, http, grpc, services, containers, mail, offline, redact, network, strictStubs, workers, timeout, auth, browser, include)"],
   [{ app: { command: "x", readytimeout: 5 } }, 'unknown key app.readytimeout; did you mean "readyTimeout"?'],
   [{ ...valid, db: { migrations: { sql: "a.sql" } } }, 'unknown key db.migrations; did you mean "migrate"?'],
   [{ ...valid, stubs: [{ name: "gh", host: ["api.github.com"] }] }, 'unknown key stubs.gh.host; did you mean "hosts"?'],
   [{ ...valid, services: { worker: { command: "x", enviroment: {} } } }, "unknown key services.worker.enviroment"],
   [{ ...valid, containers: { cache: { image: "redis", port: 6379, ports: [1] } } }, 'unknown key containers.cache.ports; did you mean "port"?'],
+  [{ ...valid, browser: "chromium" }, 'browser must be { url, name, headless, screenshots }, got "chromium"'],
+  [{ ...valid, browser: { baseUrl: "http://x" } }, "unknown key browser.baseUrl"],
+  [{ ...valid, browser: { url: "/web" } }, 'browser.url must be an http(s) URL or a placeholder such as "{{service.web}}", got "/web"'],
+  [{ ...valid, browser: { name: "chrome" } }, 'browser.name must be "chromium", "firefox" or "webkit", got "chrome"'],
+  [{ ...valid, browser: { headless: "no" } }, 'browser.headless must be true or false, got "no"'],
+  [{ ...valid, browser: { screenshots: true } }, "browser.screenshots must be a directory or false, got true"],
   [{ app: { command: "x", readyTimeout: "30s" } }, 'app.readyTimeout must be a positive number of milliseconds, got "30s"'],
   [{ ...valid, services: { worker: { command: "x", readyTimeout: 0 } } }, "services.worker.readyTimeout must be a positive number of milliseconds, got 0"],
   [{ ...valid, http: { timeout: "5s" } }, 'http.timeout must be a positive number of milliseconds, got "5s"'],
@@ -259,4 +266,19 @@ test("network is passed on as written, and defaults to nothing (the environment 
   const network = { proxy: "http://jane:pw@proxy.corp:8080", noProxy: [".corp.example", "10.0.0.0/8"], ca: ["certs/corp.pem"] };
   expect(resolveOptions({ ...valid, network }, "/").network).toEqual(network);
   expect(resolveOptions({ ...valid, network: { proxy: false } }, "/").network).toEqual({ proxy: false });
+});
+
+test("browser: the page opens the app by default, screenshots go under the root, SLICETEST_HEADED shows the window", () => {
+  const before = process.env.SLICETEST_HEADED;
+  try {
+    delete process.env.SLICETEST_HEADED;
+    expect(resolveOptions(valid, "/root").browser).toEqual({ url: "{{app.url}}", name: "chromium", headless: true, screenshots: path.resolve("/root", "node_modules/.cache/slicetest/screenshots") });
+    expect(resolveOptions({ ...valid, browser: { url: "{{service.web}}", name: "firefox", screenshots: "out/shots" } }, "/root").browser).toMatchObject({ url: "{{service.web}}", name: "firefox", screenshots: path.resolve("/root", "out/shots") });
+    expect(resolveOptions({ ...valid, browser: { screenshots: false } }, "/root").browser.screenshots).toBe(false);
+    process.env.SLICETEST_HEADED = "1";
+    expect(resolveOptions({ ...valid, browser: { headless: true } }, "/root").browser.headless).toBe(false);
+  } finally {
+    if (before === undefined) delete process.env.SLICETEST_HEADED;
+    else process.env.SLICETEST_HEADED = before;
+  }
 });

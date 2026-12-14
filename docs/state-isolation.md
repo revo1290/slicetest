@@ -14,6 +14,7 @@ Everything marked "reset" happens at the **start** of the next scenario, so it a
 | Extra `containers` | Reset only if `reset` is set | Without a `reset` command (`["redis-cli", "FLUSHALL"]`), what the app wrote there stays. |
 | The app process | **Kept** | Unless it crashed (restarted), `restart: scenario` is set, or `idle` timed out (restarted). Anything the app holds in memory survives: caches, singletons, static fields, scheduled timers. See below. |
 | `services` (workers, other APIs) | **Kept** | Same as the app; `restart`, `reset` and `idle` can be set on each service. A worker's own queue or files are not reset by slicetest. |
+| The browser of [browser scenarios](browser.md) | Context **new**, process **kept** | Each scenario gets a browser context of its own (cookies, storage, cache), closed when it ends. The browser process is shared by the file's scenarios. |
 | Background work started by the previous scenario | **Not waited for** | slicetest can't know when your app considers a job done. Set `idle` for that. |
 | Files, other stores, other processes, global resources | **Not touched** | A temp directory the app writes to, a Redis the app uses that isn't a declared container, a fixed port, an external service. Reset them yourself (`containers.<name>.reset`, a `reset` endpoint) or keep them out of the test. |
 
@@ -50,9 +51,9 @@ What each covers. The cache and delayed-write columns are tested (`test/integrat
 Order of what happens around a scenario:
 
 1. If the previous scenario failed or timed out before its `idle` check, ask each such process once whether it is idle; those that aren't are restarted in step 2.
-2. Stop the processes that are to restart: the app first, then services in reverse order.
+2. Stop the processes that are to restart, last started first: services that name `{{app.url}}`, the app, then the other services in reverse order.
 3. Reset the database and seed, stubs, recordings, mail, the auth issuer, the query log, intercepted-host bookkeeping, containers with `reset`, and the `http` and `grpc` clients.
-4. Start the stopped processes: services in order, on their old ports, then the app.
+4. Start the stopped processes: services in order, on their old ports, then the app, then the services that name `{{app.url}}`. While such a service exists the app keeps its port too, so the URL that service was given stays valid.
 5. Call each `reset` endpoint.
 6. Run the scenario.
 7. Check that the app and services are alive, wait for `idle`, then check unmatched stub calls, OpenAPI mismatches and the other after-scenario failures.

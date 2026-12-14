@@ -8,7 +8,7 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "paths": { "slicetest": ["../dist/index.d.ts"] }
+    "paths": { "slicetest": ["../dist/index.d.ts"], "slicetest/browser": ["../dist/browser.d.ts"] }
   },
-  "include": ["scenarios/**/*.ts", "vitest.dist.config.ts"]
+  "include": ["scenarios/**/*.ts", "browser-vs-api/browser.scenario.ts", "vitest.dist.config.ts"]
 }

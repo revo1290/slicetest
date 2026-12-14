@@ -51,7 +51,7 @@ For a substantial change, open an issue first to discuss scope. Small fixes (a t
   examples/python-api/.venv/bin/pip install "psycopg[binary]" grpcio grpcio-tools
   ```
 
-  The MySQL, SQL Server and `containers` fixtures need a container runtime; the SQL Server image is `linux/amd64` only.
+  The MySQL, SQL Server and `containers` fixtures need a container runtime; the SQL Server image is `linux/amd64` only. The browser scenarios (`test/integration/browser.test.ts`, `examples/browser-vs-api`) need Playwright's Chromium: `npx playwright install chromium`.
 
 ### Make the change
 
@@ -72,6 +72,6 @@ Corrections and clarifications to the docs are welcome on their own. The [docs i
 
 ### 日本語での要約
 
-大きな変更は先にIssueで範囲をご相談ください。誤字やリンク切れなどの小さな修正は直接PRで構いません。開発環境は Node.js（`^22.22.0`、`^24.7.0`、`^26.0.0`）で `npm ci` と `npm run typecheck` を実行します。unit と repository のテストは追加の準備なしで動きます。integration テストと例には Docker・Podman、ローカルの PostgreSQL、または `SLICETEST_DATABASE_URL` が、`npm test` 全体にはさらに `atlas` CLI と Python の venv が必要です。
+大きな変更は先にIssueで範囲をご相談ください。誤字やリンク切れなどの小さな修正は直接PRで構いません。開発環境は Node.js（`^22.22.0`、`^24.7.0`、`^26.0.0`）で `npm ci` と `npm run typecheck` を実行します。unit と repository のテストは追加の準備なしで動きます。integration テストと例には Docker・Podman、ローカルの PostgreSQL、または `SLICETEST_DATABASE_URL` が、`npm test` 全体にはさらに `atlas` CLI と Python の venv が必要です。ブラウザのシナリオには Playwright の Chromium（`npx playwright install chromium`）が必要です。
 
 変更はテストを先に書き（不具合修正は再現テストから）、影響する箇所（設定キー、YAMLパーサーとスキーマ、他のDBエンジン、Windows、ドキュメント）をまとめて1つのPRで直してください。利用者に見える変更は `CHANGELOG.md` の `## Unreleased` と、該当する README か `docs/` のページを更新します。公開インターフェースの削除・改名は破壊的変更です（[docs/stability.md](docs/stability.md)）。PRは `main` 向けに、テンプレートに沿って課題・変更内容・実行したコマンドと結果を記載してください。詳細な規約は [AGENTS.md](AGENTS.md) にあります。リリースはメンテナーが行います。

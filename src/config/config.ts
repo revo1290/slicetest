@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { AuthOptions } from "../stubs/auth.js";
 import type { RequestOptions } from "../protocols/http.js";
 import type { NetworkOptions } from "../network/network.js";
@@ -39,7 +40,8 @@ export interface SlicetestOptions {
    * mock written in another language. They start before the app, in order, and
    * are watched like the app: a crash fails the scenario and they're restarted.
    * Their URL is `{{service.<name>}}` and their port `{{service.<name>.port}}`,
-   * usable in `app.env` and in the env of services declared after them.
+   * usable in `app.env` and in the env of services declared after them. A service that
+   * names `{{app.url}}` or `{{app.port}}` (a frontend in front of the API) starts after the app.
    */
   services?: Record<string, ServiceOptions>;
   /**
@@ -96,6 +98,25 @@ export interface SlicetestOptions {
    * tokens with `auth.token({ sub, roles })`. `true`, or `{ audience, claims }`.
    */
   auth?: boolean | AuthOptions;
+  /**
+   * The browser behind `page` in scenarios from `slicetest/browser` (Playwright, an optional peer dependency).
+   * `url` is where `page.goto("/")` goes: the app by default, or a frontend among `services` (`"{{service.web}}"`).
+   */
+  browser?: BrowserOptions;
+}
+
+export interface BrowserOptions {
+  /** Base URL for `page.goto()`. Default `"{{app.url}}"`; takes the same placeholders as `app.env`. */
+  url?: string;
+  /** Playwright's browser: `"chromium"` (default), `"firefox"` or `"webkit"`. */
+  name?: "chromium" | "firefox" | "webkit";
+  /** `false` shows the window. Default `true`; `SLICETEST_HEADED=1` overrides it for one run. */
+  headless?: boolean;
+  /**
+   * Where a failed scenario's screenshot is written, relative to the root, or `false` for none.
+   * Default `node_modules/.cache/slicetest/screenshots`. Screenshots aren't redacted.
+   */
+  screenshots?: string | false;
 }
 
 export interface CliConfig extends SlicetestOptions {
@@ -350,6 +371,7 @@ export interface ResolvedOptions {
   http?: RequestOptions;
   /** `.proto` files of gRPC stubs, by stub name, and of the app's own gRPC API. */
   grpc: { stubs: Record<string, { proto: string[]; include: string[] }>; app?: { proto: string[]; include: string[]; separatePort: boolean; minCoverage?: number } };
+  browser: Required<Pick<BrowserOptions, "url" | "name" | "headless" | "screenshots">>;
 }
 
 /** The config files `npx slicetest` (and `slicetest()` without options) look for, in order. */
@@ -391,6 +413,12 @@ export function resolveOptions(opts: SlicetestOptions, root: string, source = "s
     grpc: {
       stubs: Object.fromEntries((opts.stubs ?? []).flatMap((s) => (typeof s === "object" && s.grpc ? [[s.name, protoFiles(s.grpc)]] : []))),
       ...(opts.grpc ? { app: { ...protoFiles(opts.grpc), separatePort: opts.grpc.separatePort ?? false, ...(opts.grpc.minCoverage !== undefined ? { minCoverage: opts.grpc.minCoverage } : {}) } } : {}),
+    },
+    browser: {
+      url: opts.browser?.url ?? "{{app.url}}",
+      name: opts.browser?.name ?? "chromium",
+      headless: process.env.SLICETEST_HEADED === "1" ? false : (opts.browser?.headless ?? true),
+      screenshots: opts.browser?.screenshots === false ? false : path.resolve(root, opts.browser?.screenshots ?? "node_modules/.cache/slicetest/screenshots"),
     },
   };
 }
@@ -461,7 +489,7 @@ function resolveDb(db: DbOptions): ResolvedOptions["db"] {
 
 const SERVERS = ["auto", "container", "local"] as const;
 
-export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "redact", "network", "strictStubs", "workers", "timeout", "auth", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
+export const TOP_LEVEL_KEYS = ["app", "db", "stubs", "openapi", "http", "grpc", "services", "containers", "mail", "offline", "redact", "network", "strictStubs", "workers", "timeout", "auth", "browser", "include"] as const satisfies readonly (keyof SlicetestOptions | "include")[];
 export const NETWORK_KEYS = ["proxy", "noProxy", "ca"] as const satisfies readonly (keyof NetworkOptions)[];
 export const APP_KEYS = ["command", "build", "cwd", "env", "ready", "readyTimeout", "scope", "restart", "reset", "idle", "baseEnv"] as const;
 export const STUB_KEYS = ["name", "openapi", "grpc", "autoReply", "upstream", "recordings", "hosts"] as const satisfies readonly (keyof StubOptions)[];
@@ -480,6 +508,8 @@ export const AUTH_KEYS = ["audience", "claims"] as const satisfies readonly (key
 export const MIGRATE_KEYS = { atlas: ["atlas"], sql: ["sql"], command: ["command", "inputs", "env"] } as const;
 export const ATLAS_KEYS = ["dir"] as const;
 export const CONTAINER_READY_KEYS = ["log"] as const;
+export const BROWSER_KEYS = ["url", "name", "headless", "screenshots"] as const satisfies readonly (keyof BrowserOptions)[];
+const BROWSER_NAMES = ["chromium", "firefox", "webkit"] as const;
 
 function validate(opts: SlicetestOptions) {
   const fail = (msg: string) => {
@@ -637,6 +667,16 @@ function validate(opts: SlicetestOptions) {
     checkKeys(opts.auth, AUTH_KEYS, "auth.");
     if (opts.auth.audience !== undefined && typeof opts.auth.audience !== "string") fail("auth.audience must be a string");
     if (opts.auth.claims !== undefined && (!opts.auth.claims || typeof opts.auth.claims !== "object" || Array.isArray(opts.auth.claims))) fail("auth.claims must be a mapping of claim names to values");
+  }
+  const browser = opts.browser as unknown;
+  if (browser !== undefined) {
+    if (!isMapping(browser)) fail(`browser must be { url, name, headless, screenshots }, got ${JSON.stringify(browser)}`);
+    checkKeys(browser, BROWSER_KEYS, "browser.");
+    const b = browser as BrowserOptions;
+    if (b.url !== undefined && !(typeof b.url === "string" && /^(https?:\/\/|\{\{)/.test(b.url))) fail(`browser.url must be an http(s) URL or a placeholder such as "{{service.web}}", got ${JSON.stringify(b.url)}`);
+    if (b.name !== undefined && !BROWSER_NAMES.includes(b.name)) fail(`browser.name must be "chromium", "firefox" or "webkit", got ${JSON.stringify(b.name)}`);
+    if (b.headless !== undefined && typeof b.headless !== "boolean") fail(`browser.headless must be true or false, got ${JSON.stringify(b.headless)}`);
+    if (b.screenshots !== undefined && b.screenshots !== false && !(typeof b.screenshots === "string" && b.screenshots.trim())) fail(`browser.screenshots must be a directory or false, got ${JSON.stringify(b.screenshots)}`);
   }
   const dbOpts = opts.db === false ? undefined : opts.db;
   const engine = dbOpts?.engine;

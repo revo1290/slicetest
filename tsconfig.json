@@ -11,6 +11,9 @@
     "paths": {
       "slicetest": [
         "./src/index.ts"
+      ],
+      "slicetest/browser": [
+        "./src/browser.ts"
       ]
     }
   },

@@ -4,7 +4,7 @@ Guidance for coding agents (and humans) contributing to this repository. For wha
 
 ## Layout
 
-The package entry points live in `src/`. `index.ts` serves `slicetest`, `vitest.ts` serves `slicetest/vitest`, `yaml.ts` serves `slicetest/yaml`, and `cli.ts` is the executable. Keep the exports and types available at those entry points when moving implementations.
+The package entry points live in `src/`. `index.ts` serves `slicetest`, `vitest.ts` serves `slicetest/vitest`, `yaml.ts` serves `slicetest/yaml`, `browser.ts` serves `slicetest/browser`, and `cli.ts` is the executable. Keep the exports and types available at those entry points when moving implementations.
 
 | Directory under `src/` | Responsibility |
 | --- | --- |
@@ -16,6 +16,7 @@ The package entry points live in `src/`. `index.ts` serves `slicetest`, `vitest.
 | `network/` | Host routing, interception, upstream proxies and TLS trust. Host matching is shared by the interceptor and HTTP client. |
 | `stubs/` | Outbound HTTP, GraphQL and gRPC stubs, upstream recording and replay, HAR import, test mail and OIDC. |
 | `scenario-yaml/` | Parse and execute YAML scenarios, and generate replayable YAML from recorded traffic. `step.ts` lists the step kinds and their types; `steps/` holds what each kind may contain (the parser's rules) and `actions/` what running it does, each a `Record` over the kinds, so a kind missing from either doesn't compile. Parsed keys must match `schema/scenario.schema.json`. |
+| `browser/` | The Playwright page of `slicetest/browser`: one browser per runtime, a context per scenario, and its part of the failure output. It reaches the runtime through `Runtime.extension()` and `ContextExtension`, so Playwright's types stay out of the other entry points. |
 | `assertions/` | Vitest matchers and inline schema assertions. |
 | `reporting/` | Trace, timeline, diagrams, CI and session output, and the redactor. Run output and persisted diagnostics go through the run's redactor. |
 | `session/`, `record/` | Long-running session and interactive recorder. Both use the YAML scenario writer. The MCP adapter delegates to the session actions and leaves SQL and file checks with the code that performs those operations. |
@@ -34,7 +35,7 @@ Put shared behavior with the module that owns it. The runner and commands compos
 
 Use the smallest boundary that can show a user-visible regression. For example, test OpenAPI response validation with an input and its error, and test whether filtered runs enforce the coverage threshold with a real Vitest run. `test/fixtures/` contains the small apps and scenarios used by the integration tests, and `test/support/` contains their runners and process helpers. Keep assertions in the tests.
 
-The Node, Python and Spring Boot apps in `examples/` run the same scenarios. If startup or session execution changes, rerun the measurements in `examples/agent-loop/`. If the comparison suites change, rerun `examples/comparison/measure.mjs` and `diagnose.mjs` to update their results. If the reset between scenarios or the per-scenario path of a run changes, rerun `examples/scale/reset.mjs` (with `DIST=` set to a build of the commit before, to compare) and `suite.mjs`.
+The Node, Python and Spring Boot apps in `examples/` run the same scenarios. If startup or session execution changes, rerun the measurements in `examples/agent-loop/`. If the comparison suites change, rerun `examples/comparison/measure.mjs` and `diagnose.mjs` to update their results. If browser scenarios change, rerun `examples/browser-vs-api/measure.mjs`. If the reset between scenarios or the per-scenario path of a run changes, rerun `examples/scale/reset.mjs` (with `DIST=` set to a build of the commit before, to compare) and `suite.mjs`.
 
 ## Commands
 
@@ -50,7 +51,7 @@ npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, L
 npm run test:comparison # examples/comparison: the JUnit + Testcontainers + WireMock suite and the slicetest one (with Podman, set DOCKER_HOST and TESTCONTAINERS_RYUK_DISABLED=true)
 ```
 
-Prerequisites for the full suite: Docker or Podman (or PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server; the MySQL, SQL Server and `containers` fixtures still need a container runtime, and the SQL Server image is `linux/amd64` only), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]`, `grpcio` and `grpcio-tools` installed. CI (`.github/workflows/ci.yml`) runs on Linux, macOS and Windows. `compatibility.yml` checks the latest stable Node.js and npm dependencies weekly. `release.yml` runs when the maintainer pushes a `v*` tag: the tests, `npm pack`, an SBOM, the GitHub release and `npm publish --provenance` (a prerelease to the `next` dist-tag). `codeql.yml` analyzes the code and the workflows, `scorecard.yml` runs the OpenSSF Scorecard; `.github/dependabot.yml` updates npm and the Actions. `test/repository/workflows.test.ts` pins what they promise.
+Prerequisites for the full suite: Playwright's Chromium (`npx playwright install chromium`, for `test/integration/browser.test.ts` and `examples/browser-vs-api`), Docker or Podman (or PostgreSQL installed on the machine, or `SLICETEST_DATABASE_URL` pointing at a Postgres server; the MySQL, SQL Server and `containers` fixtures still need a container runtime, and the SQL Server image is `linux/amd64` only), the `atlas` CLI, and a Python venv at `examples/python-api/.venv` with `psycopg[binary]`, `grpcio` and `grpcio-tools` installed. CI (`.github/workflows/ci.yml`) runs on Linux, macOS and Windows. `compatibility.yml` checks the latest stable Node.js and npm dependencies weekly. `release.yml` runs when the maintainer pushes a `v*` tag: the tests, `npm pack`, an SBOM, the GitHub release and `npm publish --provenance` (a prerelease to the `next` dist-tag). `codeql.yml` analyzes the code and the workflows, `scorecard.yml` runs the OpenSSF Scorecard; `.github/dependabot.yml` updates npm and the Actions. `test/repository/workflows.test.ts` pins what they promise.
 
 ## Working rules
 

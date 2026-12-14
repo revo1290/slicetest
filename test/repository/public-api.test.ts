@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { OPTIONS, parseCliArgs } from "../../src/cli/cli-run.js";
-import { APP_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, NETWORK_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../../src/config/config.js";
+import { APP_KEYS, BROWSER_KEYS, CONTAINER_KEYS, DB_KEYS, GRPC_KEYS, NETWORK_KEYS, PROTO_KEYS, STUB_KEYS, TOP_LEVEL_KEYS } from "../../src/config/config.js";
 import { STEP_KINDS } from "../../src/scenario-yaml/step.js";
 import { TOOLS } from "../../src/session/mcp.js";
 import { repoRoot } from "../support/paths.js";
@@ -14,6 +14,7 @@ const RUNTIME = {
   ".": ["mask", "normalizeSql", "scenario", "signWebhook", "sse"],
   "./vitest": ["YAML_SCENARIOS", "loadConfigFile", "slicetest", "slicetestPlugin"],
   "./yaml": ["YamlScenarioError", "conditionSkips", "lookup", "parseScenarioFile", "scenarioTitle"],
+  "./browser": ["scenario"],
 } as const;
 
 const TYPES = {
@@ -30,6 +31,7 @@ const TYPES = {
     "ChangeSpec", "ChangesStep", "ChaosStep", "CheckpointStep", "Conditions", "DbStep", "EnvCondition", "FilePart", "GrpcStep", "InsertStep", "LogStep", "MailStep",
     "MakeStep", "OrderStep", "ReceivedStep", "RequestStep", "SetStep", "SnapshotStep", "SqlStep", "Step", "StubStep", "SubmitStep", "UseStep", "YamlFile", "YamlScenario",
   ],
+  "./browser": ["BrowserOptions", "BrowserScenarioContext", "OrderedCall", "ScenarioOptions"],
 } as const;
 
 // Every flag `slicetest --help` documents, with its short form where it has one.
@@ -46,7 +48,7 @@ const ADDED = (kind: string, entry: string, extra: string[]) =>
   `${kind} of "${entry}" newly exported: ${extra.join(", ")}. Add them to test/repository/public-api.test.ts, with a CHANGELOG line, once they are meant to be public.`;
 
 describe("runtime exports of the package entry points", () => {
-  const modules = { ".": "../../src/index.js", "./vitest": "../../src/vitest.js", "./yaml": "../../src/yaml.js" } as const;
+  const modules = { ".": "../../src/index.js", "./vitest": "../../src/vitest.js", "./yaml": "../../src/yaml.js", "./browser": "../../src/browser.js" } as const;
   test.each(Object.entries(modules))("%s", async (entry, file) => {
     const names = Object.keys(await import(file)).sort();
     const expected = [...RUNTIME[entry as keyof typeof RUNTIME]].sort();
@@ -80,7 +82,7 @@ describe("type exports of the package entry points", () => {
     return names.sort();
   };
 
-  test.each([[".", "index.d.ts"], ["./vitest", "vitest.d.ts"], ["./yaml", "yaml.d.ts"]] as const)("%s", async (entry, file) => {
+  test.each([[".", "index.d.ts"], ["./vitest", "vitest.d.ts"], ["./yaml", "yaml.d.ts"], ["./browser", "browser.d.ts"]] as const)("%s", async (entry, file) => {
     const names = await typeNames(path.join(out, file)).catch((e: Error) => {
       throw new Error(`${e.message}\n${emit.stdout}${emit.stderr}`);
     });
@@ -90,9 +92,9 @@ describe("type exports of the package entry points", () => {
   });
 });
 
-test("the package's exports map keeps its three entry points", async () => {
+test("the package's exports map keeps its four entry points", async () => {
   const manifest = JSON.parse(await readFile(path.join(repoRoot, "package.json"), "utf8")) as { exports: Record<string, unknown>; bin: Record<string, string> };
-  expect(Object.keys(manifest.exports).sort()).toEqual([".", "./vitest", "./yaml"]);
+  expect(Object.keys(manifest.exports).sort()).toEqual([".", "./browser", "./vitest", "./yaml"]);
   expect(manifest.bin).toEqual({ slicetest: "dist/cli.js" });
 });
 
@@ -110,7 +112,7 @@ test.each(CLI_FLAGS)("the CLI still accepts %s", (flag) => {
 
 // A key a config or scenario file stops accepting turns a project's passing suite into a startup error.
 const CONFIG_KEYS = {
-  top: ["app", "auth", "containers", "db", "grpc", "http", "include", "mail", "network", "offline", "openapi", "redact", "services", "strictStubs", "stubs", "timeout", "workers"],
+  top: ["app", "auth", "browser", "containers", "db", "grpc", "http", "include", "mail", "network", "offline", "openapi", "redact", "services", "strictStubs", "stubs", "timeout", "workers"],
   // baseEnv is set by slicetest itself, but config.ts accepts it, so it is pinned with the rest.
   app: ["baseEnv", "build", "command", "cwd", "env", "idle", "ready", "readyTimeout", "reset", "restart", "scope"],
   db: ["acceptEula", "engine", "factory", "ignoreChanges", "image", "keep", "migrate", "neon", "queries", "reuse", "schemas", "seed", "server", "url"],
@@ -119,6 +121,7 @@ const CONFIG_KEYS = {
   proto: ["include", "proto"],
   grpc: ["include", "minCoverage", "proto", "separatePort"],
   network: ["ca", "noProxy", "proxy"],
+  browser: ["headless", "name", "screenshots", "url"],
 } as const;
 
 test.each([
@@ -130,6 +133,7 @@ test.each([
   ["stub grpc", PROTO_KEYS, CONFIG_KEYS.proto],
   ["grpc", GRPC_KEYS, CONFIG_KEYS.grpc],
   ["network", NETWORK_KEYS, CONFIG_KEYS.network],
+  ["browser", BROWSER_KEYS, CONFIG_KEYS.browser],
 ] as const)("the %s config keys are the pinned ones: none removed, none added unlisted", (_, actual, pinned) => {
   const have = actual as readonly string[];
   const missing = pinned.filter((k) => !have.includes(k));

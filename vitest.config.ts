@@ -8,6 +8,7 @@ export default defineConfig({
       { test: { name: "repository", include: ["test/repository/**/*.test.ts"], testTimeout: 30_000 } },
       "examples/vitest.node.config.ts",
       "examples/vitest.python.config.ts",
+      "examples/browser-vs-api/vitest.config.ts",
       "test/fixtures/services/vitest.config.ts",
       "test/fixtures/mysql/vitest.config.ts",
       "test/fixtures/mssql/vitest.config.ts",

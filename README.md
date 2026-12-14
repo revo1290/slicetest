@@ -4,9 +4,9 @@
 
 [日本語の README](README.ja.md) · [Getting started](docs/getting-started.md) · [Documentation](docs/README.md) · [Report a bug / 不具合報告](https://github.com/revo1290/slicetest/issues/new/choose) · [Contributing / 貢献ガイド](CONTRIBUTING.md)
 
-Tests that sit between unit tests and end-to-end tests, for apps written in any language or framework.
+End-to-end tests made cheap enough to run on every change, for apps written in any language or framework.
 
-slicetest starts your app as a real process, points it at a real Postgres (or MySQL, SQL Server, or SQLite) and at stub servers for the services it calls, and lets you check all three sides in one scenario:
+slicetest starts your app as a real process, points it at a real Postgres (or MySQL, SQL Server, or SQLite) and at stub servers for the services it calls, resets them between scenarios, and lets you check all three sides in one scenario:
 
 ```ts
 import { expect } from "vitest";
@@ -23,7 +23,7 @@ scenario("creating a poll stores it and notifies Slack", async ({ http, db, stub
 });
 ```
 
-No browser, no mocked database, no hooks inside your app. The app only has to read its port, database URL and outbound base URLs from environment variables. (State the app keeps in memory is the one thing that may need your help: [state between scenarios](docs/state-isolation.md).)
+No mocked database and no hooks inside your app: the app only has to read its port, database URL and outbound base URLs from environment variables. Most checks need no browser; for the flows that do, [`slicetest/browser`](docs/browser.md) adds a Playwright `page` to the same scenario, on the same database and stubs. (State the app keeps in memory is the one thing that may need your help: [state between scenarios](docs/state-isolation.md).)
 
 ## Quick start
 
@@ -37,31 +37,38 @@ The database runs in Docker or Podman, or from PostgreSQL installed on the machi
 
 ## Why, and when not to use it
 
-Testing an API against a real server, a real database and stubbed third parties is an established approach, and most stacks can do it already ([Spring Boot](https://docs.spring.io/spring-boot/reference/testing/index.html) starts a real server in tests and [integrates with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html); [Playwright has API testing](https://playwright.dev/docs/api-testing); [WireMock](https://wiremock.org/docs/simulating-faults/) stubs HTTP services and simulates faults). slicetest doesn't claim something only it can do. It bundles the parts you'd otherwise assemble per project, for any language the app is written in: starting the app, the database and the stubs, resetting them between scenarios, checking the three boundaries in one scenario, and explaining a failure.
+A browser test against a running system is the closest check to what users do, and the one teams stop running: it needs a backend, a database with known rows and the third-party services the app calls, every test has to start from the same state, a failure has to be traced through logs and tables, and each test is slow. Most of that cost is the environment, not the browser. slicetest takes the environment on (starting the app, a database per worker, stubs for services you don't own, the reset between scenarios, and failure output with the response, the rows that changed, the stub calls and the app's output) and offers two ways to drive the app on it:
 
-The usual labels mix up three separate questions: is anything mocked, is a real server running, and how much does the test cover. Side by side:
+- **HTTP scenarios** (`scenario` from `slicetest`, or YAML): the request a page would send, then the response, the rows and the outbound calls. Fast enough to carry most checks: a median of 27 ms per scenario in [examples/browser-vs-api](examples/browser-vs-api/README.md).
+- **Browser scenarios** ([`slicetest/browser`](docs/browser.md)): a Playwright page through the app or its frontend, with the same `db` and `stub` checks. For the main flows through the screens: 162 ms per scenario in the same measurement, plus starting the browser once per file.
 
-| Approach | Mainly checks | Strong at | Limits |
+What it is not: a replacement for unit tests. slicetest treats the app as a black box, so a scenario can only change what is outside the app's process (rows, stub replies, requests, the page). It can't replace the app's clock, a feature flag read at start-up, or a dependency inside it, and it can't make the database fail in the middle of a transaction. Logic with many branches, and failures inside the app, are cheaper and more precise to test in the app's own language, where you choose what to replace. Frameworks that run the app in-process against a real database ([Spring Boot](https://docs.spring.io/spring-boot/reference/testing/index.html) with [Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html), Django's `TestCase`, Rails' request specs) give that control together with real SQL, for one language. slicetest doesn't claim something only it can do ([Playwright has API testing](https://playwright.dev/docs/api-testing); [WireMock](https://wiremock.org/docs/simulating-faults/) stubs HTTP services and simulates faults); it bundles the environment you would otherwise assemble per project, the same way for every language.
+
+The usual labels mix up three separate questions: what is replaced, whether the app runs as it is deployed, and how much a test covers. Side by side:
+
+| Approach | What it replaces | Strong at | Limits |
 |---|---|---|---|
-| Function / class tests | Logic, boundaries, exception branches | Control over internal dependencies | Real connections and SQL need a separate check |
-| API integration tests you already have | HTTP, the app, a real DB, calls to external services | Fit with your existing framework | Starting, resetting and diagnosing is yours to build, depending on the setup |
-| slicetest | The same API-level tests, plus environment management and diagnostics | Several checks in one scenario; the same scenarios for any language | Reaching into the app's internals, or a dependency it doesn't support, takes extra design |
-| Browser E2E | From UI actions through the main flows | What happens in the browser | Poor at controlling fine-grained internal state |
+| Unit tests | Whatever you choose | Logic, branches, failures inside the app, the clock | Wiring, real SQL and the app as built need a separate check |
+| In-process tests with a real DB (framework test support) | Whatever you choose, except the database | The same control, with real SQL | One language; starting, resetting and diagnosing are yours to build |
+| slicetest, HTTP scenarios | Only services you don't own (stubs) | The built app as it starts in production, its SQL and outbound calls, in one scenario, for any language | Can't reach inside the app |
+| slicetest, browser scenarios | The same | What users do through the pages, on the same environment | About six times slower per scenario than HTTP in the measurement above |
+| Browser E2E against a shared environment | Nothing | The real system | Environment, test data, flaky dependencies, diagnosis |
 
-What slicetest keeps real: the HTTP server, the SQL and the migrations. What it replaces: services you don't own, with stubs. With OpenAPI specs it also checks that your stubs' replies could come from the real service, within what the spec documents ([what each check does and doesn't guarantee](docs/guarantees.md)).
+What slicetest keeps real: the HTTP server, the SQL and the migrations, and with `slicetest/browser` the pages. What it replaces: services you don't own, with stubs. With OpenAPI specs it also checks that your stubs' replies could come from the real service, within what the spec documents ([what each check does and doesn't guarantee](docs/guarantees.md)).
 
 Whether it's worth adopting depends on what you have:
 
 | Team or use | Verdict |
 |---|---|
+| Browser E2E that is too slow or too flaky to keep running | Move most checks to HTTP scenarios and keep pages for the main flows, both on slicetest's environment |
 | No test setup for the API, the DB and external calls | A small trial fits |
 | Several languages, and you want one way to test all of them | A comparatively strong candidate |
 | Failures take long to investigate in logs and the DB | Worth measuring what the combined output saves |
 | Spring (or similar) integration tests that already run stably | Don't plan to replace them; measure what slicetest would add |
-| Many branches of internal logic to cover | Unit tests first |
-| The UI, or a real identity provider or external API | Browser E2E, or a check against the real service, alongside |
+| Many branches of internal logic, or failures inside the app to cover | Unit tests (with a real DB where the SQL matters) |
+| A real identity provider or external API | A check against the real service, alongside |
 
-Not measured yet: whether it is faster than other setups, cheaper to maintain, or stable over long use on real projects. The one comparison made so far (the same nine checks on a Spring Boot app, written with JUnit + Testcontainers + WireMock and with slicetest; run times, flaky runs, injected faults, and what each failure shows) is in [examples/comparison](examples/comparison/README.md), with its limits: one machine, one small app, both suites by one author. The speeds quoted below are narrow measurements, with their conditions.
+Not measured yet: whether it is faster than other setups, cheaper to maintain, or stable over long use on real projects. The one comparison with another setup made so far (the same nine checks on a Spring Boot app, written with JUnit + Testcontainers + WireMock and with slicetest; run times, flaky runs, injected faults, and what each failure shows) is in [examples/comparison](examples/comparison/README.md), with its limits: one machine, one small app, both suites by one author. The speeds quoted below are narrow measurements, with their conditions.
 
 The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASCADE` over the tables that hold rows or used their ids, and the app keeps its connections, so this works with any driver or ORM. In the spike that chose this (one table, 20 runs, median, a Postgres container on a laptop) the reset took 1.5 ms; dropping and re-creating the database took about 130 ms and crashed some apps when their pooled connections were cut. That is the reset step alone, not a test run's time; with the table list read at every reset (three small tables, 300 resets) it took 2.0 ms. On a generated schema of 500 tables, a reset after a scenario that wrote one table that nothing references took 21 ms in a `postgres:19-alpine` container, and a run of 200 such scenarios on 4 workers 10 s; a scenario that writes a table every other table references empties them all, about 300 ms with 500 tables ([examples/scale](examples/scale/README.md), one machine, with its limits). **Of the app's own state, only what is in the database is reset by default**: whatever the app keeps in memory or does in the background survives into the next scenario unless you say otherwise ([state between scenarios](docs/state-isolation.md)).
 
@@ -74,6 +81,7 @@ The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASC
 ## What it bundles
 
 - **One scenario, three boundaries.** Assert on the HTTP response, the rows in the real database and the calls to third-party APIs in the same test, in any language the app is written in.
+- **Browser scenarios on the same environment.** `import { scenario } from "slicetest/browser"` adds a Playwright `page`: drive the app or its frontend (one of `services`, given `{{app.url}}`), then check the rows and the stub calls behind the page. Each scenario gets a fresh browser context; a failure prints the page's address, its requests and console errors, and saves a screenshot. [Browser scenarios](docs/browser.md)
 - **`db.changes()`**: a diff of every row the scenario inserted, updated or deleted. `toEqual` on it catches writes you didn't expect.
 - **Stubs checked against the provider's spec.** Give a stub the provider's OpenAPI spec, and a canned reply that contradicts what the spec documents (a status or body the real service doesn't list) fails the test. The spec has to be right and complete for this to mean much. The run also lists which of the provider's operations the app depends on, flagging deprecated ones.
 - **Whole-scenario snapshots.** `expect(await trace()).toMatchSnapshot()` pins the responses, the outbound calls and the database changes in one reviewable file, with dates and UUIDs masked.
@@ -156,6 +164,7 @@ Everything is also available as data, for teams that don't write JavaScript. Fil
 | [Getting started](docs/getting-started.md) | From an empty project to a scenario of your own |
 | [Configuration and how a run works](docs/configuration.md) | The run's steps, resets, failure output, `redact`, every option |
 | [TypeScript API](docs/api.md) | `http`, `db`, `stub`, matchers, services, containers, races, mail, auth, webhooks, `trace()`, diagrams, reports |
+| [Browser scenarios](docs/browser.md) | `slicetest/browser`: a Playwright `page` on the same database and stubs, a frontend among `services`, what a failure prints |
 | [Stubs, contracts and protocols](docs/stubs-and-contracts.md) | OpenAPI contracts, `autoReply`, SSE, GraphQL, chaos, gRPC, `hosts`, recording and HAR import |
 | [YAML scenarios](docs/yaml-scenarios.md) | Scenarios as data, `define` and `use` |
 | [Command line](docs/cli.md) | `npx slicetest`, `--watch`, `--failed`, `gen`, `record`, `session`, GitHub Actions, `doctor` |
@@ -177,7 +186,7 @@ node dist/cli.js --config examples/slicetest.python.config.yaml   # the YAML sce
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains; name the ones you have: `npm run test:stacks -- django-stock go`)
 ```
 
-Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow, with scheduled regression checks on Linux and Windows).
+Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/browser-vs-api](examples/browser-vs-api/README.md) (the same check as an HTTP and as a browser scenario), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow, with scheduled regression checks on Linux and Windows).
 
 ## Using a coding agent
 

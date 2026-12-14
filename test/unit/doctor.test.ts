@@ -9,6 +9,7 @@ const healthy: Probes = {
   database: async () => {},
   command: async () => "atlas version v0.38.0",
   resolvePackage: () => true,
+  browser: (name) => ({ executable: `/ms-playwright/${name}/chrome`, installed: true }),
   localPostgres: async () => ({ looked: ["PATH"] }),
   proxy: async () => {},
   systemCertificates: () => [],
@@ -72,6 +73,7 @@ test("problems come with what to do about them", async () => {
       throw new Error("ENOENT");
     },
     resolvePackage: (name) => name !== "mysql2",
+    browser: healthy.browser,
     localPostgres: healthy.localPostgres,
     proxy: healthy.proxy,
     systemCertificates: healthy.systemCertificates,
@@ -321,4 +323,18 @@ test("a Prisma variable set in db.migrate.env, app.env or the environment satisf
 
   const fromEnvironment = await project(prismaConfig(), { "prisma/schema.prisma": prismaSchema });
   expect((await doctor(fromEnvironment, healthy, { PATH, POSTGRES_URL: "postgres://x" })).filter((c) => c.status !== "ok")).toEqual([]);
+});
+
+test("with browser in the config, Playwright and its browser are checked; without it, neither is", async () => {
+  const sqlite = "app: { command: node server.js }\ndb: { engine: sqlite }\n";
+  const browserChecks = (checks: Awaited<ReturnType<typeof doctor>>) => checks.filter((c) => /playwright|browser/.test(c.label));
+  expect(browserChecks(await doctor(await project(sqlite), healthy, { PATH: path.dirname(process.execPath) }))).toEqual([]);
+  const config = await project(`${sqlite}browser: { name: firefox }\n`);
+  expect(browserChecks(await doctor(config, healthy, {}))).toEqual([{ status: "ok", label: "browser firefox", detail: "/ms-playwright/firefox/chrome" }]);
+  expect(browserChecks(await doctor(config, { ...healthy, browser: (name) => ({ executable: `/ms-playwright/${name}`, installed: false }) }, {}))).toEqual([
+    { status: "fail", label: "browser firefox not installed", detail: "Playwright looks for it at /ms-playwright/firefox: npx playwright install firefox" },
+  ]);
+  expect(browserChecks(await doctor(config, { ...healthy, resolvePackage: (pkg) => pkg !== "playwright" }, {}))).toEqual([
+    { status: "fail", label: "playwright not installed", detail: "browser is set, and page needs it: npm i -D playwright, then npx playwright install firefox" },
+  ]);
 });

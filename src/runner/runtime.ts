@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { App, freePort } from "../environment/app.js";
+import { App, freePort, interpolate, usesApp } from "../environment/app.js";
 import { Issuer } from "../stubs/auth.js";
 import { seedFiles, type ResolvedOptions, type ResolvedProcess } from "../config/config.js";
 import { Dependency } from "../environment/containers.js";
@@ -67,6 +67,15 @@ export interface RuntimeMark {
   blocked: Set<string>;
 }
 
+/** A part another entry point adds to the runtime (`slicetest/browser`'s browser), kept out of the Runtime's types. */
+export interface RuntimeExtension {
+  /** Before each scenario, after the reset and the restarts. */
+  beforeScenario?(): void | Promise<void>;
+  /** A section for a failed scenario's output, or nothing. */
+  diagnostics?(): string | undefined;
+  stop?(): Promise<void>;
+}
+
 /** Everything one test file needs: its own database, stub servers and app process. */
 export class Runtime {
   #http: HttpClient;
@@ -82,6 +91,7 @@ export class Runtime {
   readonly redactor: Redactor;
   #checks: StubChecks;
   #report?: { t0: number; steps: ReportStep[]; active: boolean };
+  #extensions = new Map<symbol, RuntimeExtension>();
 
   private constructor(
     public app: App,
@@ -151,6 +161,11 @@ export class Runtime {
     return this.#http;
   }
 
+  /** The resolved config this runtime was started with. */
+  get options() {
+    return this.opts;
+  }
+
   static async start(opts: ResolvedOptions, shared: { adminUrl: string; template: string; prefix: string; coverageDir?: string; recordDir?: string; usageDir?: string; grpcCoverageDir?: string; startupDir?: string }) {
     const engine = opts.db.none ? undefined : await engineFor(opts);
     const url = engine ? await ensureWorkerDatabase(engine, shared.adminUrl, shared.template, shared.prefix) : "";
@@ -158,6 +173,7 @@ export class Runtime {
     const recorders = new Map<string, Recorder>();
     const containers = new Map<string, Dependency>();
     const services = new Map<string, App>();
+    const processes: App[] = [];
     let db: Db | undefined;
     let mailbox: Mailbox | undefined;
     let issuer: Issuer | undefined;
@@ -237,13 +253,20 @@ export class Runtime {
         const baseEnv = interceptor.env();
         opts = { ...opts, app: { ...opts.app, baseEnv }, services: Object.fromEntries(Object.entries(opts.services).map(([n, s]) => [n, { ...s, baseEnv }])) };
       }
-      for (const [name, service] of Object.entries(opts.services)) {
+      const startService = async (name: string, service: ResolvedProcess) => {
         const started = await App.start(service, opts.root, vars, `service.${name}`);
+        processes.push(started);
         services.set(name, started);
         vars[`service.${name}`] = started.url;
         vars[`service.${name}.port`] = String(started.port);
-      }
+      };
+      const all = Object.entries(opts.services);
+      for (const [name, service] of all) if (!usesApp(service)) await startService(name, service);
       const app = await App.start(opts.app, opts.root, vars);
+      processes.push(app);
+      Object.assign(vars, appVars(app));
+      // A frontend that proxies to {{app.url}} has to wait for the app's port.
+      for (const [name, service] of all) if (usesApp(service)) await startService(name, service);
       if (db && rowsBefore) {
         // A notice only: a count that fails here is not a reason to stop the run.
         const rows = await countRows(db).then((after) => rowsWrittenAtStartup(rowsBefore, after), () => []);
@@ -255,7 +278,7 @@ export class Runtime {
       runtime.grpcCoverageDir = shared.grpcCoverageDir;
       return runtime;
     } catch (e) {
-      await Promise.all([...services.values()].map((s) => s.stop()));
+      for (const proc of processes.reverse()) await proc.stop();
       await db?.close();
       await Promise.all([...stubs.values()].map((s) => s.close()));
       for (const r of recorders.values()) r.close();
@@ -312,6 +335,28 @@ export class Runtime {
         return grpc;
       },
     };
+  }
+
+  /** The extension under `key`, created on first use; it lives as long as the runtime. */
+  extension<T extends RuntimeExtension>(key: symbol, create: () => T): T {
+    let ext = this.#extensions.get(key) as T | undefined;
+    if (!ext) this.#extensions.set(key, (ext = create()));
+    return ext;
+  }
+
+  /** A config value with its placeholders filled in (`{{app.url}}`, `{{service.web}}`, …); `where` names the key in errors. */
+  placeholders(template: string, where: string) {
+    return interpolate(template, this.vars, where);
+  }
+
+  /** Services that name the app start after it, and keep the app on its port when it restarts. */
+  #afterApp(name: string) {
+    return usesApp(this.opts.services[name]!);
+  }
+
+  /** The port a restarted app gets: its old one when a service was handed {{app.url}}, else a fresh one. */
+  #appPort() {
+    return Object.keys(this.opts.services).some((n) => this.#afterApp(n)) ? this.app.port : undefined;
   }
 
   /** The app and every service, for checks that apply to all of them. */
@@ -407,12 +452,14 @@ export class Runtime {
     this.interceptor?.failures.clear();
     await Promise.all([...this.containers.values()].map((c) => c.reset()));
     this.http.reset();
-    await this.#startServices(services);
+    await this.#startServices(services.filter(([name]) => !this.#afterApp(name)));
     if (restartApp) {
-      this.app = await App.start(this.opts.app, this.opts.root, this.vars);
+      this.app = await App.start(this.opts.app, this.opts.root, this.vars, "app", this.#appPort());
+      Object.assign(this.vars, appVars(this.app));
       this.#http = this.#client();
       this.#reconnectGrpc();
     }
+    await this.#startServices(services.filter(([name]) => this.#afterApp(name)));
     this.#grpc?.reset();
     for (const p of this.#processes()) p.beginScenario();
     // Not before the start: a cache filled at boot would hold the pre-reset rows.
@@ -420,12 +467,15 @@ export class Runtime {
       await callHook(proc, options.reset!, `${name}.reset`);
     }
     for (const { proc } of this.#hooked("idle")) this.#busy.add(proc);
+    for (const ext of this.#extensions.values()) await ext.beforeScenario?.();
   }
 
-  /** The app (if `app`) and then these services, last started first. */
+  /** Last started first: the services that name the app, the app (if `app`), then the other services. */
   async #stop(app: boolean, services: [string, App][]) {
+    const reversed = [...services].reverse();
+    for (const [name, service] of reversed) if (this.#afterApp(name)) await service.stop();
     if (app) await this.app.stop();
-    for (const [, service] of [...services].reverse()) await service.stop();
+    for (const [name, service] of reversed) if (!this.#afterApp(name)) await service.stop();
   }
 
   /** Start these services again on the ports they had, so the URLs handed to other processes stay valid. */
@@ -588,6 +638,10 @@ export class Runtime {
     if (contract.length > 0) sections.push(`${this.#checks.contractLabel()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
     const history = this.http.history.map((r) => ({ ...r, url: this.redactor.url(r.url), text: this.redactor.body(r.text) }));
     if (history.length > 0) sections.push(`requests to the app:\n${formatHistory(history)}`);
+    for (const ext of this.#extensions.values()) {
+      const section = ext.diagnostics?.();
+      if (section) sections.push(section);
+    }
     if (this.#grpc?.calls.length) sections.push(`gRPC calls to the app:\n${this.#grpc.calls.map((c) => formatGrpcCall(this.redactor.value({ ...c }))).join("\n")}`);
     const stubCalls = [...this.stubs.values()].flatMap((s) => s.calls().map((c) => `  ${s.name}: ${formatStubCall({ ...c, body: this.redactor.body(c.body) })}`));
     if (stubCalls.length > 0) sections.push(`stub calls during this scenario:\n${stubCalls.join("\n")}`);
@@ -722,11 +776,12 @@ export class Runtime {
       const services = [...this.services].filter(([, s]) => which === "all" || s.exited);
       const app = which === "all" || !!this.app.exited;
       await this.#stop(app, services);
-      const restarted = await this.#startServices(services);
+      const restarted = await this.#startServices(services.filter(([name]) => !this.#afterApp(name)));
       if (app) {
         this.app = await App.start(this.opts.app, this.opts.root, this.vars, "app", this.app.port);
         restarted.push(this.app);
       }
+      restarted.push(...(await this.#startServices(services.filter(([name]) => this.#afterApp(name)))));
       for (const p of restarted) p.beginScenario();
       return restarted.map((p) => p.label);
     });
@@ -755,11 +810,11 @@ export class Runtime {
 
   async stop() {
     await this.flush();
+    await Promise.allSettled([...this.#extensions.values()].map((ext) => ext.stop?.()));
     this.#grpc?.close();
     for (const r of this.recorders.values()) r.close();
     const results = await Promise.allSettled([
-      this.app.stop(),
-      ...[...this.services.values()].map((s) => s.stop()),
+      this.#stop(true, [...this.services]),
       this.db.close(),
       ...[...this.stubs.values()].map((s) => s.close()),
       ...[...this.containers.values()].map((c) => c.stop()),
@@ -788,6 +843,11 @@ function message(res: HttpResponse) {
 /** One file per worker and flush in `dir`, which the run merges when it ends. */
 async function writeShard(dir: string, data: unknown, prefix = "") {
   await writeFile(path.join(dir, `${prefix}${process.pid}-${randomUUID()}.json`), JSON.stringify(data)).catch(() => {});
+}
+
+/** `{{app.url}}` and `{{app.port}}`, for services started after the app and for `browser.url`. */
+function appVars(app: App) {
+  return { "app.url": app.url, "app.port": String(app.port) };
 }
 
 /** The last `n` lines of `all` (the app's recent output) that come before `scenario`, its last lines. */
