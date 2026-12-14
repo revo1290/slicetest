@@ -40,7 +40,7 @@ A browser scenario costs more than an HTTP one: the browser starts once per test
 
 `page.goto("/")` opens `browser.url`, which is the app itself by default (`{{app.url}}`): right for an app that serves its own pages (Next.js, Rails, Django, Laravel, a server-rendered Node app).
 
-When the frontend is a separate process (a Vite or Next.js dev server in front of an API), start it as one of `services` and point the browser at it. A service whose `command`, `cwd` or `env` names `{{app.url}}` or `{{app.port}}` is started after the app, so it can forward API calls there:
+When the frontend is a separate process (a Vite or Next.js dev server in front of an API), start it as one of `services` and point the browser at it. A service whose `command` or `env` names `{{app.url}}` or `{{app.port}}` is started after the app, so it can forward API calls there:
 
 ```yaml
 app:
@@ -65,7 +65,7 @@ While such a service exists, the app keeps its port when it restarts (`restart: 
 | The browser process | Kept: one per test file (per worker with `app.scope: worker`), started by the first scenario that asks for a page |
 | The frontend process | Kept, like any service (`restart`, `reset` and `idle` apply to it) |
 
-Pages from different scenarios share nothing but the browser process, so a scenario logged in by an earlier one doesn't stay logged in.
+If the browser disconnects, the next browser scenario launches a new one. Pages from different scenarios share nothing but the browser process, so a scenario logged in by an earlier one doesn't stay logged in.
 
 ## When it fails
 
@@ -75,7 +75,7 @@ A failed browser scenario prints a `browser:` section with the rest of the [fail
 --- slicetest ---
 browser:
   page: http://127.0.0.1:33249/
-  screenshot: node_modules/.cache/slicetest/screenshots/polls.scenario.ts--a-poll-created-in-the-page.png
+  screenshot: node_modules/.cache/slicetest/screenshots/polls.scenario.ts--a-poll-created-in-the-page--37f5a6b93402.png
   requests from the page:
     GET http://127.0.0.1:33249/ → 200
     GET http://127.0.0.1:33249/api/polls → 200
@@ -90,7 +90,7 @@ database changes during this scenario: (none)
 ```
 
 - **page**: where the page was when the scenario failed.
-- **screenshot**: the whole page at that moment, taken when the scenario's body threw. `browser.screenshots` sets the directory, or `false` for none.
+- **screenshot**: the whole page at that moment, taken when the scenario's body threw. `browser.screenshots` sets the directory, or `false` for none. A short suffix distinguishes scenarios whose names produce the same filename. If saving fails, the original error is still reported.
 - **requests from the page**: documents, `fetch` / XHR, server-sent events and WebSockets, with their status; scripts, styles and images only when they answered 400 or more or failed. The last 30 are kept.
 - **console errors** and errors the page didn't catch.
 

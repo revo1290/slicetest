@@ -323,9 +323,9 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
   }
 }
 
-/** Whether a process's command, directory or environment names the app (`{{app.url}}`, `{{app.port}}`), so it has to start after it. */
+/** Whether a process's command or environment names the app (`{{app.url}}`, `{{app.port}}`), so it has to start after it. */
 export function usesApp(p: { command: string; cwd?: string; env?: Record<string, string> }) {
-  return [p.command, p.cwd ?? "", ...Object.values(p.env ?? {})].some((v) => /\{\{\s*app\.(url|port)\s*\}\}/.test(String(v)));
+  return [p.command, ...Object.values(p.env ?? {})].some((v) => /\{\{\s*app\.(url|port)\s*\}\}/.test(String(v)));
 }
 
 export function interpolate(template: string, vars: Record<string, string>, where = "app.env") {

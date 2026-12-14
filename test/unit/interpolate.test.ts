@@ -39,8 +39,9 @@ test("the database URL is also given in parts and as a JDBC URL", () => {
   expect(connectionVars("sqlite", "sqlite:///tmp/a.db", "/tmp/a.db")).toEqual({ "db.jdbcUrl": "jdbc:sqlite:/tmp/a.db", "db.adoNet": "Data Source=/tmp/a.db" });
 });
 
-test("a service that names the app's URL or port in its command, directory or environment starts after the app", () => {
+test("a service that names the app's URL or port in its command or environment starts after the app", () => {
   expect(usesApp({ command: "node web.mjs", env: { API_URL: "{{app.url}}" } })).toBe(true);
   expect(usesApp({ command: "vite --port {{service.web.port}} --proxy {{ app.port }}" })).toBe(true);
+  expect(usesApp({ command: "node web.mjs", cwd: "{{app.port}}" })).toBe(false);
   expect(usesApp({ command: "node worker.mjs", env: { DATABASE_URL: "{{db.url}}", APPLICATION: "app.url" } })).toBe(false);
 });

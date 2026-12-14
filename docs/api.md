@@ -183,7 +183,7 @@ slicetest({
 
 Each service gets `PORT` = `{{service.<name>.port}}` and `DATABASE_URL` unless you pass `env`. A crash fails the scenario, and each service's output during the scenario is part of the failure output.
 
-A service that needs the app's address, such as a frontend dev server that forwards `/api` to it, names `{{app.url}}` (or `{{app.port}}`) in its `command`, `cwd` or `env`. Such a service starts after the app instead of before it, and the app keeps its port when it restarts, so the address stays valid. The [browser scenarios](browser.md#where-the-page-goes-browserurl) page has an example.
+A service that needs the app's address, such as a frontend dev server that forwards `/api` to it, names `{{app.url}}` (or `{{app.port}}`) in its `command` or `env`. Such a service starts after the app instead of before it, and the app keeps its port when it restarts, so the address stays valid. The [browser scenarios](browser.md#where-the-page-goes-browserurl) page has an example.
 
 ```ts
 scenario("uploading an image queues a thumbnail job", async ({ http, db, service }) => {

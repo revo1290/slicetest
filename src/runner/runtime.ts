@@ -173,6 +173,7 @@ export class Runtime {
     const recorders = new Map<string, Recorder>();
     const containers = new Map<string, Dependency>();
     const services = new Map<string, App>();
+    const processes: App[] = [];
     let db: Db | undefined;
     let mailbox: Mailbox | undefined;
     let issuer: Issuer | undefined;
@@ -254,6 +255,7 @@ export class Runtime {
       }
       const startService = async (name: string, service: ResolvedProcess) => {
         const started = await App.start(service, opts.root, vars, `service.${name}`);
+        processes.push(started);
         services.set(name, started);
         vars[`service.${name}`] = started.url;
         vars[`service.${name}.port`] = String(started.port);
@@ -261,6 +263,7 @@ export class Runtime {
       const all = Object.entries(opts.services);
       for (const [name, service] of all) if (!usesApp(service)) await startService(name, service);
       const app = await App.start(opts.app, opts.root, vars);
+      processes.push(app);
       Object.assign(vars, appVars(app));
       // A frontend that proxies to {{app.url}} has to wait for the app's port.
       for (const [name, service] of all) if (usesApp(service)) await startService(name, service);
@@ -275,7 +278,7 @@ export class Runtime {
       runtime.grpcCoverageDir = shared.grpcCoverageDir;
       return runtime;
     } catch (e) {
-      await Promise.all([...services.values()].map((s) => s.stop()));
+      for (const proc of processes.reverse()) await proc.stop();
       await db?.close();
       await Promise.all([...stubs.values()].map((s) => s.close()));
       for (const r of recorders.values()) r.close();
@@ -811,8 +814,7 @@ export class Runtime {
     this.#grpc?.close();
     for (const r of this.recorders.values()) r.close();
     const results = await Promise.allSettled([
-      this.app.stop(),
-      ...[...this.services.values()].map((s) => s.stop()),
+      this.#stop(true, [...this.services]),
       this.db.close(),
       ...[...this.stubs.values()].map((s) => s.close()),
       ...[...this.containers.values()].map((c) => c.stop()),

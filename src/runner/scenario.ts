@@ -21,7 +21,7 @@ export function currentRuntime() {
  * reset, closed when the body ends. `close` gets the body's error when it threw.
  */
 export interface ContextExtension<C> {
-  open(runtime: Runtime, scenario: { file: string; name: string; timeout: number }): Promise<{ context: C; close(error?: unknown): Promise<void> }>;
+  open(runtime: Runtime, scenario: { file: string; name: string; id: string; timeout: number }): Promise<{ context: C; close(error?: unknown): Promise<void> }>;
 }
 
 type Register = typeof test | typeof test.only | typeof test.skip;
@@ -77,7 +77,7 @@ function define<C extends ScenarioContext>(register: Register, extension?: Conte
             if (!extension) {
               await body(runtime.context() as C);
             } else {
-              const opened = await extension.open(runtime, { file, name: task.name, timeout: task.timeout ? started + task.timeout - Date.now() : 0 });
+              const opened = await extension.open(runtime, { file, name: task.name, id: task.id, timeout: task.timeout ? started + task.timeout - Date.now() : 0 });
               try {
                 await body(opened.context);
               } catch (e) {

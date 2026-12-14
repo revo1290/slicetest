@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 import { parse } from "yaml";
+import { mssqlEngine } from "../../src/database/drivers/mssql.js";
 import { repoRoot } from "../support/paths.js";
 
 const root = repoRoot;
@@ -86,6 +87,10 @@ describe("compatibility", () => {
     expect(postgres.services.postgres!.image).toBe("postgres:${{ matrix.postgres }}-alpine");
     expect(postgres.env?.SLICETEST_DATABASE_URL).toBe(`postgres://postgres:${postgres.services.postgres!.env.POSTGRES_PASSWORD}@127.0.0.1:5432/postgres`);
     expect(runs(postgres)).toContain("npm run test:source");
+    const steps = postgres.steps.map((s) => s.run);
+    const pull = steps.indexOf(`docker pull ${mssqlEngine.defaultImage}`);
+    expect(pull).toBeGreaterThanOrEqual(0);
+    expect(pull).toBeLessThan(steps.indexOf("npm run test:source"));
   });
 
   test("MariaDB's long-term series run the MySQL fixture through db.url", () => {

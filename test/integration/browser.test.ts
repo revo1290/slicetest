@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -53,6 +53,11 @@ describe("page: a browser against the app and a frontend started by slicetest", 
   test("without browser.url, the page opens the app itself", () => {
     passed(apiOnly, "without browser.url the page opens the app");
   });
+
+  test("closing a browser does not break the next scenario", () => {
+    passed(apiOnly, "the browser disconnects");
+    passed(apiOnly, "a disconnected browser is replaced for the next scenario");
+  });
 });
 
 describe("page: what a failed browser scenario prints", () => {
@@ -69,6 +74,20 @@ describe("page: what a failed browser scenario prints", () => {
     // The rest of the failure output is still there: the stub call that answered 500.
     expect(out).toContain("slack: POST /hook → 500");
   });
+
+  test("non-ASCII scenario names keep separate screenshots", () => {
+    const files = new Set([...failing.matchAll(/screenshot: (.+\.png)/g)].map((match) => match[1]!));
+    expect(files.size).toBe(3);
+    for (const file of files) expect(existsSync(file)).toBe(true);
+  });
+
+  test("an unusable screenshot directory preserves the scenario's error", async () => {
+    const file = path.join(shots, "regular-file");
+    await writeFile(file, "");
+    const out = await runFailingFixture("browser", { BROWSER_FILES: "failing", BROWSER_SCREENSHOTS: file });
+    expect(out).toContain("fixture assertion failed");
+    expect(out).not.toContain("screenshot:");
+  }, 120_000);
 
   test("screenshots: false takes none", () => {
     expect(noShots).toMatch(new RegExp(`× .*${FAILING}`));

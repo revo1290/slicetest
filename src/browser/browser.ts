@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
@@ -52,7 +53,9 @@ class BrowserSession implements RuntimeExtension {
     const { name, headless } = this.runtime.options.browser;
     this.#browser ??= loadPlaywright().then(async (pw) => {
       try {
-        return await pw[name].launch({ headless });
+        const browser = await pw[name].launch({ headless });
+        browser.once("disconnected", () => { this.#browser = undefined; });
+        return browser;
       } catch (e) {
         throw new Error(`slicetest: couldn't start ${name} for page (browser.name): ${(e as Error).message}`, { cause: e });
       }
@@ -62,7 +65,7 @@ class BrowserSession implements RuntimeExtension {
     return this.#browser;
   }
 
-  async open(scenario: { file: string; name: string; timeout: number }) {
+  async open(scenario: { file: string; name: string; id: string; timeout: number }) {
     const browser = await this.#launch();
     const baseURL = this.runtime.placeholders(this.runtime.options.browser.url, "browser.url");
     const context = await browser.newContext({ baseURL });
@@ -71,7 +74,10 @@ class BrowserSession implements RuntimeExtension {
     const notes: Notes = { requests: [], console: [] };
     this.#notes = notes;
     this.#watch(context, notes);
-    const page = await context.newPage();
+    const page = await context.newPage().catch(async (error) => {
+      await context.close().catch(() => {});
+      throw error;
+    });
     return { page, close: (error?: unknown) => this.#close(context, page, notes, scenario, error) };
   }
 
@@ -91,15 +97,21 @@ class BrowserSession implements RuntimeExtension {
     context.on("weberror", (err) => push(notes.console, `uncaught in the page: ${err.error().message}`));
   }
 
-  async #close(context: BrowserContext, page: Page, notes: Notes, scenario: { file: string; name: string }, error?: unknown) {
+  async #close(context: BrowserContext, page: Page, notes: Notes, scenario: { file: string; name: string; id: string }, error?: unknown) {
     try {
       notes.url = page.isClosed() ? undefined : page.url();
       const dir = this.runtime.options.browser.screenshots;
       if (error !== undefined && dir && !page.isClosed()) {
-        const file = path.join(dir, `${path.basename(scenario.file)}--${slug(scenario.name)}.png`);
-        await mkdir(dir, { recursive: true });
-        // A page that can't be photographed (crashed, navigating away) must not hide the scenario's own error.
-        if (await page.screenshot({ path: file, fullPage: true, timeout: 5000 }).then(() => true, () => false)) notes.screenshot = file;
+        // Different titles (including non-Latin ones) can have the same slug, even in one file.
+        const suffix = createHash("sha256").update(scenario.file).update("\0").update(scenario.id).digest("hex").slice(0, 12);
+        const file = path.join(dir, `${path.basename(scenario.file)}--${slug(scenario.name)}--${suffix}.png`);
+        try {
+          await mkdir(dir, { recursive: true });
+          await page.screenshot({ path: file, fullPage: true, timeout: 5000 });
+          notes.screenshot = file;
+        } catch {
+          // A bad directory or a page that crashed must not replace the scenario's own failure.
+        }
       }
     } finally {
       await context.close().catch(() => {});

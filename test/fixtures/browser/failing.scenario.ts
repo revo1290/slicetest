@@ -8,3 +8,10 @@ scenario("the page shows an error and the scenario waits for a poll that never a
   await page.getByText("Something went wrong").waitFor();
   await page.getByRole("listitem").filter({ hasText: "Tea?" }).waitFor({ timeout: 300 });
 });
+
+for (const name of ["作成", "更新"]) {
+  scenario(name, async ({ page }) => {
+    await page.goto("/");
+    throw new Error("fixture assertion failed");
+  });
+}

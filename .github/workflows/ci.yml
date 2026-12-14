@@ -135,6 +135,8 @@ jobs:
       - run: npm ci
       # Not --with-deps: its apt run upgrades dbus and mesa on the runner, which already has Chromium's libraries.
       - run: npx playwright install chromium # for the page of test/integration/browser.test.ts
+      # Keep the SQL Server image download outside mssql-driver's 300 s setup hook.
+      - run: docker pull mcr.microsoft.com/mssql/server:2025-latest
       - run: npm run test:source
 
   mysql:
