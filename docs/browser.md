@@ -27,7 +27,7 @@ Playwright is an optional peer dependency:
 
 ```sh
 npm i -D playwright
-npx playwright install chromium    # add --with-deps on a fresh Linux machine or CI runner
+npx playwright install chromium    # add --with-deps on a Linux machine without a browser's libraries
 ```
 
 With `browser` in the config, `npx slicetest doctor` checks that both are there.
