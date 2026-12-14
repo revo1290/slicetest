@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { interpolate } from "../../src/environment/app.js";
+import { interpolate, usesApp } from "../../src/environment/app.js";
 import { connectionVars } from "../../src/database/connection.js";
 
 test("replaces placeholders", () => {
@@ -37,4 +37,10 @@ test("the database URL is also given in parts and as a JDBC URL", () => {
   expect(connectionVars("mssql", "sqlserver://sa:x@db")["db.port"]).toBe("1433");
   expect(connectionVars("mssql", "sqlserver://sa:x@db")["db.name"]).toBe("master");
   expect(connectionVars("sqlite", "sqlite:///tmp/a.db", "/tmp/a.db")).toEqual({ "db.jdbcUrl": "jdbc:sqlite:/tmp/a.db", "db.adoNet": "Data Source=/tmp/a.db" });
+});
+
+test("a service that names the app's URL or port in its command, directory or environment starts after the app", () => {
+  expect(usesApp({ command: "node web.mjs", env: { API_URL: "{{app.url}}" } })).toBe(true);
+  expect(usesApp({ command: "vite --port {{service.web.port}} --proxy {{ app.port }}" })).toBe(true);
+  expect(usesApp({ command: "node worker.mjs", env: { DATABASE_URL: "{{db.url}}", APPLICATION: "app.url" } })).toBe(false);
 });

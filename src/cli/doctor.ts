@@ -35,6 +35,8 @@ export interface Probes {
   database(opts: ResolvedOptions, url: string): Promise<void>;
   command(name: string, args: string[]): Promise<string>;
   resolvePackage(name: string, from: string): boolean;
+  /** Where Playwright, resolved from the project, expects this browser's executable, and whether it is there. */
+  browser(name: string, from: string): { executable: string; installed: boolean };
   /** The installed PostgreSQL a run would start (and as whom, under root), and where it was looked for. */
   localPostgres(preferMajor?: number): Promise<{ install?: PostgresInstall & { user?: string }; looked: string[] }>;
   /** Reach the proxy; with `target`, open a tunnel through it (which checks its credentials too). */
@@ -99,6 +101,18 @@ export const machine: Probes = {
     await withTimeout(client.image.pull(image), 300_000, "the pull took longer than 5 minutes");
     return { name: image.string, pulled: true };
   },
+  browser(name, from) {
+    // From the project first, as resolvePackage looks, then from slicetest.
+    const load = (req: NodeJS.Require) => req("playwright") as Record<string, { executablePath(): string }>;
+    let pw: Record<string, { executablePath(): string }>;
+    try {
+      pw = load(createRequire(path.join(from, "noop.js")));
+    } catch {
+      pw = load(createRequire(import.meta.url));
+    }
+    const executable = pw[name]!.executablePath();
+    return { executable, installed: existsSync(executable) };
+  },
   resolvePackage(name, from) {
     try {
       createRequire(path.join(from, "noop.js")).resolve(`${name}/package.json`);
@@ -130,9 +144,11 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   const rel = (p: string) => path.relative(process.cwd(), path.resolve(root, p)) || ".";
 
   let opts: ResolvedOptions;
+  let browser = false;
   try {
     const raw = parseConfigText<SlicetestOptions & { include?: unknown }>(await readFile(configPath, "utf8"), configPath);
     delete raw.include;
+    browser = raw.browser !== undefined;
     opts = resolveOptions(raw, root);
     add("ok", `config ${rel(configPath)}`);
   } catch (e) {
@@ -241,8 +257,25 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
     if (existsSync(r.file)) add("ok", `stub ${name}: recordings ${rel(r.file)}`);
     else add("warn", `stub ${name}: no recordings yet (${rel(r.file)})`, `run once with SLICETEST_RECORD=${name} to record ${r.upstream}`);
   }
+  if (browser) checkBrowser(add, probes, opts, root);
   await checkNetwork(add, probes, opts, env, rel);
   return checks;
+}
+
+/** With `browser` in the config, the page of `slicetest/browser` needs Playwright and its browser. */
+function checkBrowser(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, opts: ResolvedOptions, root: string) {
+  const { name } = opts.browser;
+  if (!probes.resolvePackage("playwright", root)) {
+    add("fail", "playwright not installed", "browser is set, and page needs it: npm i -D playwright, then npx playwright install " + name);
+    return;
+  }
+  try {
+    const { executable, installed } = probes.browser(name, root);
+    if (installed) add("ok", `browser ${name}`, executable);
+    else add("fail", `browser ${name} not installed`, `Playwright looks for it at ${executable}: npx playwright install ${name}`);
+  } catch (e) {
+    add("fail", `browser ${name}: couldn't ask Playwright where it is`, (e as Error).message);
+  }
 }
 
 /** A Prisma schema reads its datasource from variables; `prisma migrate` gets DATABASE_URL and `db.migrate.env`, not `app.env`. */

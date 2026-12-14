@@ -29,6 +29,7 @@ interface SlicetestOptions {
     workers?: number;
     timeout?: number;
     auth?: boolean | AuthOptions;
+    browser?: BrowserOptions;
 }
 
 // slicetestPlugin
@@ -60,6 +61,14 @@ interface AppOptions {
     restart?: "never" | "scenario";
     reset?: HookOptions;
     idle?: HookOptions;
+}
+
+// config/config: BrowserOptions
+interface BrowserOptions {
+    url?: string;
+    name?: "chromium" | "firefox" | "webkit";
+    headless?: boolean;
+    screenshots?: string | false;
 }
 
 // config/config: ContainerOptions

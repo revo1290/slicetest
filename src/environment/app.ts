@@ -97,7 +97,7 @@ export class App {
     // A restarted service keeps its port, so URLs already handed to other processes stay valid.
     const port = fixedPort ?? (await freePort());
     const startedAt = Date.now();
-    vars = { ...vars, [`${key}.port`]: String(port) };
+    vars = { ...vars, [`${key}.port`]: String(port), ...(key === "app" ? { "app.url": `http://127.0.0.1:${port}` } : {}) };
     const env = opts.env ?? { PORT: `{{${key}.port}}`, ...("db.url" in vars ? { DATABASE_URL: "{{db.url}}" } : {}), ...(key === "app" && "app.grpcPort" in vars ? { GRPC_PORT: "{{app.grpcPort}}" } : {}) };
     const child = spawn(interpolate(opts.command, vars, `${key}.command`), {
       shell: true,
@@ -320,6 +320,11 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
   } catch {
     // Group already gone.
   }
+}
+
+/** Whether a process's command, directory or environment names the app (`{{app.url}}`, `{{app.port}}`), so it has to start after it. */
+export function usesApp(p: { command: string; cwd?: string; env?: Record<string, string> }) {
+  return [p.command, p.cwd ?? "", ...Object.values(p.env ?? {})].some((v) => /\{\{\s*app\.(url|port)\s*\}\}/.test(String(v)));
 }
 
 export function interpolate(template: string, vars: Record<string, string>, where = "app.env") {

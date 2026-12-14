@@ -24,6 +24,7 @@ jobs:
         with: { python-version: "3.15" }
       - run: python -m venv examples/python-api/.venv && examples/python-api/.venv/bin/pip install "psycopg[binary]" grpcio grpcio-tools
       - run: npm ci
+      - run: npx playwright install --with-deps chromium # for the page of test/integration/browser.test.ts
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:dist

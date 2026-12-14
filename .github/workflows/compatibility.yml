@@ -42,6 +42,7 @@ jobs:
           mapfile -t dependencies <<< "$specs"
           npm install --no-save --package-lock=false "${dependencies[@]}"
           npm ls --depth=0
+      - run: npx playwright install --with-deps chromium # for the page of test/integration/browser.test.ts
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:dist

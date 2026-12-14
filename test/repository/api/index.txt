@@ -450,12 +450,12 @@ interface RowsOptions {
 }
 
 // scenario
-const scenario: ((name: string, body: Body, options?: number | ScenarioOptions) => void) & {
-    only: (name: string, body: Body, options?: number | ScenarioOptions) => void;
-    skip: (name: string, body: Body, options?: number | ScenarioOptions) => void;
+const scenario: ((name: string, body: (ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => void) & {
+    only: (name: string, body: (ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => void;
+    skip: (name: string, body: (ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => void;
     todo: (name: string) => void;
-    skipIf: (condition: unknown) => (name: string, body: Body, options?: number | ScenarioOptions) => void;
-    runIf: (condition: unknown) => (name: string, body: Body, options?: number | ScenarioOptions) => void;
+    skipIf: (condition: unknown) => (name: string, body: (ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => void;
+    runIf: (condition: unknown) => (name: string, body: (ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => void;
     each<T>(rows: readonly T[]): (name: string, body: (row: T, ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => void;
 };
 
@@ -513,6 +513,7 @@ interface SlicetestOptions {
     workers?: number;
     timeout?: number;
     auth?: boolean | AuthOptions;
+    browser?: BrowserOptions;
 }
 
 // sse
@@ -664,6 +665,14 @@ interface AppOptions {
     restart?: "never" | "scenario";
     reset?: HookOptions;
     idle?: HookOptions;
+}
+
+// config/config: BrowserOptions
+interface BrowserOptions {
+    url?: string;
+    name?: "chromium" | "firefox" | "webkit";
+    headless?: boolean;
+    screenshots?: string | false;
 }
 
 // config/config: DbOptions
@@ -904,9 +913,6 @@ interface RedactOptions {
     patterns?: string[];
     defaults?: boolean;
 }
-
-// runner/scenario: Body
-type Body = (ctx: ScenarioContext) => Promise<void> | void;
 
 // stubs/match: Matcher
 type Matcher = string | number | boolean | RegExp | ((value: any) => boolean) | {

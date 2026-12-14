@@ -895,6 +895,42 @@
         }
       ]
     },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The browser behind `page` in scenarios from slicetest/browser (Playwright, an optional peer dependency).",
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^(https?://|\\{\\{)",
+          "description": "Base URL for page.goto(). Default {{app.url}}; takes the same placeholders as app.env, e.g. {{service.web}} for a frontend among services."
+        },
+        "name": {
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "description": "Playwright's browser. Default chromium."
+        },
+        "headless": {
+          "type": "boolean",
+          "description": "false shows the window. Default true; SLICETEST_HEADED=1 overrides it for one run."
+        },
+        "screenshots": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Directory for a failed scenario's screenshot, relative to the root, or false for none. Default node_modules/.cache/slicetest/screenshots. Screenshots aren't redacted."
+        }
+      }
+    },
     "include": {
       "type": "array",
       "items": {

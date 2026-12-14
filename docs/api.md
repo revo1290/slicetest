@@ -4,7 +4,7 @@
 
 What a TypeScript scenario can use: the HTTP client, the database helpers, stubs, matchers, other processes and containers, mail, tokens, webhooks, snapshots and reports. Stubs checked against a provider's spec, GraphQL, gRPC, hard-coded hosts and recordings are in [Stubs, contracts and protocols](stubs-and-contracts.md). The same features are available as YAML steps ([YAML scenarios](yaml-scenarios.md)).
 
-Every scenario receives `{ http, db, stub, app, service }`.
+Every scenario receives `{ http, db, stub, app, service }`. A scenario from `slicetest/browser` also receives a Playwright `page`: see [Browser scenarios](browser.md).
 
 ## `http` — talk to the app
 
@@ -182,6 +182,8 @@ slicetest({
 ```
 
 Each service gets `PORT` = `{{service.<name>.port}}` and `DATABASE_URL` unless you pass `env`. A crash fails the scenario, and each service's output during the scenario is part of the failure output.
+
+A service that needs the app's address, such as a frontend dev server that forwards `/api` to it, names `{{app.url}}` (or `{{app.port}}`) in its `command`, `cwd` or `env`. Such a service starts after the app instead of before it, and the app keeps its port when it restarts, so the address stays valid. The [browser scenarios](browser.md#where-the-page-goes-browserurl) page has an example.
 
 ```ts
 scenario("uploading an image queues a thumbnail job", async ({ http, db, service }) => {

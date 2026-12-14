@@ -16,7 +16,15 @@ export function currentRuntime() {
   return slot[KEY];
 }
 
-type Body = (ctx: ScenarioContext) => Promise<void> | void;
+/**
+ * What an entry point adds to the scenario's context (`slicetest/browser`'s `page`): opened after the
+ * reset, closed when the body ends. `close` gets the body's error when it threw.
+ */
+export interface ContextExtension<C> {
+  open(runtime: Runtime, scenario: { file: string; name: string; timeout: number }): Promise<{ context: C; close(error?: unknown): Promise<void> }>;
+}
+
+type Register = typeof test | typeof test.only | typeof test.skip;
 
 export interface ScenarioOptions {
   timeout?: number;
@@ -36,8 +44,8 @@ export function tagsSelected(tags: readonly string[] = [], filter = process.env.
   return wanted.length === 0 || tags.some((t) => wanted.includes(t));
 }
 
-function define(register: typeof test | typeof test.only | typeof test.skip) {
-  return (name: string, body: Body, options?: number | ScenarioOptions) => {
+function define<C extends ScenarioContext>(register: Register, extension?: ContextExtension<C>) {
+  return (name: string, body: (ctx: C) => Promise<void> | void, options?: number | ScenarioOptions) => {
     const { timeout, tags } = typeof options === "number" ? { timeout: options, tags: undefined } : (options ?? {});
     // Scenarios the tag filter leaves out show as skipped, so the filter is visible in the summary.
     return (tagsSelected(tags) ? register : test.skip)(
@@ -66,7 +74,18 @@ function define(register: typeof test | typeof test.only | typeof test.skip) {
           await runtime.beforeScenario();
           setScenarioDeadline(started, task.timeout);
           try {
-            await body(runtime.context());
+            if (!extension) {
+              await body(runtime.context() as C);
+            } else {
+              const opened = await extension.open(runtime, { file, name: task.name, timeout: task.timeout ? started + task.timeout - Date.now() : 0 });
+              try {
+                await body(opened.context);
+              } catch (e) {
+                await opened.close(e);
+                throw e;
+              }
+              await opened.close();
+            }
           } finally {
             clearScenarioDeadline();
           }
@@ -85,28 +104,33 @@ function define(register: typeof test | typeof test.only | typeof test.skip) {
   };
 }
 
+/** `scenario`, `scenario.only`, `.skip`, `.each`, …, with the context `extension` adds (none: the plain context). */
+export function scenarios<C extends ScenarioContext>(extension?: ContextExtension<C>) {
+  return Object.assign(define<C>(test, extension), {
+    only: define<C>(test.only, extension),
+    skip: define<C>(test.skip, extension),
+    todo: (name: string) => test.todo(name),
+    /** `scenario.skipIf(!process.env.STRIPE_KEY)("charges", ...)`: skipped, and shown as skipped, when the condition holds. */
+    skipIf: (condition: unknown) => define<C>(condition ? test.skip : test, extension),
+    /** The opposite of `skipIf`: `scenario.runIf(process.env.CI)("slow path", ...)`. */
+    runIf: (condition: unknown) => define<C>(condition ? test : test.skip, extension),
+    /** Same scenario for each row: `scenario.each(rows)("name %s", async (row, ctx) => ...)`. */
+    each<T>(rows: readonly T[]) {
+      return (name: string, body: (row: T, ctx: C) => Promise<void> | void, options?: number | ScenarioOptions) => {
+        rows.forEach((row, i) => {
+          const title = format(name, row, i);
+          define<C>(test, extension)(title, (ctx) => body(row, ctx), options);
+        });
+      };
+    },
+  });
+}
+
 /**
  * A test that runs against the real app. The database is reset to the
  * migrated schema (plus seed) and stubs are cleared before each scenario.
  */
-export const scenario = Object.assign(define(test), {
-  only: define(test.only),
-  skip: define(test.skip),
-  todo: (name: string) => test.todo(name),
-  /** `scenario.skipIf(!process.env.STRIPE_KEY)("charges", ...)`: skipped, and shown as skipped, when the condition holds. */
-  skipIf: (condition: unknown) => define(condition ? test.skip : test),
-  /** The opposite of `skipIf`: `scenario.runIf(process.env.CI)("slow path", ...)`. */
-  runIf: (condition: unknown) => define(condition ? test : test.skip),
-  /** Same scenario for each row: `scenario.each(rows)("name %s", async (row, ctx) => ...)`. */
-  each<T>(rows: readonly T[]) {
-    return (name: string, body: (row: T, ctx: ScenarioContext) => Promise<void> | void, options?: number | ScenarioOptions) => {
-      rows.forEach((row, i) => {
-        const title = format(name, row, i);
-        define(test)(title, (ctx) => body(row, ctx), options);
-      });
-    };
-  },
-});
+export const scenario = scenarios<ScenarioContext>();
 
 /** printf-style `%s`/`%i`/`%j`/`%#`, plus `$field` for object rows. */
 function format(name: string, row: unknown, index: number) {

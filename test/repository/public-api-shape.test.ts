@@ -14,6 +14,7 @@ const ENTRIES = [
   ["slicetest", "index"],
   ["slicetest/vitest", "vitest"],
   ["slicetest/yaml", "yaml"],
+  ["slicetest/browser", "browser"],
 ] as const;
 
 /** The lines that differ, so the failure names the declaration that changed instead of printing both files. */

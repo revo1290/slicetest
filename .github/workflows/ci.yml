@@ -30,6 +30,7 @@ jobs:
         with: { python-version: "3.15" }
       - run: python -m venv examples/python-api/.venv && examples/python-api/.venv/bin/pip install "psycopg[binary]" grpcio grpcio-tools
       - run: npm ci
+      - run: npx playwright install --with-deps chromium # for the page of test/integration/browser.test.ts
       - run: npm run typecheck
       - run: npm run build
       # Vitest 4 consumes the build; its Matchers declaration conflicts with building from source.
@@ -131,6 +132,7 @@ jobs:
         with: { node-version: 24, cache: npm }
       - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
       - run: npm ci
+      - run: npx playwright install --with-deps chromium # for the page of test/integration/browser.test.ts
       - run: npm run test:source
 
   mysql:
@@ -276,6 +278,7 @@ jobs:
           echo "$(brew --prefix postgresql@19)/bin" >> "$GITHUB_PATH"
       - run: postgres --version
       - run: npm ci
+      - run: npx playwright install chromium # for the page of test/integration/browser.test.ts
       - run: npm run typecheck
       - run: npm run test:source
       - run: npm run test:dist
@@ -291,6 +294,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      - run: npx playwright install chromium # for the page of test/integration/browser.test.ts
       - run: npm run typecheck
       - run: npm run test:source # includes the crash / diagnostics / YAML failure fixtures
       - run: npm run test:dist # built package + `slicetest` CLI with YAML scenarios

@@ -22,6 +22,11 @@ app.scope enum: file|worker
 auth
 auth.audience
 auth.claims
+browser
+browser.headless
+browser.name enum: chromium|firefox|webkit
+browser.screenshots
+browser.url
 containers
 containers.*.command
 containers.*.env

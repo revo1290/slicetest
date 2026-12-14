@@ -17,6 +17,7 @@ The [README](../README.md) says what slicetest is, when it fits and when it does
 
 | Page | What it covers |
 |---|---|
+| [Browser scenarios](browser.md) | `slicetest/browser`: a Playwright `page` on the same database and stubs, a frontend among `services`, what is reset, what a failure prints, what it doesn't do |
 | [TypeScript API](api.md) | `http`, forms, `db` (`make`, `changes`, `queries`), `stub`, matchers, services, containers, races, mail, auth, webhooks, asynchronous side effects, `trace()`, sequence diagrams, the HTML report, `scenario` options and tags |
 | [Stubs, contracts and protocols](stubs-and-contracts.md) | OpenAPI contracts for the app and for stubs, `autoReply`, SSE, GraphQL, chaos, gRPC, hard-coded hosts, recording a real service, HAR import |
 | [YAML scenarios](yaml-scenarios.md) | Scenarios as data: steps, matchers, captures, `each`, `define` and `use` |

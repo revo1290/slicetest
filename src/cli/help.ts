@@ -86,6 +86,7 @@ Config (paths are relative to the config file; every option: docs/configuration.
   http:     { headers, query, follow, timeout }   defaults for every request
   redact:   false | { keys, headers, columns, patterns, defaults }   hidden from output
   network:  { proxy, noProxy, ca }   company proxy and CA files
+  browser:  { url, name, headless, screenshots }   the page of scenarios from slicetest/browser
   timeout:  20000   default scenario timeout in ms (--timeout overrides it)
   workers:  2       most Vitest workers, each with its own app and database
   offline:  true    refuse calls to hosts no stub answers

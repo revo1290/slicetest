@@ -2,9 +2,9 @@
 
 [English README](README.md) · [Getting started (English)](docs/getting-started.md) · [ドキュメント一覧 (English)](docs/README.md) · [不具合報告・質問](https://github.com/revo1290/slicetest/issues/new/choose) · [貢献ガイド](CONTRIBUTING.md)
 
-ユニットテストと E2E テストの間を埋めるテストツールです。アプリの言語やフレームワークは問いません。
+E2E テストを、変更のたびに回せるくらい安くするためのテストツールです。アプリの言語やフレームワークは問いません。
 
-slicetest はアプリを本物のプロセスとして起動し、本物の Postgres（または MySQL、SQL Server、SQLite）と、アプリが呼び出す外部サービスのスタブにつなぎます。1 つのシナリオで、HTTP レスポンス・データベースの行・外部 API への呼び出しの 3 つをまとめて確認できます。
+slicetest はアプリを本物のプロセスとして起動し、本物の Postgres（または MySQL、SQL Server、SQLite）と、アプリが呼び出す外部サービスのスタブにつなぎ、シナリオごとにリセットします。1 つのシナリオで、HTTP レスポンス・データベースの行・外部 API への呼び出しの 3 つをまとめて確認できます。
 
 ```yaml
 # scenarios/polls.scenario.yaml
@@ -27,9 +27,7 @@ scenarios:
         when: { json: { text: "New poll: 犬派か猫派か" } }
 ```
 
-ブラウザもモックした DB も、アプリへのフックも使いません。アプリ側に必要なのは、ポート番号・データベース URL・外部サービスのベース URL を環境変数から読むことだけです。（アプリがメモリに持つ状態だけは手当てが要る場合があります: [シナリオ間の状態](docs/state-isolation.md)）
-
-この README は概要と入門です。設定項目・API・各チェックの保証範囲の詳細は英語の [ドキュメント一覧](docs/README.md) にあります。
+モックした DB もアプリへのフックも使いません。アプリ側に必要なのは、ポート番号・データベース URL・外部サービスのベース URL を環境変数から読むことだけです。（アプリがメモリに持つ状態だけは手当てが要る場合があります: [シナリオ間の状態](docs/state-isolation.md)）ほとんどの確認にブラウザは要りません。画面を通す必要がある導線には、[`slicetest/browser`](docs/browser.md) が同じシナリオに Playwright の `page` を足します。DB とスタブは同じものを使います。
 
 ## はじめかた
 
@@ -58,6 +56,37 @@ npx slicetest --watch       # あとはアプリかシナリオを編集すれ�
 ### `init` が検出するもの
 
 `init` が認識するのは Node（npm / Bun / pnpm / Yarn）、Deno、Phoenix、Django、FastAPI、Flask、Rails、Laravel、Symfony、PHP、Spring Boot、ASP.NET Core、Go、Rust と、主要なマイグレーションツール（Atlas、Prisma、Alembic、Django、Rails、Laravel、Doctrine、EF Core、Ecto、Drizzle、Knex、SQL ファイル）です。compose の SQL Server イメージ、EF Core の `Microsoft.EntityFrameworkCore.SqlServer`、Spring の `mssql-jdbc` からは `db.engine: mssql` を設定します。`pymssql`、`mssql-django`、Laravel の `DB_CONNECTION=sqlsrv` からも同じく設定します。`acceptEula: true` を書くのは、compose のサービスがすでに `ACCEPT_EULA=Y` を設定しているときだけです。接続設定はフレームワークごとに書きます。Laravel は `DB_CONNECTION=sqlsrv`、SQLAlchemy は `mssql+pymssql://` または `mssql+pyodbc://`、Django は mssql-django（ODBC Driver 18 経由）です。実際に動かして確認しているスタックは [Compatibility](README.md#compatibility-and-releases) にあります。
+
+## なぜ使うのか、使わないほうがよい場面
+
+E2E テストは利用者の操作にいちばん近い確認ですが、回し続けるのが難しいテストでもあります。バックエンド、決まった行の入ったデータベース、アプリが呼ぶ外部サービスが要り、毎回同じ状態から始める必要があり、失敗したらログとテーブルを追うことになり、1 本 1 本が遅い。このコストの大半はブラウザではなく環境です。slicetest はこの環境（アプリの起動、ワーカーごとの DB、自分で持たない外部サービスのスタブ、シナリオ間のリセット、レスポンス・変更された行・スタブ呼び出し・アプリの出力をまとめた失敗出力）を引き受け、その上で 2 通りの書き方を用意します。
+
+- **HTTP シナリオ**（`slicetest` の `scenario`、または YAML）: 画面が送るはずのリクエストを送り、レスポンス・行・外部呼び出しを確かめます。確認の大半はこちらで書きます。[examples/browser-vs-api](examples/browser-vs-api/README.md) の実測では 1 シナリオ中央値 27 ms でした。
+- **ブラウザシナリオ**（[`slicetest/browser`](docs/browser.md)）: Playwright の page でアプリやフロントエンドを操作し、同じ `db` と `stub` で確かめます。画面を通る主要な導線向けです。同じ実測で 1 シナリオ 162 ms、加えてファイルごとにブラウザの起動が 1 回かかりました。
+
+ユニットテストの代わりにはなりません。slicetest はアプリをブラックボックスとして扱うので、シナリオから変えられるのはアプリのプロセスの外側（DB の行、スタブの応答、リクエスト、ページ）だけです。アプリの時計、起動時に読む機能フラグ、内部の依存は差し替えられず、トランザクションの途中で DB を失敗させることもできません。分岐の多いロジックやアプリ内部の障害は、何を差し替えるかを選べるアプリ自身の言語のユニットテストのほうが安く正確に確かめられます。アプリをプロセス内で実 DB につないで動かすフレームワークのテスト（Spring Boot と Testcontainers、Django の `TestCase`、Rails の request spec など）は、その差し替えの自由と本物の SQL を 1 つの言語の中で両立します。
+
+| 方式 | 差し替えるもの | 得意なこと | 限界 |
+|---|---|---|---|
+| ユニットテスト | 選んだもの何でも | ロジック、分岐、アプリ内部の障害、時計 | 配線、本物の SQL、ビルドしたアプリは別に確かめる必要がある |
+| 実 DB を使うプロセス内テスト（フレームワークのテスト機能） | DB 以外の選んだもの | 同じ差し替えの自由と本物の SQL | 1 つの言語の中だけ。起動・リセット・診断は自前 |
+| slicetest の HTTP シナリオ | 自分で持たない外部サービス（スタブ）だけ | 本番と同じように起動したアプリ、その SQL と外部呼び出しを 1 シナリオで。言語を問わない | アプリの内部には手が届かない |
+| slicetest のブラウザシナリオ | 同上 | 画面を通した利用者の操作を、同じ環境で | 上の実測で HTTP の約 6 倍遅い |
+| 共有環境に対するブラウザ E2E | 何も差し替えない | 本物のシステム | 環境、テストデータ、不安定な外部依存、原因の特定 |
+
+| チーム・用途 | 判断 |
+|---|---|
+| ブラウザ E2E が遅すぎる・不安定で回し続けられない | 確認の大半を HTTP シナリオに移し、画面は主要な導線だけに残す。どちらも slicetest の環境で動かす |
+| API・DB・外部呼び出しのテスト環境がない | 小さく試すのに向く |
+| 複数の言語があり、同じ方法でテストしたい | 比較的有力 |
+| 失敗の調査にログと DB を追う時間がかかる | まとめた出力でどれだけ短くなるか測る価値あり |
+| Spring などの統合テストがすでに安定して動いている | 置き換えは考えず、slicetest で何が増えるかを測る |
+| 内部ロジックの分岐やアプリ内部の障害を網羅したい | ユニットテスト（SQL が大事なら実 DB 付き） |
+| 本物の ID プロバイダや外部 API | 本物のサービスに対する確認を併用 |
+
+英語の [README](README.md#why-and-when-not-to-use-it) に同じ内容と、他の方式との比較実測へのリンクがあります。
+
+この README は概要と入門です。設定項目・API・各チェックの保証範囲の詳細は英語の [ドキュメント一覧](docs/README.md) にあります。
 
 ## 日々の流れ
 
@@ -149,6 +178,7 @@ redact:
 ## 主な機能
 
 - **1 シナリオで 3 つの境界を確認**: HTTP レスポンス、実 DB の行、外部 API への呼び出し。
+- **同じ環境でブラウザシナリオ**: `import { scenario } from "slicetest/browser"` で Playwright の `page` が使えます。アプリか、`services` の 1 つとして起動したフロントエンド（`{{app.url}}` を受け取れます）を操作し、画面の裏で書かれた行とスタブ呼び出しを確かめます。シナリオごとに新しいブラウザコンテキストになり、失敗するとページの URL・リクエスト・コンソールエラーを表示してスクリーンショットを保存します。[Browser scenarios](docs/browser.md)（英語）
 - **`changes`（`db.changes()`）**: シナリオ中に追加・更新・削除されたすべての行の差分。想定外の書き込みも検出できます。
 - **提供元の OpenAPI 仕様と照合されるスタブ**: 仕様にない応答を返すスタブはテストを失敗させます（仕様が正しく網羅的であることが前提です）。
 - **gRPC**: `.proto` を渡したスタブは gRPC サーバーになり（`stub(name).grpc(method).reply()` / `.stream()` / `.fail()`、YAML は `stub:` + `grpc:`）、アプリ自身の gRPC API は `grpc.call()`（YAML の `grpc:` 手順）で呼べます。メッセージはどちらの向きも `.proto` と照合され、どのルートにも一致しない呼び出しは最も近いメソッドと最初に違うフィールド付きで失敗します。最後にメソッドのカバレッジを出します（`grpc.minCoverage`）。`protobufjs` は任意の peer 依存です。

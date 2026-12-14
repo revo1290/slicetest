@@ -5,7 +5,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import {
-  APP_KEYS, ATLAS_KEYS, AUTH_KEYS, CONTAINER_KEYS, CONTAINER_READY_KEYS, DB_KEYS, GRPC_KEYS, HOOK_KEYS, HTTP_KEYS, MIGRATE_KEYS, NETWORK_KEYS, OPENAPI_KEYS, PROTO_KEYS,
+  APP_KEYS, ATLAS_KEYS, AUTH_KEYS, BROWSER_KEYS, CONTAINER_KEYS, CONTAINER_READY_KEYS, DB_KEYS, GRPC_KEYS, HOOK_KEYS, HTTP_KEYS, MIGRATE_KEYS, NETWORK_KEYS, OPENAPI_KEYS, PROTO_KEYS,
   READY_KEYS, resolveOptions, STUB_KEYS, TOP_LEVEL_KEYS, type SlicetestOptions,
 } from "../../src/config/config.js";
 import { RENAMED_KEYS } from "../../src/config/renamed-keys.js";
@@ -62,6 +62,7 @@ test("the schema lists the keys config.ts accepts", () => {
   expect(current(p.http.properties).sort()).toEqual([...HTTP_KEYS].sort());
   expect(current(p.openapi.oneOf[1].properties).sort()).toEqual([...OPENAPI_KEYS].sort());
   expect(current(p.auth.oneOf[1].properties).sort()).toEqual([...AUTH_KEYS].sort());
+  expect(current(p.browser.properties).sort()).toEqual([...BROWSER_KEYS].sort());
   expect(props(p.db.oneOf[1].properties.migrate.oneOf)).toEqual(Object.values(MIGRATE_KEYS).map((keys) => [...keys].sort()));
   expect(current(p.db.oneOf[1].properties.migrate.oneOf[0].properties.atlas.properties).sort()).toEqual([...ATLAS_KEYS].sort());
   expect(current(p.containers.additionalProperties.properties.ready.properties).sort()).toEqual([...CONTAINER_READY_KEYS].sort());
@@ -105,6 +106,7 @@ strictStubs: true
 workers: 2
 timeout: 20000
 auth: { audience: api }
+browser: { url: "{{service.web}}", name: firefox, headless: false, screenshots: out/shots }
 include: [scenarios/**/*.scenario.yaml]
 `);
   expect(errors(full)).toEqual([]);
@@ -122,6 +124,10 @@ include: [scenarios/**/*.scenario.yaml]
   expect(errors({ app: { command: "x" }, network: { proxy: false } })).toEqual([]);
   expect(errors({ app: { command: "x" }, network: { proxy: "socks5://p:1080" } })).toContain("/network/proxy must match pattern \"^https?://[^/]\"");
   expect(errors({ app: { command: "x" }, network: { ca: "corp.pem" } })).toContain("/network/ca must be array");
+  expect(errors({ app: { command: "x" }, browser: { screenshots: false } })).toEqual([]);
+  expect(errors({ app: { command: "x" }, browser: { screenshots: true } })).not.toEqual([]);
+  expect(errors({ app: { command: "x" }, browser: { name: "chrome" } })).toContain("/browser/name must be equal to one of the allowed values");
+  expect(errors({ app: { command: "x" }, browser: { url: "/web" } })).toContain('/browser/url must match pattern "^(https?://|\\{\\{)"');
 });
 
 /** Every object the schema describes, as `path {key, …}`: one entry per oneOf / anyOf variant (`*`: every entry of a list or a map). */
@@ -139,7 +145,7 @@ function objectShapes(node: Node = schema, at = ""): string[] {
 const X = { zzUnknown: 1 };
 const app = { command: "x" };
 const UNKNOWN_KEY_CASES: Record<string, [config: (x: object) => object, where: string]> = {
-  "(top level) {app, auth, containers, db, grpc, http, include, mail, network, offline, openapi, redact, services, strictStubs, stubs, timeout, workers}": [(x) => ({ app, ...x }), ""],
+  "(top level) {app, auth, browser, containers, db, grpc, http, include, mail, network, offline, openapi, redact, services, strictStubs, stubs, timeout, workers}": [(x) => ({ app, ...x }), ""],
   "app {build, command, cwd, env, idle, ready, readyTimeout, reset, restart, scope}": [(x) => ({ app: { ...app, ...x } }), "app."],
   "app.ready {path}": [(x) => ({ app: { ...app, ready: { path: "/", ...x } } }), "app.ready."],
   "app.ready {log}": [(x) => ({ app: { ...app, ready: { log: "up", ...x } } }), "app.ready."],
@@ -168,6 +174,7 @@ const UNKNOWN_KEY_CASES: Record<string, [config: (x: object) => object, where: s
   "redact {columns, defaults, headers, keys, patterns}": [(x) => ({ app, redact: { ...x } }), "redact."],
   "network {ca, noProxy, proxy}": [(x) => ({ app, network: { ...x } }), "network."],
   "auth {audience, claims}": [(x) => ({ app, auth: { ...x } }), "auth."],
+  "browser {headless, name, screenshots, url}": [(x) => ({ app, browser: { ...x } }), "browser."],
 };
 
 test("every object in the schema has a case below, so a new section can't skip the unknown-key check", () => {
@@ -222,7 +229,7 @@ test("`npx slicetest --help` names every top-level key, and each section's keys,
   // An entry may go on over lines indented deeper than its key.
   const lines = new Map([...summary.matchAll(/^ {2}(\w+):\s+(.*(?:\n {3,}.*)*)$/gm)].map(([, key, rest]) => [key!, rest!]));
   expect([...lines.keys()].sort()).toEqual([...TOP_LEVEL_KEYS].sort());
-  const sections = { app: APP_KEYS.filter((k) => k !== "baseEnv"), db: DB_KEYS, stubs: STUB_KEYS, containers: CONTAINER_KEYS, grpc: GRPC_KEYS, http: HTTP_KEYS, network: NETWORK_KEYS, redact: REDACT_KEYS, openapi: OPENAPI_KEYS, auth: AUTH_KEYS };
+  const sections = { app: APP_KEYS.filter((k) => k !== "baseEnv"), db: DB_KEYS, stubs: STUB_KEYS, containers: CONTAINER_KEYS, grpc: GRPC_KEYS, http: HTTP_KEYS, network: NETWORK_KEYS, redact: REDACT_KEYS, openapi: OPENAPI_KEYS, auth: AUTH_KEYS, browser: BROWSER_KEYS };
   for (const [section, keys] of Object.entries(sections)) {
     expect(keys.filter((k) => !new RegExp(`\\b${k}\\b`).test(lines.get(section)!)), `${section} keys missing from the --help config summary (src/cli/help.ts)`).toEqual([]);
   }

@@ -16,6 +16,8 @@
     "vitest",
     "vitest-plugin",
     "mcp",
+    "playwright",
+    "e2e",
     "coding-agent",
     "yaml",
     "testcontainers",
@@ -53,6 +55,10 @@
     "./yaml": {
       "types": "./dist/yaml.d.ts",
       "default": "./dist/yaml.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
     }
   },
   "files": [
@@ -82,6 +88,7 @@
     "@testcontainers/mysql": ">=11",
     "mssql": ">=12",
     "mysql2": ">=3.23.1",
+    "playwright": ">=1.40",
     "protobufjs": "^7.6.5 || >=8.6.6",
     "vitest": "^4.1.12 || ^5.0.3"
   },
@@ -105,6 +112,7 @@
     "@types/pg": "^8.23.1",
     "mssql": "^12.8.4",
     "mysql2": "^3.26.1",
+    "playwright": "^1.63.0",
     "protobufjs": "^8.8.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
@@ -129,6 +137,9 @@
       "optional": true
     },
     "@testcontainers/mssqlserver": {
+      "optional": true
+    },
+    "playwright": {
       "optional": true
     }
   },
