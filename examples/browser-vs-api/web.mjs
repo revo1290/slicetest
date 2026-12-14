@@ -1,4 +1,4 @@
-// The frontend: serves the page and forwards /api/* to the backend at API_URL, like a dev server's proxy.
+// The frontend: serves the page and forwards /api/polls to the backend at API_URL, like a dev server's proxy.
 import http from "node:http";
 
 const page = `<!doctype html>
@@ -47,10 +47,11 @@ const page = `<!doctype html>
 
 http
   .createServer(async (req, res) => {
-    if (req.url.startsWith("/api/")) {
+    // Only the path the page calls: a URL built from req.url is what CodeQL reports as request forgery.
+    if (req.url === "/api/polls") {
       let body = "";
       for await (const chunk of req) body += chunk;
-      const upstream = await fetch(new URL(req.url, process.env.API_URL), { method: req.method, headers: { "content-type": req.headers["content-type"] ?? "application/json" }, body: body || undefined });
+      const upstream = await fetch(new URL("/api/polls", process.env.API_URL), { method: req.method, headers: { "content-type": req.headers["content-type"] ?? "application/json" }, body: body || undefined });
       res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
       return res.end(await upstream.text());
     }

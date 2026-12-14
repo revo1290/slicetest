@@ -4,7 +4,7 @@ What a [browser scenario](../../docs/browser.md) costs next to an HTTP one, on o
 
 ## What is compared
 
-The app is a JSON API (`api.mjs`, SQLite) and a frontend (`web.mjs`) that serves a page with a form and forwards `/api/*` to the API through `{{app.url}}`. The frontend is one of `services`, and the browser opens it (`browser.url: "{{service.web}}"`).
+The app is a JSON API (`api.mjs`, SQLite) and a frontend (`web.mjs`) that serves a page with a form and forwards `/api/polls` to the API through `{{app.url}}`. The frontend is one of `services`, and the browser opens it (`browser.url: "{{service.web}}"`).
 
 Both files check the same thing ten times (`scenario.each`): creating a poll stores one row and sends Slack one message with its title, and the list shows the poll.
 
