@@ -36,3 +36,7 @@ test("mismatches also appear in the failure diagnostics, and matching traffic pa
   expect(output).toContain("OpenAPI mismatches:\n  app: GET /users/{id} → 200: /id must be integer");
   expect(output).toMatch(/[✓√] .*traffic that matches the specs passes/);
 });
+
+test("the run ends with the operations of each stubbed provider the app called", () => {
+  expect(output).toContain("slicetest: the app used 1 of 1 operations of mail (mail.openapi.yaml)\n  POST /mail/send\n");
+});
