@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { springBootModules } from "./gradle.js";
 import { type Project, subprojects } from "./project.js";
+import { pythonAppModule } from "./python.js";
 
 const TODO_COMMAND = "echo 'TODO: the command that starts your app' && exit 1";
 
@@ -88,11 +89,18 @@ export async function detectApp(p: Project, notes: string[]): Promise<AppPlan> {
     command = "python manage.py runserver 127.0.0.1:{{app.port}} --noreload";
     notes.push("app: Django (manage.py)");
   } else if (python.includes("uvicorn") || python.includes("fastapi")) {
-    command = "uvicorn main:app --port {{app.port}}";
-    notes.push("app: FastAPI/uvicorn. Adjust `main:app` to your module.");
+    const found = await pythonAppModule(appRoot, "FastAPI");
+    const target = found ? `${found.module}:${found.variable}` : "main:app";
+    command = `uvicorn ${target} --port {{app.port}}`;
+    notes.push(found ? `app: FastAPI/uvicorn, \`${target}\` (${found.file})` : "app: FastAPI/uvicorn. Adjust `main:app` to your module.");
   } else if (python.includes("flask")) {
-    command = "flask run --port {{app.port}}";
-    notes.push("app: Flask");
+    const found = await pythonAppModule(appRoot, "Flask");
+    // `flask run` looks in app.py and wsgi.py on its own; a factory or `app` / `application` needs only the module.
+    const usual = !!found && ["app", "application", "create_app"].includes(found.variable);
+    const own = !found || (usual && ["app.py", "wsgi.py"].includes(found.file));
+    const target = own ? undefined : usual ? found.module : `${found.module}:${found.variable}`;
+    command = `flask ${target ? `--app ${target} ` : ""}run --port {{app.port}}`;
+    notes.push(target ? `app: Flask (${found!.file})` : "app: Flask");
   } else if (/\brails\b/.test(gemfile)) {
     // Its own pid file: with the default tmp/pids/server.pid, the second test file's server refuses to start.
     command = "bin/rails server -p {{app.port}} -P tmp/pids/slicetest-{{app.port}}.pid";

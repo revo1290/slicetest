@@ -528,7 +528,8 @@ function validate(opts: SlicetestOptions) {
         .map((k) => ({ k, d: editDistance(k.toLowerCase(), key.toLowerCase()) }))
         .filter(({ k, d }) => d <= Math.max(2, Math.floor(key.length / 3)) || (key.length >= 4 && k.toLowerCase().startsWith(key.slice(0, 4).toLowerCase())))
         .sort((a, b) => a.d - b.d)[0];
-      const hint = near ? `; did you mean "${near.k}"?` : ` (expected ${allowed.join(", ")})`;
+      const top = where && (TOP_LEVEL_KEYS as readonly string[]).includes(key) ? `; "${key}" is a top-level key` : undefined;
+      const hint = near ? `; did you mean "${near.k}"?` : (top ?? ` (expected ${allowed.join(", ")})`);
       fail(`unknown key ${where}${key}${hint}`);
     }
   };

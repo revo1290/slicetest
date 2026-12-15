@@ -1,0 +1,15 @@
+scenarios:
+  - name: the clerk stub serves the issuer's keys
+    steps:
+      - request: GET /
+        expect: { status: 200, json: { keys: [{ kty: RSA }] } }
+      - received: clerk
+        call: GET /v1/jwks
+
+  - name: a scenario's own reply comes first
+    steps:
+      - stub: clerk
+        on: GET /v1/jwks
+        reply: { body: { keys: [] } }
+      - request: GET /
+        expect: { status: 200, json: { keys: [] } }

@@ -1,5 +1,7 @@
 import { formatChanges, type Changes } from "../database/db.js";
 import type { Redactor } from "./redact.js";
+import { summarizeHosts } from "../network/host-routing.js";
+import { collapseRepeats } from "./call-format.js";
 
 /**
  * What one `slicetest session request` did: the response and, for the time it took, the same parts
@@ -124,13 +126,15 @@ export function formatReport(r: RequestReport) {
 
   if (r.stubCalls.length) {
     out.push("", "stub calls:");
-    for (const c of r.stubCalls) {
+    const calls = r.stubCalls.map((c) => {
       const status = c.grpcStatus ? `${c.grpcStatus}${c.grpcMessage ? `: ${c.grpcMessage}` : ""}` : c.status === undefined ? (c.fault ?? "no answer") : String(c.status);
       const why = !c.matched ? " (no route matched)" : c.fallback ? " (answered by the fallback)" : c.fault ? ` (chaos: ${c.fault})` : "";
-      out.push(`  ${c.stub}: ${c.method} ${c.path}${c.query ? `?${c.query}` : ""} → ${status}${why}`);
-      if (c.method === "gRPC" && c.body) out.push(`    ${c.body}`);
-      if (c.explain) out.push(`    ${c.explain}`);
-    }
+      const lines = [`  ${c.stub}: ${c.method} ${c.path}${c.query ? `?${c.query}` : ""} → ${status}${why}`];
+      if (c.method === "gRPC" && c.body) lines.push(`    ${c.body}`);
+      if (c.explain) lines.push(`    ${c.explain}`);
+      return lines.join("\n");
+    });
+    out.push(...collapseRepeats(calls));
   } else out.push("", "stub calls: (none)");
   if (r.stubErrors.length) out.push("", "stub replies that threw:", ...r.stubErrors);
   if (r.contract.length) out.push("", `${r.contractLabel ?? "OpenAPI mismatches"}:`, ...r.contract.map((c) => `  ${c}`));
@@ -140,7 +144,7 @@ export function formatReport(r: RequestReport) {
   }
   if (r.mail.length) out.push("", "mail sent:", ...r.mail.map((m) => `  ${m.from} → ${m.to.join(", ")}: ${m.subject}`));
   if (r.unstubbedHosts.length) out.push("", "calls to hosts no stub intercepts (sent to the real host):", ...r.unstubbedHosts.map((h) => `  ${h}`));
-  if (r.blockedHosts.length) out.push("", "calls refused by `offline` (no stub answers these hosts):", ...r.blockedHosts.map((h) => `  ${h}`));
+  if (r.blockedHosts.length) out.push("", "calls refused by `offline` (no stub answers these hosts):", ...summarizeHosts(r.blockedHosts).map((h) => `  ${h}`));
   if (r.busy) out.push("", r.busy);
   out.push("", r.output.app ? `app output:\n${indent(r.output.app)}` : "app output: (none)");
   for (const [name, text] of Object.entries(r.output.services)) out.push(text ? `service ${name} output:\n${indent(text)}` : `service ${name} output: (none)`);

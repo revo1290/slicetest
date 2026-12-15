@@ -12,7 +12,7 @@ With Drizzle, `drizzle-kit push` and `migrate` connect through the project's dri
 
 ## Clerk
 
-Clerk verifies session tokens with keys from its Backend API, and reads users from it. Both are stubbed, and the tokens come from slicetest's issuer, so requests run as any user, with no Clerk account:
+Clerk verifies session tokens with keys from its Backend API, and reads users from it. Both are stubbed, and the tokens come from slicetest's issuer, so requests run as any user, with no Clerk account. With `auth` on, the stub for `api.clerk.com` answers `GET /v1/jwks` with the issuer's keys by itself (a route of your own for it comes first); the users are the scenario's to give:
 
 ```yaml
 # slicetest.config.yaml (what `slicetest init` writes when @clerk/nextjs is a dependency)
@@ -28,7 +28,6 @@ stubs:
 
 ```ts
 function signIn({ auth, stub }: ScenarioContext, id = "user_1", email = "ada@example.com") {
-  stub("clerk").on("GET", "/v1/jwks").reply(200, auth.jwks);   // the keys Clerk verifies tokens with
   stub("clerk").on("GET", `/v1/users/${id}`).reply(200, {
     object: "user", id, first_name: "Ada", last_name: null, primary_email_address_id: "e1",
     email_addresses: [{ object: "email_address", id: "e1", email_address: email, verification: { status: "verified" }, linked_to: [] }],
@@ -43,7 +42,9 @@ scenario("checkout as a signed-in user", async (ctx) => {
 });
 ```
 
-`CLERK_JWT_KEY` with `{{auth.publicKey}}` would avoid the JWKS stub, but Next.js inlines environment variables into middleware at build time, before the key exists. Without a token, `auth.protect()` in middleware answers API routes with 404.
+In YAML, the same sign-in is a `stub: clerk` step for `GET /v1/users/:id` with that body, then `auth: { sub: user_1, sid: sess_1 }` on the `request` step. The SDK reads the arrays and `object` fields above, so keep them.
+
+`CLERK_JWT_KEY` with `{{auth.publicKey}}` would avoid fetching the keys, but Next.js inlines environment variables into middleware at build time, before the key exists. Without a token, `auth.protect()` in middleware answers API routes with 404.
 
 ## Spring Boot and other JVM apps
 

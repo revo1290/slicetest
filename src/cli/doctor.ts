@@ -16,6 +16,7 @@ import { findPostgres, imageMajor, lookedIn, serverUser, type PostgresInstall } 
 import { connectVia, needsNetwork, trustedCertificates, Upstream, type ProxyServer } from "../network/network.js";
 import { OpenApiSpec } from "../protocols/openapi.js";
 import { prismaDatasourceEnv } from "./prisma.js";
+import { installedVitest, loadVitest, vitestSupport } from "./vitest-support.js";
 
 /**
  * `slicetest doctor`: everything a run needs, checked up front, each problem
@@ -35,6 +36,8 @@ export interface Probes {
   database(opts: ResolvedOptions, url: string): Promise<void>;
   command(name: string, args: string[]): Promise<string>;
   resolvePackage(name: string, from: string): boolean;
+  /** The version of the Vitest a run would get; throws when it can't be loaded. */
+  vitest(): Promise<string>;
   /** Where Playwright, resolved from the project, expects this browser's executable, and whether it is there. */
   browser(name: string, from: string): { executable: string; installed: boolean };
   /** The installed PostgreSQL a run would start (and as whom, under root), and where it was looked for. */
@@ -113,6 +116,12 @@ export const machine: Probes = {
     const executable = pw[name]!.executablePath();
     return { executable, installed: existsSync(executable) };
   },
+  async vitest() {
+    const version = installedVitest.version();
+    // A version too old is reported as such; loading it says nothing more.
+    if (vitestSupport(version).status !== "fail") await loadVitest();
+    return version;
+  },
   resolvePackage(name, from) {
     try {
       createRequire(path.join(from, "noop.js")).resolve(`${name}/package.json`);
@@ -134,6 +143,7 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
 
   const major = Number(process.versions.node.split(".")[0]);
   add(major >= 20 ? "ok" : "fail", `Node.js ${process.versions.node}`, major >= 20 ? undefined : "slicetest needs Node.js 20 or later");
+  await checkVitest(add, probes);
 
   if (!configPath || !existsSync(configPath)) {
     add("warn", "no slicetest.config.yaml", "checked the machine only. `npx slicetest init` writes a config; with the Vitest plugin, pass the same options to --config as YAML to check them");
@@ -263,6 +273,17 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
 }
 
 /** With `browser` in the config, the page of `slicetest/browser` needs Playwright and its browser. */
+async function checkVitest(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes) {
+  try {
+    const version = await probes.vitest();
+    const { status, hint } = vitestSupport(version);
+    // Only a problem is worth a line: a version that works is what npm installs.
+    if (status !== "ok") add(status, `Vitest ${version}`, hint);
+  } catch (e) {
+    add("fail", "Vitest", (e as Error).message);
+  }
+}
+
 function checkBrowser(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, opts: ResolvedOptions, root: string) {
   const { name } = opts.browser;
   if (!probes.resolvePackage("playwright", root)) {

@@ -21,6 +21,13 @@ scenario("a poll created in the page is stored and announced", async ({ page, db
 });
 ```
 
+Browser scenarios are TypeScript (or JavaScript) files. `npx slicetest` runs `*.scenario.yaml` only, unless the config says otherwise, so with a `slicetest.config.yaml` (what `init` writes) add them to `include`; it names the files it leaves out. With the [Vitest plugin](../README.md#configure), use Vitest's `test.include`.
+
+```yaml
+# slicetest.config.yaml
+include: ["**/*.scenario.{yaml,yml}", "scenarios/**/*.test.ts"]
+```
+
 The context has everything `scenario` from `slicetest` has (`http`, `db`, `stub`, `mail`, `auth`, …) and `page`. The two kinds of scenario can sit in one project and one file.
 
 Playwright is an optional peer dependency:

@@ -20,7 +20,7 @@ import { sleep } from "../util/sleep.js";
 
 /** Passed from `session start` to the worker through the environment. */
 export interface SessionSetup {
-  /** Written by the worker: `{ url, app }` once the control URL listens. */
+  /** Written by the worker: `{ url, app, notes? }` once the control URL listens. */
   stateFile: string;
   /** Every control request carries it (`authorization: Bearer …`). */
   token: string;
@@ -264,7 +264,7 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
     server.listen(0, "127.0.0.1", resolve);
   });
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  await writeFile(setup.stateFile, JSON.stringify({ url, app: runtime.app.url }));
+  await writeFile(setup.stateFile, JSON.stringify({ url, app: runtime.app.url, ...(runtime.notices.length ? { notes: runtime.notices } : {}) }));
   await stopped;
   await queue;
   server.closeAllConnections();

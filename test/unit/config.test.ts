@@ -282,3 +282,7 @@ test("browser: the page opens the app by default, screenshots go under the root,
     else process.env.SLICETEST_HEADED = before;
   }
 });
+
+test("a top-level key put inside a section is named as top-level", () => {
+  expect(() => resolveOptions({ app: { command: "x" }, network: { offline: true } as never }, "/p")).toThrow('unknown key network.offline; "offline" is a top-level key');
+});

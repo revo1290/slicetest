@@ -48,7 +48,7 @@ test("a session reports what each request did, restarts the app when it exits or
     const text = formatReport(created);
     expect(text).toMatch(/^POST \/polls → 201 \(\d+ms\)/);
     expect(text).toContain('database changes:\n  polls: 1 inserted\n    + {"id":1,"title":"Tea?"}\n  votes: 1 inserted');
-    expect(text).toContain("stub calls:\n  slack: POST /hook → 200\n  slack: POST /hook → 200");
+    expect(text).toContain("stub calls:\n  slack: POST /hook → 200  (×2)");
 
     // Only this request's effects, not the earlier ones.
     const read = await session.request({ method: "GET", path: "/polls/1" });

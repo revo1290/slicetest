@@ -1,6 +1,6 @@
 import type { ProtoSchema } from "../protocols/grpc.js";
 import type { OpenApiSpec } from "../protocols/openapi.js";
-import { describeStubCall } from "../reporting/call-format.js";
+import { collapseRepeats, describeStubCall } from "../reporting/call-format.js";
 import type { Recorder } from "../stubs/recording.js";
 import { parseJson } from "../stubs/request-body.js";
 import type { RecordedCall, Stub } from "../stubs/stub.js";
@@ -103,10 +103,12 @@ export class StubChecks {
       if (calls.length === 0) return [];
       const routes = s.describeRoutes();
       return [
-        ...calls.flatMap((c) => {
-          const why = s.explain(c);
-          return [`  ${s.name}: ${describeStubCall(c)}`, ...(why ? [`    ${why}`] : [])];
-        }),
+        ...collapseRepeats(
+          calls.map((c) => {
+            const why = s.explain(c);
+            return `  ${s.name}: ${describeStubCall(c)}${why ? `\n    ${why}` : ""}`;
+          }),
+        ).flatMap((call) => call.split("\n")),
         `    registered on ${s.name}: ${routes.length ? routes.join(", ") : "(none)"}`,
         ...(this.recorders.has(s.name) ? [`    ${this.recorders.get(s.name)!.hint()}`] : []),
       ];

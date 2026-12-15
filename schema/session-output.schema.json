@@ -27,7 +27,8 @@
         "app": { "type": "string", "description": "The app's base URL." },
         "pid": { "type": "integer" },
         "config": { "type": "string" },
-        "log": { "type": "string", "description": "The file the session writes its output to." }
+        "log": { "type": "string", "description": "The file the session writes its output to." },
+        "notes": { "type": "array", "items": { "type": "string" }, "description": "What the start-up said, such as rows the app wrote that are emptied." }
       }
     },
     "stop": {

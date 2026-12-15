@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { parseConfigText } from "../config/config-file.js";
 import { killProcessTree } from "../environment/app.js";
 import { compatStart } from "../cli/cli-run.js";
+import { loadVitest } from "../cli/vitest-support.js";
 import { CONFIG_NAMES, type SlicetestOptions } from "../config/config.js";
 import { machineJson } from "../reporting/machine-output.js";
 import { formatReport, type RequestReport } from "../reporting/session-report.js";
@@ -26,6 +27,8 @@ export interface SessionState {
   pid?: number;
   config?: string;
   log?: string;
+  /** What the start-up said that a detached session would otherwise only have in its log. */
+  notes?: string[];
 }
 
 export const SESSION_HELP = `Usage: slicetest session <command> [options]
@@ -113,7 +116,7 @@ export async function runSessionAction(configPath: string, action: SessionAction
   if (action.command === "start") {
     const state = await startSession(configPath);
     const { token: _, ...shown } = state;
-    return done(shown, `Session running. The app is at ${state.app}.\nSend requests with: npx slicetest session request GET /path\nStop it with: npx slicetest session stop\n`);
+    return done(shown, `Session running. The app is at ${state.app}.\nSend requests with: npx slicetest session request GET /path\nStop it with: npx slicetest session stop\n${(state.notes ?? []).map((n) => `${n}\n`).join("")}`);
   }
   if (action.command === "stop") {
     const stopped = await stopSession(root);
@@ -261,7 +264,7 @@ function cliAction(command: string, args: string[], values: ReturnType<typeof pa
 
 /** The worker side, run in this process: Vitest with the session's one test file. Resolves when the session ends. */
 export async function serveSession(configPath: string, options: SlicetestOptions, setup: SessionSetup) {
-  const startVitest = compatStart(await import("vitest/node"));
+  const startVitest = compatStart(await loadVitest());
   const { slicetestPlugin } = await import("../runner/vitest-plugin.js");
   const include = [testFile.replace(/\\/g, "/")];
   const vitest = await startVitest(
@@ -293,8 +296,8 @@ export async function waitForSession(stateFile: string, ended: Promise<unknown>)
   for (;;) {
     if (existsSync(stateFile)) {
       try {
-        const state = JSON.parse(await readFile(stateFile, "utf8")) as { url?: string; app?: string };
-        if (state.url && state.app) return { url: state.url, app: state.app };
+        const state = JSON.parse(await readFile(stateFile, "utf8")) as { url?: string; app?: string; notes?: string[] };
+        if (state.url && state.app) return { url: state.url, app: state.app, ...(state.notes ? { notes: state.notes } : {}) };
       } catch {
         // Partly written; read it again.
       }
