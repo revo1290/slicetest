@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { resolveOptions } from "../../src/config/config.js";
 import { detect, init } from "../../src/cli/init.js";
+import { pythonAppModule } from "../../src/cli/init/python.js";
 import { repoRoot } from "../support/paths.js";
 
 async function project(files: Record<string, string>) {
@@ -65,7 +66,7 @@ test("an unknown project gets a placeholder command and explanations", async () 
   expect(config.db).toBeUndefined();
   expect(notes).toEqual(["app: couldn't tell how to start the app. Set app.command.", "db: no migrations found; the database starts empty. Set db.migrate."]);
   // Fixed advice, not something found in the project: kept apart so it isn't read as a detection.
-  expect(tips).toEqual(["network: calls to URLs written in the code (such as https://api.github.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls"]);
+  expect(tips).toEqual(["calls to URLs written in the code (such as https://api.github.com) can be stubbed: name the host in a stub's `hosts`. With the top-level key `offline: true`, the first run names every host the app calls"]);
 });
 
 test("@vercel/blob becomes a stub on vercel.com, with the placeholder token the SDK parses a store id from", async () => {
@@ -94,7 +95,7 @@ test("init writes a config with the detections as comments, and refuses to overw
   expect(text).toContain("# - db: schema.sql");
   expect(parse(text)).toMatchObject({ app: { command: "npm start", env: { PORT: "{{app.port}}" } }, db: { migrate: { sql: "schema.sql" } } });
   // The fixed advice sits under its own heading, below what was found.
-  expect(text).toMatch(/# - db: schema\.sql[^\n]*\n(# - [^\n]*\n)*#\n# Tips:\n# - network: calls to URLs written in the code \(such as https:\/\/api\.github\.com\)/);
+  expect(text).toMatch(/# - db: schema\.sql[^\n]*\n(# - [^\n]*\n)*#\n# Tips:\n# - calls to URLs written in the code \(such as https:\/\/api\.github\.com\)/);
   await expect(init(root)).rejects.toThrow("already exists. Use --force to overwrite.");
   await expect(init(root, { force: true })).resolves.toBeDefined();
 });
@@ -750,4 +751,37 @@ test("a multi-module Gradle build where nothing applies Spring Boot stays a plai
 
   expect(config.app.command).toBe("gradle run -q");
   expect(notes).toContain("app: Gradle project. Check the command; the app must listen on the port in {{app.port}}");
+});
+
+test.each([
+  ["Flask finds app.py by itself", "flask", { "app.py": "from flask import Flask\napp = Flask(__name__)\n" }, "flask run --port {{app.port}}"],
+  ["Flask in main.py", "flask", { "main.py": "from flask import Flask\n\napp = Flask(__name__)\n" }, "flask --app main run --port {{app.port}}"],
+  ["a Flask factory in a package", "flask", { "shop/__init__.py": "def create_app(config=None):\n    pass\n" }, "flask --app shop run --port {{app.port}}"],
+  ["a Flask app under another name", "flask", { "server.py": "api = Flask(__name__)\n" }, "flask --app server:api run --port {{app.port}}"],
+  ["FastAPI in app/main.py", "fastapi\nuvicorn", { "app/main.py": "app = FastAPI(title=\"x\")\n" }, "uvicorn app.main:app --port {{app.port}}"],
+  ["FastAPI in api.py", "fastapi", { "api.py": "service: FastAPI = FastAPI()\n" }, "uvicorn api:service --port {{app.port}}"],
+  ["a test's app is not the app", "flask", { "tests/conftest.py": "app = Flask(__name__)\n" }, "flask run --port {{app.port}}"],
+] as const)("the Python module is found: %s", async (_, requirements, files, command) => {
+  const { config } = await detect(await project({ "requirements.txt": `${requirements}\n`, ...files }));
+  expect(config.app.command).toBe(command);
+});
+
+test.each([
+  ["google-genai", { "requirements.txt": "flask\ngoogle-genai>=0.3\n" }],
+  ["@google/genai", { "package.json": JSON.stringify({ scripts: { start: "node ." }, dependencies: { "@google/genai": "1" } }) }],
+])("%s becomes a stub on the Gemini API", async (_, files) => {
+  const { config } = await detect(await project({ ...files, ".env.example": "GEMINI_API_KEY=\n" }));
+  expect(config.stubs).toContainEqual({ name: "gemini", hosts: ["generativelanguage.googleapis.com"] });
+  expect(config.app.env).toMatchObject({ GEMINI_API_KEY: "slicetest" });
+});
+
+test("a Python project's stub is named after its PyPI package, not the npm one", async () => {
+  const { notes } = await detect(await project({ "requirements.txt": "flask\ngoogle-genai\nanthropic\n" }));
+  expect(notes).toContain("stubs.gemini: google-genai calls generativelanguage.googleapis.com; the stub answers there (register its routes in scenarios)");
+  expect(notes).toContain("stubs.anthropic: anthropic calls api.anthropic.com; the stub answers there (register its routes in scenarios)");
+});
+
+test("a directory that isn't a Python name doesn't become a module to import", async () => {
+  const root = await project({ "my-service/app.py": "app = Flask(__name__)\n" });
+  expect(await pythonAppModule(root, "Flask")).toBeUndefined();
 });

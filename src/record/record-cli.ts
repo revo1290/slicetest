@@ -5,6 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { compatStart } from "../cli/cli-run.js";
+import { loadVitest } from "../cli/vitest-support.js";
 import { resolveOptions, type SlicetestOptions } from "../config/config.js";
 import type { Summary } from "../scenario-yaml/recorded-scenario.js";
 import { SESSION_ENV, type RecordSession } from "./record.js";
@@ -33,7 +34,7 @@ export async function record(configPath: string, options: SlicetestOptions, { ou
   const stop = () => void writeFile(session.stopFile, "").catch(() => {});
   process.once("SIGINT", stop);
 
-  const startVitest = compatStart(await import("vitest/node"));
+  const startVitest = compatStart(await loadVitest());
   const { slicetestPlugin } = await import("../runner/vitest-plugin.js");
   const include = [sessionFile.replace(/\\/g, "/")];
   const announce = watchState(session.stateFile, (state) => {

@@ -5,7 +5,8 @@ import { App, freePort, interpolate, usesApp } from "../environment/app.js";
 import { Issuer } from "../stubs/auth.js";
 import { seedFiles, type ResolvedOptions, type ResolvedProcess } from "../config/config.js";
 import { Dependency } from "../environment/containers.js";
-import { formatGrpcCall, formatStubCall } from "../reporting/call-format.js";
+import { lookupHost, summarizeHosts } from "../network/host-routing.js";
+import { collapseRepeats, formatGrpcCall, formatStubCall } from "../reporting/call-format.js";
 import { callHook, pollIdle, probeIdle } from "./hooks.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
 import { blockedHint, ensureWorkerDatabase, fetchAppSpec, noteStartupRows, rowsWrittenAtStartup, wireFallbacks } from "./startup.js";
@@ -193,7 +194,9 @@ export class Runtime {
       for (const name of opts.stubs) stubs.set(name, await Stub.start(name, { proto: protos.get(name) }));
       const network = needsNetwork(opts) ? await machineNetwork(opts.root, opts.network) : undefined;
       for (const [name, r] of Object.entries(opts.recordings)) recorders.set(name, await Recorder.load(name, path.resolve(opts.root, r.file), r.upstream, r.record, network, Redactor.from(opts.redact)));
-      wireFallbacks(stubs, recorders, opts.openapi.autoReply, specs.stubs);
+      const clerk = opts.auth ? lookupHost(new Map(Object.entries(opts.intercept)), "api.clerk.com") : undefined;
+      // The issuer starts further down; it is there by the time the app asks for its keys.
+      wireFallbacks(stubs, recorders, opts.openapi.autoReply, specs.stubs, clerk ? { stub: clerk, keys: () => issuer!.jwks } : undefined);
       db = engine
         ? await Db.connect(await engine.driver(url), url, {
             schemas: opts.db.schemas,
@@ -267,14 +270,16 @@ export class Runtime {
       Object.assign(vars, appVars(app));
       // A frontend that proxies to {{app.url}} has to wait for the app's port.
       for (const [name, service] of all) if (usesApp(service)) await startService(name, service);
+      let notice: string | undefined;
       if (db && rowsBefore) {
         // A notice only: a count that fails here is not a reason to stop the run.
         const rows = await countRows(db).then((after) => rowsWrittenAtStartup(rowsBefore, after), () => []);
-        await noteStartupRows(rows, shared.startupDir);
+        notice = await noteStartupRows(rows, shared.startupDir);
       }
       if (opts.openapi.fromApp) specs.app = await fetchAppSpec(app.url, opts.openapi.fromApp, shared.coverageDir);
       const runtime = new Runtime(app, services, db, stubs, opts, vars, specs, shared.coverageDir, recorders, shared.recordDir, containers, mailbox, issuer, queryLog, interceptor, neon);
       runtime.#usageDir = shared.usageDir;
+      if (notice) runtime.notices.push(notice);
       runtime.grpcCoverageDir = shared.grpcCoverageDir;
       return runtime;
     } catch (e) {
@@ -398,6 +403,8 @@ export class Runtime {
   }
 
   #usageDir?: string;
+  /** Said while starting; `session start` repeats it, as its app's output goes to a log. */
+  readonly notices: string[] = [];
   grpcCoverageDir?: string;
 
   /** Note which provider operations the stubs were called for, before their calls are cleared. */
@@ -644,7 +651,7 @@ export class Runtime {
     }
     if (this.#grpc?.calls.length) sections.push(`gRPC calls to the app:\n${this.#grpc.calls.map((c) => formatGrpcCall(this.redactor.value({ ...c }))).join("\n")}`);
     const stubCalls = [...this.stubs.values()].flatMap((s) => s.calls().map((c) => `  ${s.name}: ${formatStubCall({ ...c, body: this.redactor.body(c.body) })}`));
-    if (stubCalls.length > 0) sections.push(`stub calls during this scenario:\n${stubCalls.join("\n")}`);
+    if (stubCalls.length > 0) sections.push(`stub calls during this scenario:\n${collapseRepeats(stubCalls).join("\n")}`);
     if (!this.opts.db.none) try {
       const changes = formatChanges(this.redactor.changes(await this.db.changesSinceStart()));
       sections.push(changes ? `database changes during this scenario:\n${changes}` : "database changes during this scenario: (none)");
@@ -653,10 +660,10 @@ export class Runtime {
     }
     if (this.mailbox) sections.push(this.mailbox.describe());
     if (this.interceptor?.blocked.size) {
-      sections.push(`calls refused by \`offline\` (no stub answers these hosts; add them to a stub's \`hosts\`):\n${[...this.interceptor.blocked].map((h) => `  ${h}`).join("\n")}`);
+      sections.push(`calls refused by \`offline\` (no stub answers these hosts; add them to a stub's \`hosts\`):\n${summarizeHosts(this.interceptor.blocked).map((h) => `  ${h}`).join("\n")}`);
     }
     if (this.interceptor?.passedThrough.size) {
-      sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${[...this.interceptor.passedThrough].map((h) => `  ${this.#passedLine(h)}`).join("\n")}`);
+      sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${summarizeHosts([...this.interceptor.passedThrough].map((h) => this.#passedLine(h))).map((h) => `  ${h}`).join("\n")}`);
     }
     if (this.queryLog) {
       const q = this.queryLog.queries();

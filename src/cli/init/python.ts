@@ -71,3 +71,29 @@ export async function pythonUsesSqlite(root: string) {
   };
   return inDir(root, 1);
 }
+
+/**
+ * The `module:variable` of the app a `FastAPI(…)` or `Flask(…)` call makes (or a `create_app` factory), at the
+ * root or one directory down; `main` and `app` come first. Undefined when no file says.
+ */
+export async function pythonAppModule(root: string, framework: "FastAPI" | "Flask") {
+  const made = new RegExp(`^(\\w+)\\s*(?::\\s*[\\w.]+\\s*)?=\\s*(?:\\w+\\.)?${framework}\\(`, "m");
+  const files: string[] = [];
+  for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    if (entry.isFile() && entry.name.endsWith(".py")) files.push(entry.name);
+    if (!entry.isDirectory() || entry.name.startsWith(".") || NOT_APP_CODE.has(entry.name)) continue;
+    for (const file of await readdir(path.join(root, entry.name)).catch(() => [] as string[])) if (file.endsWith(".py")) files.push(`${entry.name}/${file}`);
+  }
+  const rank = (file: string) => {
+    const i = ["main", "app", "wsgi", "server", "api", "__init__"].indexOf(path.basename(file, ".py"));
+    return (i < 0 ? 9 : i) + file.split("/").length * 10;
+  };
+  // `my-service/app.py` can't be named to `flask --app` or `uvicorn`.
+  const importable = files.filter((file) => /^(\w+\/)?\w+\.py$/.test(file));
+  for (const file of importable.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))) {
+    const text = await readFile(path.join(root, file), "utf8").catch(() => "");
+    const variable = made.exec(text)?.[1] ?? (framework === "Flask" && /^def create_app\(/m.test(text) ? "create_app" : undefined);
+    if (variable) return { file, module: file.replace(/(\/__init__)?\.py$/, "").replace(/\//g, "."), variable };
+  }
+  return undefined;
+}

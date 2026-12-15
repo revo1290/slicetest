@@ -11,6 +11,7 @@ list schemaVersion (required)
 session start app (required)
 session start config
 session start log
+session start notes
 session start pid
 session start schemaVersion (required)
 session start url (required)

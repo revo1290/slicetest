@@ -20,7 +20,7 @@ stubs: [slack]
 ```
 
 ```sh
-npx slicetest                 # every *.scenario.yaml under the config's directory
+npx slicetest                 # every *.scenario.yaml under the config's directory (`include` in the config changes that)
 npx slicetest polls -t voting # filter by file and scenario name
 npx slicetest --watch         # re-run on changes to scenarios and to the app's own source (any language)
 npx slicetest --failed        # only the scenarios that failed the last time they ran
@@ -37,6 +37,8 @@ npx slicetest --bail 1        # stop after the first failed scenario,, for a fas
 npx slicetest --timeout 30000 # how long a scenario may run, 5000 ms by default; `timeout:` in the config sets it for every run, and a scenario's own `timeout` still wins
 npx slicetest --version       # the installed version; an unknown option names the nearest one
 ```
+
+TypeScript scenarios (`*.test.ts` files that import `slicetest` or `slicetest/browser`) run here only when `include` lists them; without `include`, and with no Vitest config that uses the plugin, the run starts by naming the ones it leaves out.
 
 A mistake in a scenario or the config, and a setup that failed (a build, a migration), print their message without the frames of slicetest, Vitest and Node. `SLICETEST_DEBUG=1 npx slicetest` keeps every frame, for reporting a bug in slicetest itself.
 
@@ -117,6 +119,8 @@ SQL (4 statements, most frequent first):
 app output: (none)
 ```
 
+`session start` also prints what the start-up had to say, such as [rows the app wrote while starting](state-isolation.md), which the session has emptied: the app's output goes to the session's log, where it would be missed.
+
 Here the stray `votes` row and the second Slack call are visible before any test exists. The report has the response, and for that request only: database changes, stub calls (one no route answered comes with the closest route and the first difference), OpenAPI mismatches, the SQL with `db.queries`, mail, calls to hosts no stub intercepts, the app's and services' output, and a process that exited. With `app.idle` it waits for the app's background work first. `--format json` gives the same as JSON, with `"schemaVersion": 1` first; [schema/session-output.schema.json](../schema/session-output.schema.json) describes each command's answer.
 
 ```sh
@@ -150,7 +154,7 @@ Nothing to configure. When `GITHUB_ACTIONS` is set, a failing YAML step is annot
 
 ## Is everything in place? `npx slicetest doctor`
 
-Checks what a run needs before it starts, instead of failing with a timeout halfway: the config, the container runtime or the installed PostgreSQL a run would start, with its version against `db.image` and the user it runs as under root (or the database server at `db.url` / `SLICETEST_DATABASE_URL`, with the password hidden), the migrations, seed and working directories, the `atlas` CLI, `mysql2` for MySQL, `mssql` and an accepted license for SQL Server, the programs the app and services start, the OpenAPI files and missing recordings, Playwright and its browser when `browser` is set, whether each image is there or can be pulled, and, for a project with `hosts`, `offline`, recordings or `network`, the upstream proxy and the CAs it found ([Corporate networks](corporate-network.md#checking-it-npx-slicetest-doctor)). Each problem says what to do, and the exit code is 1 when something must be fixed, so it also works as the first step of a CI job.
+Checks what a run needs before it starts, instead of failing with a timeout halfway: the Vitest a run would get (older than 4, or one that doesn't load, fails; one outside the tested range warns), the config, the container runtime or the installed PostgreSQL a run would start, with its version against `db.image` and the user it runs as under root (or the database server at `db.url` / `SLICETEST_DATABASE_URL`, with the password hidden), the migrations, seed and working directories, the `atlas` CLI, `mysql2` for MySQL, `mssql` and an accepted license for SQL Server, the programs the app and services start, the OpenAPI files and missing recordings, Playwright and its browser when `browser` is set, whether each image is there or can be pulled, and, for a project with `hosts`, `offline`, recordings or `network`, the upstream proxy and the CAs it found ([Corporate networks](corporate-network.md#checking-it-npx-slicetest-doctor)). Each problem says what to do, and the exit code is 1 when something must be fixed, so it also works as the first step of a CI job.
 
 ```
   ✓ Node.js 24.13.0

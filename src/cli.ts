@@ -170,12 +170,16 @@ async function runScenarios(configPath: string, values: ReturnType<typeof parseC
   }
   if (trace === "off") delete process.env.SLICETEST_REPORT;
   if (values.tag?.length) process.env.SLICETEST_TAGS = values.tag.join(",");
-  const vitestNode = await import("vitest/node");
-  const { version } = vitestNode;
-  if (Number.parseInt(version, 10) < 4) {
-    process.stderr.write(`slicetest: needs Vitest 4 or later, and this project has Vitest ${version}. Upgrade it (npm i -D vitest@latest), or run slicetest from a folder with its own package.json.\n`);
-    process.exitCode = 1;
-    return;
+  const { loadVitest } = await import("./cli/vitest-support.js");
+  const vitestNode = await loadVitest();
+  if (include === undefined) {
+    const { includeFor, unrunScenarios } = await import("./cli/unrun-scenarios.js");
+    const unrun = await unrunScenarios(path.dirname(configPath));
+    if (unrun.length) {
+      const add = ["**/*.scenario.{yaml,yml}", ...(await includeFor(path.dirname(configPath), unrun))].map((glob) => JSON.stringify(glob)).join(", ");
+      const shown = `${unrun.slice(0, 3).join(", ")}${unrun.length > 3 ? ` and ${unrun.length - 3} more` : ""}`;
+      process.stderr.write(`slicetest: not run: ${shown}. npx slicetest runs *.scenario.yaml unless the config says otherwise; to run these too, add to ${path.basename(configPath)}:\n  include: [${add}]\n`);
+    }
   }
   const { slicetestPlugin, YAML_SCENARIOS } = await import("./runner/vitest-plugin.js");
   const start = compatStart(vitestNode);

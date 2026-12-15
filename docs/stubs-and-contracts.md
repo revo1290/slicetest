@@ -191,6 +191,8 @@ With `offline: true`, the app can only reach localhost and the stubs' hosts. A c
 slicetest: offline: the app tried to reach api.lu.ma, which no stub answers. Add it to a stub's `hosts` (or remove `offline`).
 ```
 
+Four or more subdomains of one domain are listed as the pattern that covers them (`*.connpass.com (134 hosts: …)`), which a stub's `hosts` takes as it is.
+
 When a step fails first (the app turned the refusal into a 500, say), the scenario's diagnostics list the hosts under ``calls refused by `offline` ``.
 
 Node apps also get a small preload (`NODE_OPTIONS=--require …`) that gives the proxy settings to `http.Agent`s that libraries make themselves (the Stripe SDK, many API clients), which `NODE_USE_ENV_PROXY` alone doesn't reach. Agents built on `agent-base` (`https-proxy-agent`, which `gaxios` and so `googleapis` and the Google Cloud clients use) are left as they are: they open their connections themselves, through `HTTPS_PROXY`. A client in any language that ignores proxy settings altogether goes straight to the real host; `offline` can't stop what doesn't pass through it.

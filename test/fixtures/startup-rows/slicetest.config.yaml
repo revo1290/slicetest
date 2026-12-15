@@ -1,0 +1,9 @@
+# The same app for `slicetest session` (test/integration/startup-rows.test.ts).
+app:
+  command: node app.mjs
+  env:
+    PORT: "{{app.port}}"
+    DATABASE_URL: "{{db.url}}"
+  ready: { log: app ready }
+db:
+  migrate: { sql: schema.sql }

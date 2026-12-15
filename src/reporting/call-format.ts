@@ -21,3 +21,14 @@ export function formatStubCall(c: RecordedCall) {
 export function describeStubCall(c: RecordedCall) {
   return c.grpc ? c.grpc.method : `${c.method} ${c.path}${c.query.size ? `?${c.query}` : ""}`;
 }
+
+/** An app that retries, or reads a hundred feeds, makes the same line over and over: once, with how often. */
+export function collapseRepeats(lines: readonly string[]) {
+  const out: { line: string; times: number }[] = [];
+  for (const line of lines) {
+    const last = out.at(-1);
+    if (last?.line === line) last.times++;
+    else out.push({ line, times: 1 });
+  }
+  return out.map(({ line, times }) => (times > 1 ? line.replace(/(?=\n|$)/, `  (×${times})`) : line));
+}

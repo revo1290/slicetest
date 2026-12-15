@@ -6,6 +6,8 @@ import type { Project } from "./project.js";
 const KNOWN_APIS: { packages: string[]; stub: string; hosts: string[]; env: Record<string, string> }[] = [
   { packages: ["stripe"], stub: "stripe", hosts: ["api.stripe.com"], env: { STRIPE_SECRET_KEY: "sk_test_slicetest", STRIPE_WEBHOOK_SECRET: "whsec_slicetest" } },
   { packages: ["@anthropic-ai/sdk", "anthropic"], stub: "anthropic", hosts: ["api.anthropic.com"], env: { ANTHROPIC_API_KEY: "sk-ant-slicetest" } },
+  // Not `google-generativeai`: it speaks gRPC, which this HTTP stub doesn't answer.
+  { packages: ["@google/genai", "@google/generative-ai", "google-genai"], stub: "gemini", hosts: ["generativelanguage.googleapis.com"], env: { GEMINI_API_KEY: "slicetest", GOOGLE_API_KEY: "slicetest" } },
   { packages: ["openai"], stub: "openai", hosts: ["api.openai.com"], env: { OPENAI_API_KEY: "sk-slicetest" } },
   { packages: ["resend"], stub: "resend", hosts: ["api.resend.com"], env: { RESEND_API_KEY: "re_slicetest" } },
   { packages: ["@sendgrid/mail", "sendgrid"], stub: "sendgrid", hosts: ["api.sendgrid.com"], env: { SENDGRID_API_KEY: "SG.slicetest" } },
@@ -44,12 +46,13 @@ export function detectServices(p: Project, d: Draft) {
   d.stubs = stubs;
   const exampleText = p.envExample?.text ?? "";
   for (const api of KNOWN_APIS) {
-    if (!api.packages.some((p) => deps[p] || new RegExp(`\\b${p.replace(/[^\w-]/g, "")}\\b`).test(python))) continue;
+    const used = api.packages.find((name) => deps[name] || new RegExp(`\\b${name.replace(/[^\w-]/g, "")}\\b`).test(python));
+    if (!used) continue;
     if (stubs.some((s) => (typeof s === "string" ? s : s.name) === api.stub)) continue;
     stubs.push({ name: api.stub, hosts: api.hosts });
     // Placeholder credentials for the variables the app is documented to read; the stub doesn't check them.
     for (const [k, v] of Object.entries(api.env)) if (!(k in env) && new RegExp(`^\\s*${k}\\s*=`, "m").test(exampleText)) env[k] = v;
-    notes.push(`stubs.${api.stub}: ${api.packages.find((p) => deps[p]) ?? api.packages[0]} calls ${api.hosts.join(", ")}; the stub answers there (register its routes in scenarios)`);
+    notes.push(`stubs.${api.stub}: ${used} calls ${api.hosts.join(", ")}; the stub answers there (register its routes in scenarios)`);
   }
     if (deps["@clerk/nextjs"] || deps["@clerk/express"] || deps["@clerk/backend"]) {
     // A publishable key is the Frontend API host, base64-encoded with a trailing "$".
@@ -57,7 +60,7 @@ export function detectServices(p: Project, d: Draft) {
     env.CLERK_SECRET_KEY ??= "sk_test_slicetest";
     d.authClerk = true;
     stubs.push({ name: "clerk", hosts: ["api.clerk.com", "clerk.slicetest.test"] });
-    notes.push("auth: Clerk. Sessions are tokens from slicetest's issuer (auth: true); the clerk stub serves its keys at /v1/jwks and users at /v1/users/:id. See the README's Clerk section");
+    notes.push("auth: Clerk. Sessions are tokens from slicetest's issuer (auth: true); the clerk stub serves its keys at /v1/jwks by itself; scenarios give it the users the app reads (GET /v1/users/:id). See the Clerk section of docs/frameworks.md");
   }
-  d.tips.push("network: calls to URLs written in the code (such as https://api.github.com) can be stubbed with `hosts`. Add `offline: true` and the first run names every host the app calls");
+  d.tips.push("calls to URLs written in the code (such as https://api.github.com) can be stubbed: name the host in a stub's `hosts`. With the top-level key `offline: true`, the first run names every host the app calls");
 }

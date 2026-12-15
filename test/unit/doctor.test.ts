@@ -14,6 +14,7 @@ const healthy: Probes = {
   proxy: async () => {},
   systemCertificates: () => [],
   image: async (name) => ({ name, pulled: false }),
+  vitest: async () => "5.1.2",
 };
 const noRuntime = async () => {
   throw new Error("Could not find a working container runtime strategy");
@@ -73,6 +74,7 @@ test("problems come with what to do about them", async () => {
       throw new Error("ENOENT");
     },
     resolvePackage: (name) => name !== "mysql2",
+    vitest: healthy.vitest,
     browser: healthy.browser,
     localPostgres: healthy.localPostgres,
     proxy: healthy.proxy,
@@ -337,4 +339,23 @@ test("with browser in the config, Playwright and its browser are checked; withou
   expect(browserChecks(await doctor(config, { ...healthy, resolvePackage: (pkg) => pkg !== "playwright" }, {}))).toEqual([
     { status: "fail", label: "playwright not installed", detail: "browser is set, and page needs it: npm i -D playwright, then npx playwright install firefox" },
   ]);
+});
+
+test.each<[string, Probes["vitest"], "fail" | "warn", RegExp]>([
+  ["2.1.9", async () => "2.1.9", "fail", /needs Vitest 4\.1\.12 or later/],
+  ["4.1.8", async () => "4.1.8", "warn", /tested with/],
+  [
+    "one that doesn't load",
+    async () => {
+      throw new Error("slicetest: Vitest 5.1.2 didn't load: update Vite");
+    },
+    "fail",
+    /update Vite/,
+  ],
+])("Vitest %s is reported before a run would meet it", async (_, vitest, status, hint) => {
+  const checks = await doctor(await project("app:\n  command: node server.js\ndb: false\n"), { ...healthy, vitest });
+
+  const check = checks.find((c) => c.label.startsWith("Vitest"));
+  expect(check).toMatchObject({ status });
+  expect(check!.detail).toMatch(hint);
 });
