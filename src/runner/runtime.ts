@@ -1,4 +1,3 @@
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { App, freePort, interpolate, usesApp } from "../environment/app.js";
 import { Issuer } from "../stubs/auth.js";
@@ -8,17 +7,13 @@ import { lookupHost } from "../network/host-routing.js";
 import { callHook, pollIdle, probeIdle } from "./hooks.js";
 import { CoverageShards } from "./coverage-shards.js";
 import { diagnostics } from "./diagnostics.js";
-import { passedLine, type ScenarioView } from "./scenario-view.js";
+import { diagramOf, reportDiagram, ScenarioReport, type FinishedScenario } from "./scenario-report.js";
+import type { ScenarioView } from "./scenario-view.js";
 import { markOf, since, type RuntimeMark } from "./session-snapshot.js";
-
-export type { RuntimeMark } from "./session-snapshot.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
 import { blockedHint, ensureWorkerDatabase, fetchAppSpec, noteStartupRows, rowsWrittenAtStartup, wireFallbacks } from "./startup.js";
 import { connectionVars } from "../database/connection.js";
-import { countRows, Db, observeDbChanges, noDatabase } from "../database/db.js";
-import { diagramPage, failureDiagram, sequenceDiagram } from "../reporting/diagram.js";
-import { appendSummary } from "../reporting/ci.js";
-import { buildActivity, buildEvents, clip, recordMail, writeRecord, type ReportStep, type ScenarioRecord } from "../reporting/report.js";
+import { countRows, Db, noDatabase } from "../database/db.js";
 import { engineFor } from "../database/drivers/index.js";
 import { HttpClient, type HttpResponse } from "../protocols/http.js";
 import { Interceptor } from "../network/intercept.js";
@@ -33,6 +28,8 @@ import { Stub } from "../stubs/stub.js";
 import { ProtoSchema } from "../protocols/grpc.js";
 import { GrpcClient } from "../protocols/grpc-client.js";
 import { buildTrace, mask, redactTrace, type MaskOptions, type Trace } from "../reporting/trace.js";
+
+export type { RuntimeMark } from "./session-snapshot.js";
 
 export interface ScenarioContext {
   http: HttpClient;
@@ -75,7 +72,7 @@ export class Runtime implements ScenarioView {
   #grpc?: GrpcClient;
   readonly redactor: Redactor;
   #checks: StubChecks;
-  #report?: { t0: number; steps: ReportStep[]; active: boolean };
+  #report: ScenarioReport;
   #extensions = new Map<symbol, RuntimeExtension>();
 
   private constructor(
@@ -97,6 +94,7 @@ export class Runtime implements ScenarioView {
   ) {
     this.redactor = Redactor.from(opts.redact);
     this.#checks = new StubChecks(stubs, specs, recorders);
+    this.#report = new ScenarioReport(this, opts.root);
     setActiveRedactor(this.redactor);
     this.#http = this.#client();
     if (specs.grpcApp) {
@@ -521,92 +519,26 @@ export class Runtime implements ScenarioView {
   }
 
   /** The current scenario as a Mermaid sequence diagram. */
-  async diagram() {
-    const changes = this.opts.db.none ? undefined : await this.db.changesSinceStart().catch(() => undefined);
-    return sequenceDiagram(this.http.requests, this.stubs.values(), changes, this.mailbox, this.#grpc?.calls, (s) => this.redactor.text(s));
+  diagram() {
+    return diagramOf(this);
   }
 
-  /**
-   * After a scenario: its diagram goes to the `SLICETEST_DIAGRAMS` directory (one Markdown page
-   * per test file) and, when it failed on GitHub Actions, to the job summary.
-   */
-  async reportDiagram(file: string, scenario: string, failed: boolean, env = process.env) {
-    const dir = env.SLICETEST_DIAGRAMS;
-    const summary = failed && env.GITHUB_STEP_SUMMARY;
-    if (!dir && !summary) return;
-    let diagram: string;
-    try {
-      diagram = await this.diagram();
-    } catch {
-      return;
-    }
-    const rel = path.relative(this.opts.root, file).replace(/\\/g, "/");
-    if (summary) await appendSummary(failureDiagram(rel, scenario, diagram), env);
-    if (dir) {
-      const out = path.resolve(this.opts.root, dir, `${rel.replace(/^(\.\.\/)+/, "")}.md`);
-      await mkdir(path.dirname(out), { recursive: true });
-      await writeFile(out, diagramPage(out, rel, scenario, diagram, failed)).catch(() => {});
-    }
+  /** After a scenario: its diagram goes to the `SLICETEST_DIAGRAMS` directory and, when it failed on GitHub Actions, to the job summary. */
+  reportDiagram(file: string, scenario: string, failed: boolean, env = process.env) {
+    return reportDiagram(this, this.opts.root, file, scenario, failed, env);
   }
 
   beginReport(t0: number) {
-    this.#report = process.env.SLICETEST_REPORT ? { t0, steps: [], active: false } : undefined;
+    this.#report.begin(t0);
   }
 
-  async reportStep<T>(label: () => string, line: number | undefined, run: () => Promise<T>): Promise<T> {
-    const report = this.#report;
-    if (!report || report.active || report.steps.length >= 250) return run();
-    report.active = true;
-    const at = Math.max(0, Math.round(performance.now() - report.t0));
-    const contract = this.#contract.length;
-    const step: ReportStep = { title: clip(this.redactor.text(label()), 500), at, end: at, ...(line === undefined ? {} : { line }) };
-    report.steps.push(step);
-    const changes = this.opts.db.none ? undefined : await observeDbChanges(this.db).catch(() => undefined);
-    try {
-      return await run();
-    } catch (error) {
-      step.error = clip(this.redactor.text(error instanceof Error ? error.message : String(error)), 5_000);
-      throw error;
-    } finally {
-      await changes?.().then((db) => { step.db = this.redactor.changes(db); }).catch(() => {});
-      const problems = this.#contract.slice(contract, contract + 20);
-      if (problems.length) step.contract = problems.map((problem) => clip(this.redactor.text(problem), 2_000));
-      step.end = Math.round(performance.now() - report.t0);
-      report.active = false;
-    }
+  reportStep<T>(label: () => string, line: number | undefined, run: () => Promise<T>): Promise<T> {
+    return this.#report.step(label, line, run);
   }
 
-  /**
-   * After a scenario: its record goes to the `SLICETEST_REPORT` directory, for the HTML report. `t0` is
-   * `performance.now()` when the scenario began; `error` is the failure's message.
-   */
-  async reportScenario(scenario: { file: string; name: string; id: string; tags?: readonly string[]; failed: boolean; startedAt: Date; t0: number; error?: string }, env = process.env) {
-    const dir = env.SLICETEST_REPORT;
-    if (!dir) return;
-    try {
-      const changes = this.opts.db.none ? {} : await this.db.changesSinceStart().catch(() => ({}));
-      const sources = { history: this.http.requests, stubs: this.stubs.values(), grpc: this.#grpc?.calls };
-      const logs = this.app.scenarioLogs();
-      const record: ScenarioRecord = {
-        file: path.relative(this.opts.root, scenario.file).replace(/\\/g, "/"),
-        id: scenario.id,
-        name: this.redactor.text(scenario.name),
-        tags: scenario.tags?.map((tag) => this.redactor.text(tag)),
-        status: scenario.failed ? "failed" : "passed",
-        durationMs: Math.round(performance.now() - scenario.t0),
-        startedAt: scenario.startedAt.toISOString(),
-        events: buildEvents(sources, this.redactor, scenario.t0),
-        activity: buildActivity(this.processes, this.mailbox, this.queryLog?.queries() ?? [], this.redactor, scenario.t0),
-        steps: this.#report?.steps ?? [],
-        db: this.redactor.changes(changes),
-        mail: recordMail(this.mailbox, this.redactor),
-        ...(scenario.failed ? { error: this.redactor.text(scenario.error ?? "the scenario failed"), diagnostics: clip(await this.diagnostics(), 60_000) } : {}),
-        ...(logs ? { appOutput: clip(this.redactor.text(logs), 40_000) } : {}),
-      };
-      await writeRecord(path.resolve(this.opts.root, dir), record);
-    } catch {
-      // A report that can't be written must not fail the scenario it describes.
-    }
+  /** After a scenario: its record goes to the `SLICETEST_REPORT` directory, for the HTML report. */
+  reportScenario(scenario: FinishedScenario, env = process.env) {
+    return this.#report.scenario(scenario, env);
   }
 
   /** What happened during the current scenario, printed when it fails. */
