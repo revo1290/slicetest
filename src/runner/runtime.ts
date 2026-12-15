@@ -9,6 +9,9 @@ import { lookupHost } from "../network/host-routing.js";
 import { callHook, pollIdle, probeIdle } from "./hooks.js";
 import { diagnostics } from "./diagnostics.js";
 import { passedLine, type ScenarioView } from "./scenario-view.js";
+import { markOf, since, type RuntimeMark } from "./session-snapshot.js";
+
+export type { RuntimeMark } from "./session-snapshot.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
 import { blockedHint, ensureWorkerDatabase, fetchAppSpec, noteStartupRows, rowsWrittenAtStartup, wireFallbacks } from "./startup.js";
 import { connectionVars } from "../database/connection.js";
@@ -26,7 +29,6 @@ import { OpenApiSpec } from "../protocols/openapi.js";
 import { QueryLog } from "../database/query-log.js";
 import { Redactor, setActiveRedactor } from "../reporting/redact.js";
 import { Recorder } from "../stubs/recording.js";
-import type { RequestReport } from "../reporting/session-report.js";
 import { Stub } from "../stubs/stub.js";
 import { ProtoSchema } from "../protocols/grpc.js";
 import { GrpcClient } from "../protocols/grpc-client.js";
@@ -54,19 +56,6 @@ export interface ScenarioContext {
   auth: Issuer;
   /** Calls the app's gRPC methods: `await grpc.call("orders.v1.Orders/PlaceOrder", { ... })`. Needs `grpc` in the config. */
   grpc: GrpcClient;
-}
-
-/** Where the scenario's records stood at one moment, for `since()`. */
-export interface RuntimeMark {
-  calls: Map<string, number>;
-  grpc: number;
-  errors: Map<string, number>;
-  contract: number;
-  logs: Map<App, number>;
-  queries?: number;
-  mail: number;
-  passed: Set<string>;
-  blocked: Set<string>;
 }
 
 /** A part another entry point adds to the runtime (`slicetest/browser`'s browser), kept out of the Runtime's types. */
@@ -650,74 +639,12 @@ export class Runtime implements ScenarioView {
 
   /** For `slicetest session`: a point to report from with `since()`. */
   mark(): RuntimeMark {
-    return {
-      calls: new Map([...this.stubs].map(([n, s]) => [n, s.calls().length])),
-      grpc: this.#grpc?.calls.length ?? 0,
-      errors: new Map([...this.stubs].map(([n, s]) => [n, s.handlerErrors().length])),
-      contract: this.#contract.length,
-      logs: new Map(this.processes.map((p) => [p, p.mark()])),
-      queries: this.queryLog?.mark(),
-      mail: this.mailbox?.messages().length ?? 0,
-      passed: new Set(this.interceptor?.passedThrough),
-      blocked: new Set(this.interceptor?.blocked),
-    };
+    return markOf(this);
   }
 
   /** What happened since `mark`: the parts of `diagnostics()`, for one session request. */
-  since(mark: RuntimeMark): Omit<RequestReport, "request" | "response" | "error" | "notes" | "changes" | "busy"> {
-    const stubCalls: RequestReport["stubCalls"] = [];
-    const contract = this.#contract.slice(mark.contract).map((c) => `app: ${c}`);
-    for (const [name, stub] of this.stubs) {
-      const spec = this.specs.stubs.get(name);
-      for (const c of stub.calls().slice(mark.calls.get(name) ?? 0)) {
-        const sent = this.redactor.body(c.body);
-        const body = sent ? (sent.length > 300 ? `${sent.slice(0, 300)}…` : sent) : undefined;
-        if (c.grpc) {
-          stubCalls.push({
-            stub: name,
-            method: "gRPC",
-            path: c.grpc.method,
-            matched: c.matched,
-            ...(c.grpc.status ? { grpcStatus: c.grpc.status } : {}),
-            ...(c.grpc.statusMessage ? { grpcMessage: c.grpc.statusMessage } : {}),
-            ...(c.fallback ? { fallback: true } : {}),
-            ...(c.fault ? { fault: c.fault } : {}),
-            ...(!c.matched && stub.explain(c) ? { explain: stub.explain(c) } : {}),
-            ...(body ? { body } : {}),
-          });
-          contract.push(...this.#checks.grpcProblems(name, c));
-          continue;
-        }
-        stubCalls.push({
-          stub: name,
-          method: c.method,
-          path: c.path,
-          ...(c.query.size ? { query: String(c.query) } : {}),
-          // An unmatched call is answered 501 without being recorded as a response.
-          ...(c.response ? { status: c.response.status } : !c.matched ? { status: 501 } : {}),
-          matched: c.matched,
-          ...(c.fallback ? { fallback: true } : {}),
-          ...(c.fault ? { fault: c.fault } : {}),
-          ...(!c.matched && stub.explain(c) ? { explain: stub.explain(c) } : {}),
-          ...(body ? { body } : {}),
-        });
-        if (spec) contract.push(...this.#checks.callProblems(name, spec, c));
-      }
-    }
-    const queries = this.queryLog?.queries(mark.queries);
-    const logsOf = (p: App) => (mark.logs.has(p) ? p.logs(mark.logs.get(p)) : p.logs());
-    return {
-      stubCalls,
-      stubErrors: this.#checks.handlerErrors({ since: mark.errors }),
-      contract: [...new Set(contract)],
-      ...(this.#checks.contractLabel() !== "OpenAPI mismatches" ? { contractLabel: this.#checks.contractLabel() } : {}),
-      ...(queries ? { sql: { count: queries.length, shapes: queries.shapes().slice(0, 10) } } : {}),
-      mail: (this.mailbox?.messages() ?? []).slice(mark.mail).map((m) => ({ from: m.from, to: m.to, subject: m.subject })),
-      unstubbedHosts: [...(this.interceptor?.passedThrough ?? [])].filter((h) => !mark.passed.has(h)).map((h) => passedLine(this, h)),
-      blockedHosts: [...(this.interceptor?.blocked ?? [])].filter((h) => !mark.blocked.has(h)),
-      exits: this.processes.flatMap((p) => (p.exited ? [`${p.label} exited (code ${p.exited.code}, signal ${p.exited.signal}); it is restarted before the next request`] : [])),
-      output: { app: logsOf(this.app), services: Object.fromEntries([...this.services].map(([n, s]) => [n, logsOf(s)])) },
-    };
+  since(mark: RuntimeMark) {
+    return since(this, mark);
   }
 
   /**
