@@ -5,18 +5,19 @@ import { App, freePort, interpolate, usesApp } from "../environment/app.js";
 import { Issuer } from "../stubs/auth.js";
 import { seedFiles, type ResolvedOptions, type ResolvedProcess } from "../config/config.js";
 import { Dependency } from "../environment/containers.js";
-import { lookupHost, summarizeHosts } from "../network/host-routing.js";
-import { collapseRepeats, formatGrpcCall, formatStubCall } from "../reporting/call-format.js";
+import { lookupHost } from "../network/host-routing.js";
 import { callHook, pollIdle, probeIdle } from "./hooks.js";
+import { diagnostics } from "./diagnostics.js";
+import { passedLine, type ScenarioView } from "./scenario-view.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
 import { blockedHint, ensureWorkerDatabase, fetchAppSpec, noteStartupRows, rowsWrittenAtStartup, wireFallbacks } from "./startup.js";
 import { connectionVars } from "../database/connection.js";
-import { countRows, Db, observeDbChanges, formatChanges, noDatabase } from "../database/db.js";
+import { countRows, Db, observeDbChanges, noDatabase } from "../database/db.js";
 import { diagramPage, failureDiagram, sequenceDiagram } from "../reporting/diagram.js";
 import { appendSummary } from "../reporting/ci.js";
 import { buildActivity, buildEvents, clip, recordMail, writeRecord, type ReportStep, type ScenarioRecord } from "../reporting/report.js";
 import { engineFor } from "../database/drivers/index.js";
-import { formatHistory, HttpClient, type HttpResponse } from "../protocols/http.js";
+import { HttpClient, type HttpResponse } from "../protocols/http.js";
 import { Interceptor } from "../network/intercept.js";
 import { machineNetwork, needsNetwork } from "../network/network.js";
 import { Mailbox } from "../stubs/mail.js";
@@ -78,7 +79,7 @@ export interface RuntimeExtension {
 }
 
 /** Everything one test file needs: its own database, stub servers and app process. */
-export class Runtime {
+export class Runtime implements ScenarioView {
   #http: HttpClient;
   /** Responses from the app that don't match its OpenAPI spec, this scenario. */
   #contract: string[] = [];
@@ -101,7 +102,7 @@ export class Runtime {
     readonly stubs: Map<string, Stub>,
     private readonly opts: ResolvedOptions,
     private readonly vars: Record<string, string>,
-    private readonly specs: Specs,
+    readonly specs: Specs,
     private readonly coverageDir?: string,
     private readonly recorders = new Map<string, Recorder>(),
     private readonly recordDir?: string,
@@ -160,6 +161,26 @@ export class Runtime {
 
   get http() {
     return this.#http;
+  }
+
+  get checks() {
+    return this.#checks;
+  }
+
+  get grpc() {
+    return this.#grpc;
+  }
+
+  get contract(): readonly string[] {
+    return this.#contract;
+  }
+
+  get hasDatabase() {
+    return !this.opts.db.none;
+  }
+
+  extensionDiagnostics() {
+    return [...this.#extensions.values()].flatMap((ext) => ext.diagnostics?.() || []);
   }
 
   /** The resolved config this runtime was started with. */
@@ -365,7 +386,7 @@ export class Runtime {
   }
 
   /** The app and every service, for checks that apply to all of them. */
-  #processes() {
+  get processes() {
     return [this.app, ...this.services.values()];
   }
 
@@ -468,7 +489,7 @@ export class Runtime {
     }
     await this.#startServices(services.filter(([name]) => this.#afterApp(name)));
     this.#grpc?.reset();
-    for (const p of this.#processes()) p.beginScenario();
+    for (const p of this.processes) p.beginScenario();
     // Not before the start: a cache filled at boot would hold the pre-reset rows.
     for (const { name, proc, options } of this.#hooked("reset")) {
       await callHook(proc, options.reset!, `${name}.reset`);
@@ -505,7 +526,7 @@ export class Runtime {
 
   /** Failures that the scenario body can't see on its own. */
   async #after(deadline?: number) {
-    await Promise.all(this.#processes().map((p) => p.settle()));
+    await Promise.all(this.processes.map((p) => p.settle()));
     this.#assertAlive();
     await this.#waitIdle(deadline);
     if (this.interceptor?.blocked.size) throw new Error(blockedHint([...this.interceptor.blocked]));
@@ -515,7 +536,7 @@ export class Runtime {
     if (unmatched.length > 0) {
       throw new Error(`slicetest: the app called stubbed services with no matching route:\n${unmatched.join("\n")}`);
     }
-    const contract = this.#contractViolations();
+    const contract = this.contractViolations();
     if (contract.length > 0) {
       throw new Error(`slicetest: traffic doesn't match ${this.#checks.contractNames()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
     }
@@ -529,7 +550,7 @@ export class Runtime {
   }
 
   /** The app's responses against its spec, and the stubs' traffic against theirs. */
-  #contractViolations() {
+  contractViolations() {
     return [...new Set([...this.#contract.map((c) => `app: ${c}`), ...this.#checks.stubContract()])];
   }
 
@@ -609,7 +630,7 @@ export class Runtime {
         durationMs: Math.round(performance.now() - scenario.t0),
         startedAt: scenario.startedAt.toISOString(),
         events: buildEvents(sources, this.redactor, scenario.t0),
-        activity: buildActivity(this.#processes(), this.mailbox, this.queryLog?.queries() ?? [], this.redactor, scenario.t0),
+        activity: buildActivity(this.processes, this.mailbox, this.queryLog?.queries() ?? [], this.redactor, scenario.t0),
         steps: this.#report?.steps ?? [],
         db: this.redactor.changes(changes),
         mail: recordMail(this.mailbox, this.redactor),
@@ -623,69 +644,8 @@ export class Runtime {
   }
 
   /** What happened during the current scenario, printed when it fails. */
-  async diagnostics() {
-    const sections: string[] = [];
-    // A request the app never answered: it may be on its way out (a Spring runner that failed after the port
-    // opened). Wait for its exit, and show what it printed before the scenario, where the cause usually is.
-    const unanswered = this.http.history.some((r) => !r.status);
-    if (unanswered) await Promise.all(this.#processes().map((p) => p.settle()));
-    for (const p of this.#processes()) {
-      const exit = p.exited;
-      if (exit) sections.push(`the ${p.label} exited (code ${exit.code}, signal ${exit.signal}); it will be restarted for the next scenario`);
-    }
-    const thrown = this.#checks.handlerErrors({ location: true });
-    if (thrown.length > 0) sections.push(`stub replies that threw:\n${thrown.join("\n")}`);
-    const unmatched = this.#checks.unmatched();
-    if (unmatched.length > 0) sections.push(`stub calls with no matching route:\n${unmatched.join("\n")}`);
-    const unused = this.#checks.unusedRoutes();
-    if (unused.length > 0) sections.push(`stub routes the app never called:\n${unused.join("\n")}`);
-    const chaos = [...this.stubs.values()].map((s) => s.describeChaos()).filter((c) => c !== undefined);
-    if (chaos.length > 0) sections.push(chaos.join("\n"));
-    const contract = this.#contractViolations();
-    if (contract.length > 0) sections.push(`${this.#checks.contractLabel()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
-    const history = this.http.history.map((r) => ({ ...r, url: this.redactor.url(r.url), text: this.redactor.body(r.text) }));
-    if (history.length > 0) sections.push(`requests to the app:\n${formatHistory(history)}`);
-    for (const ext of this.#extensions.values()) {
-      const section = ext.diagnostics?.();
-      if (section) sections.push(section);
-    }
-    if (this.#grpc?.calls.length) sections.push(`gRPC calls to the app:\n${this.#grpc.calls.map((c) => formatGrpcCall(this.redactor.value({ ...c }))).join("\n")}`);
-    const stubCalls = [...this.stubs.values()].flatMap((s) => s.calls().map((c) => `  ${s.name}: ${formatStubCall({ ...c, body: this.redactor.body(c.body) })}`));
-    if (stubCalls.length > 0) sections.push(`stub calls during this scenario:\n${collapseRepeats(stubCalls).join("\n")}`);
-    if (!this.opts.db.none) try {
-      const changes = formatChanges(this.redactor.changes(await this.db.changesSinceStart()));
-      sections.push(changes ? `database changes during this scenario:\n${changes}` : "database changes during this scenario: (none)");
-    } catch (e) {
-      sections.push(`database changes during this scenario: unavailable (${(e as Error).message})`);
-    }
-    if (this.mailbox) sections.push(this.mailbox.describe());
-    if (this.interceptor?.blocked.size) {
-      sections.push(`calls refused by \`offline\` (no stub answers these hosts; add them to a stub's \`hosts\`):\n${summarizeHosts(this.interceptor.blocked).map((h) => `  ${h}`).join("\n")}`);
-    }
-    if (this.interceptor?.passedThrough.size) {
-      sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${summarizeHosts([...this.interceptor.passedThrough].map((h) => this.#passedLine(h))).map((h) => `  ${h}`).join("\n")}`);
-    }
-    if (this.queryLog) {
-      const q = this.queryLog.queries();
-      const top = q.shapes().slice(0, 5).map((s) => `  ${s.count > 1 ? `×${s.count} ` : ""}${s.sql.length > 160 ? `${s.sql.slice(0, 157)}...` : s.sql}`);
-      sections.push(q.length ? `SQL the app ran during this scenario (${q.length} statements, most frequent first):\n${top.join("\n")}` : "SQL the app ran during this scenario: (none)");
-    }
-    const logs = this.app.scenarioLogs();
-    const earlier = unanswered ? linesBefore(this.app.logs(), logs, 40) : "";
-    if (earlier) sections.push(`app output before this scenario (a request got no answer; the last lines it printed earlier):\n${earlier}`);
-    sections.push(logs ? `app output during this scenario:\n${logs}` : "app output during this scenario: (none)");
-    for (const [name, service] of this.services) {
-      const out = service.scenarioLogs();
-      sections.push(out ? `service ${name} output during this scenario:\n${out}` : `service ${name} output during this scenario: (none)`);
-    }
-    // Last, over everything: what the app printed, SQL, mail and the mismatches name values as text.
-    return this.redactor.text(sections.join("\n\n"));
-  }
-
-  /** A host the app reached for real, and why it couldn't be reached if it couldn't. */
-  #passedLine(host: string) {
-    const failure = this.interceptor?.failures.get(host);
-    return failure ? `${host} (not reached: ${failure})` : host;
+  diagnostics() {
+    return diagnostics(this);
   }
 
   /** For `slicetest session`: a point to report from with `since()`. */
@@ -695,7 +655,7 @@ export class Runtime {
       grpc: this.#grpc?.calls.length ?? 0,
       errors: new Map([...this.stubs].map(([n, s]) => [n, s.handlerErrors().length])),
       contract: this.#contract.length,
-      logs: new Map(this.#processes().map((p) => [p, p.mark()])),
+      logs: new Map(this.processes.map((p) => [p, p.mark()])),
       queries: this.queryLog?.mark(),
       mail: this.mailbox?.messages().length ?? 0,
       passed: new Set(this.interceptor?.passedThrough),
@@ -753,9 +713,9 @@ export class Runtime {
       ...(this.#checks.contractLabel() !== "OpenAPI mismatches" ? { contractLabel: this.#checks.contractLabel() } : {}),
       ...(queries ? { sql: { count: queries.length, shapes: queries.shapes().slice(0, 10) } } : {}),
       mail: (this.mailbox?.messages() ?? []).slice(mark.mail).map((m) => ({ from: m.from, to: m.to, subject: m.subject })),
-      unstubbedHosts: [...(this.interceptor?.passedThrough ?? [])].filter((h) => !mark.passed.has(h)).map((h) => this.#passedLine(h)),
+      unstubbedHosts: [...(this.interceptor?.passedThrough ?? [])].filter((h) => !mark.passed.has(h)).map((h) => passedLine(this, h)),
       blockedHosts: [...(this.interceptor?.blocked ?? [])].filter((h) => !mark.blocked.has(h)),
-      exits: this.#processes().flatMap((p) => (p.exited ? [`${p.label} exited (code ${p.exited.code}, signal ${p.exited.signal}); it is restarted before the next request`] : [])),
+      exits: this.processes.flatMap((p) => (p.exited ? [`${p.label} exited (code ${p.exited.code}, signal ${p.exited.signal}); it is restarted before the next request`] : [])),
       output: { app: logsOf(this.app), services: Object.fromEntries([...this.services].map(([n, s]) => [n, logsOf(s)])) },
     };
   }
@@ -765,7 +725,7 @@ export class Runtime {
    * Returns why they may not have (`idle` didn't answer in time), or undefined.
    */
   async settle(ms: number) {
-    await Promise.all(this.#processes().map((p) => p.settle()));
+    await Promise.all(this.processes.map((p) => p.settle()));
     try {
       await this.#waitIdle(Date.now() + ms);
     } catch (e) {
@@ -836,7 +796,7 @@ export class Runtime {
   }
 
   #assertAlive() {
-    for (const p of this.#processes()) {
+    for (const p of this.processes) {
       const exit = p.exited;
       if (exit) throw new Error(`slicetest: ${p.label} process exited (code ${exit.code}, signal ${exit.signal})\n${p.logs()}`);
     }
@@ -855,10 +815,4 @@ async function writeShard(dir: string, data: unknown, prefix = "") {
 /** `{{app.url}}` and `{{app.port}}`, for services started after the app and for `browser.url`. */
 function appVars(app: App) {
   return { "app.url": app.url, "app.port": String(app.port) };
-}
-
-/** The last `n` lines of `all` (the app's recent output) that come before `scenario`, its last lines. */
-function linesBefore(all: string, scenario: string, n: number) {
-  const before = scenario ? all.slice(0, Math.max(0, all.length - scenario.length - 1)) : all;
-  return before ? before.split("\n").slice(-n).join("\n") : "";
 }
