@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { App, freePort, interpolate, usesApp } from "../environment/app.js";
@@ -7,6 +6,7 @@ import { seedFiles, type ResolvedOptions, type ResolvedProcess } from "../config
 import { Dependency } from "../environment/containers.js";
 import { lookupHost } from "../network/host-routing.js";
 import { callHook, pollIdle, probeIdle } from "./hooks.js";
+import { CoverageShards } from "./coverage-shards.js";
 import { diagnostics } from "./diagnostics.js";
 import { passedLine, type ScenarioView } from "./scenario-view.js";
 import { markOf, since, type RuntimeMark } from "./session-snapshot.js";
@@ -72,12 +72,6 @@ export class Runtime implements ScenarioView {
   #http: HttpClient;
   /** Responses from the app that don't match its OpenAPI spec, this scenario. */
   #contract: string[] = [];
-  /** Documented responses seen in this file, for the run's coverage report. */
-  #covered = new Set<string>();
-  /** Operations of stubbed providers (with an `openapi` spec or a `.proto`) the app called, per stub, for the usage report. */
-  #used = new Map<string, Set<string>>();
-  /** `method status` of the app's gRPC methods the scenarios called, for the run's coverage report. */
-  #grpcCovered = new Set<string>();
   #grpc?: GrpcClient;
   readonly redactor: Redactor;
   #checks: StubChecks;
@@ -92,9 +86,8 @@ export class Runtime implements ScenarioView {
     private readonly opts: ResolvedOptions,
     private readonly vars: Record<string, string>,
     readonly specs: Specs,
-    private readonly coverageDir?: string,
+    readonly coverage: CoverageShards,
     private readonly recorders = new Map<string, Recorder>(),
-    private readonly recordDir?: string,
     readonly containers = new Map<string, Dependency>(),
     readonly mailbox?: Mailbox,
     readonly issuer?: Issuer,
@@ -113,7 +106,7 @@ export class Runtime implements ScenarioView {
         this.#grpc.call = (method, ...args) => this.reportStep(() => `gRPC ${method}`, undefined, () => call(method, ...args));
       }
       this.#grpc.onResponse((res) => {
-        this.#grpcCovered.add(`${res.method} ${res.status}`);
+        this.coverage.grpcCovered.add(`${res.method} ${res.status}`);
         for (const p of res.problems) this.#contract.push(`gRPC ${res.method}: ${p}`);
       });
     }
@@ -138,7 +131,7 @@ export class Runtime implements ScenarioView {
         try {
           const path = res.url.split("?")[0]!;
           const key = spec.responseKey(res.method, path, res.status);
-          if (key) this.#covered.add(key);
+          if (key) this.coverage.covered.add(key);
           this.#contract.push(...spec.checkResponse(res.method, path, message(res)));
         } catch (e) {
           this.#contract.push(`${res.method} ${res.url}: couldn't check against ${spec.file}: ${(e as Error).message}`);
@@ -287,10 +280,9 @@ export class Runtime implements ScenarioView {
         notice = await noteStartupRows(rows, shared.startupDir);
       }
       if (opts.openapi.fromApp) specs.app = await fetchAppSpec(app.url, opts.openapi.fromApp, shared.coverageDir);
-      const runtime = new Runtime(app, services, db, stubs, opts, vars, specs, shared.coverageDir, recorders, shared.recordDir, containers, mailbox, issuer, queryLog, interceptor, neon);
-      runtime.#usageDir = shared.usageDir;
+      const coverage = new CoverageShards({ coverage: shared.coverageDir, usage: shared.usageDir, grpcCoverage: shared.grpcCoverageDir, record: shared.recordDir });
+      const runtime = new Runtime(app, services, db, stubs, opts, vars, specs, coverage, recorders, containers, mailbox, issuer, queryLog, interceptor, neon);
       if (notice) runtime.notices.push(notice);
-      runtime.grpcCoverageDir = shared.grpcCoverageDir;
       return runtime;
     } catch (e) {
       for (const proc of processes.reverse()) await proc.stop();
@@ -412,27 +404,12 @@ export class Runtime implements ScenarioView {
     if (failed.length > 0) throw new Error(failed.join("\n"));
   }
 
-  #usageDir?: string;
   /** Said while starting; `session start` repeats it, as its app's output goes to a log. */
   readonly notices: string[] = [];
-  grpcCoverageDir?: string;
 
   /** Note which provider operations the stubs were called for, before their calls are cleared. */
   #collectUsage() {
-    for (const [name, stub] of this.stubs) {
-      if (!stub.proto) continue;
-      const used = this.#used.get(name) ?? new Set<string>();
-      for (const call of stub.calls()) if (call.grpc && stub.proto.method(call.grpc.method)) used.add(call.grpc.method);
-      if (used.size) this.#used.set(name, used);
-    }
-    for (const [name, spec] of this.specs.stubs) {
-      const used = this.#used.get(name) ?? new Set<string>();
-      for (const call of this.stubs.get(name)!.calls()) {
-        const op = spec.operationOf(call.method, call.path);
-        if (op) used.add(op.key);
-      }
-      if (used.size) this.#used.set(name, used);
-    }
+    this.coverage.collectUsage(this.stubs, this.specs.stubs);
   }
 
   beforeScenario() {
@@ -684,22 +661,7 @@ export class Runtime implements ScenarioView {
   /** Hand the coverage and recordings gathered so far to the run (merged when it ends). */
   async flush() {
     this.#collectUsage();
-    if (this.#usageDir && this.#used.size > 0) {
-      await writeShard(this.#usageDir, Object.fromEntries([...this.#used].map(([k, v]) => [k, [...v]])));
-      this.#used.clear();
-    }
-    if (this.grpcCoverageDir && this.#grpcCovered.size > 0) {
-      await writeShard(this.grpcCoverageDir, [...this.#grpcCovered]);
-      this.#grpcCovered.clear();
-    }
-    if (this.coverageDir && this.#covered.size > 0) {
-      await writeShard(this.coverageDir, [...this.#covered]);
-      this.#covered.clear();
-    }
-    for (const [name, recorder] of this.recorders) {
-      const added = recorder.added().splice(0);
-      if (this.recordDir && added.length > 0) await writeShard(this.recordDir, added, `${name}.`);
-    }
+    await this.coverage.flush(this.recorders);
   }
 
   async stop() {
@@ -732,11 +694,6 @@ export class Runtime implements ScenarioView {
 
 function message(res: HttpResponse) {
   return { status: res.status, contentType: res.headers.get("content-type") ?? undefined, body: res.json ?? res.text, headers: Object.fromEntries(res.headers) };
-}
-
-/** One file per worker and flush in `dir`, which the run merges when it ends. */
-async function writeShard(dir: string, data: unknown, prefix = "") {
-  await writeFile(path.join(dir, `${prefix}${process.pid}-${randomUUID()}.json`), JSON.stringify(data)).catch(() => {});
 }
 
 /** `{{app.url}}` and `{{app.port}}`, for services started after the app and for `browser.url`. */
