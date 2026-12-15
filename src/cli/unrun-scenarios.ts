@@ -35,7 +35,7 @@ export async function unrunScenarios(root: string) {
 export async function includeFor(root: string, found: readonly string[]) {
   const all = (await testFiles(root)).map((file) => relative(root, file));
   const kind = (file: string) => `${path.posix.dirname(file)}/*${TEST_FILE.exec(file)![0]}`;
-  const literal = (file: string) => file.replace(/[[\]{}()*?!]/g, "\\$&");
+  const literal = (file: string) => file.replace(/[\\[\]{}()*?!]/g, "\\$&");
   const entries = found.map((file) => {
     const same = all.filter((other) => kind(other) === kind(file));
     // A folder of scenarios only is one pattern, so the next file added there runs too.

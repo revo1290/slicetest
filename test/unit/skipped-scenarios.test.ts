@@ -51,3 +51,8 @@ test("a test file that can't be read doesn't stop the run", async () => {
   await symlink(path.join(root, "gone"), path.join(root, "scenarios", "broken.test.ts"), "junction");
   expect(await unrunScenarios(root)).toEqual(["scenarios/page.test.ts"]);
 });
+
+test("a backslash in a name is escaped too", async () => {
+  const root = await project({});
+  expect(await includeFor(root, [String.raw`a\b/page.test.ts`])).toEqual([String.raw`a\\b/page.test.ts`]);
+});
