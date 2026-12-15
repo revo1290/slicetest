@@ -23,3 +23,10 @@ test("a few hosts, and hosts that only share a public suffix, are listed one by 
   const suffix = ["a.co.jp", "b.co.jp", "c.co.jp", "d.co.jp"];
   expect(summarizeHosts(suffix)).toEqual(suffix);
 });
+
+test("addresses and hosts with a reason are listed as they are", () => {
+  const addresses = ["1.0.0.1", "2.0.0.1", "3.0.0.1", "4.0.0.1"];
+  expect(summarizeHosts(addresses)).toEqual(addresses);
+  const failed = ["a", "b", "c", "d"].map((t) => `${t}.example.com (not reached: can't connect to ${t}.example.com:443)`);
+  expect(summarizeHosts(failed)).toEqual(failed);
+});

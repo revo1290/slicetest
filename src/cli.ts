@@ -173,11 +173,12 @@ async function runScenarios(configPath: string, values: ReturnType<typeof parseC
   const { loadVitest } = await import("./cli/vitest-support.js");
   const vitestNode = await loadVitest();
   if (include === undefined) {
-    const { unrunScenarios } = await import("./cli/unrun-scenarios.js");
+    const { includeFor, unrunScenarios } = await import("./cli/unrun-scenarios.js");
     const unrun = await unrunScenarios(path.dirname(configPath));
     if (unrun.length) {
+      const add = ["**/*.scenario.{yaml,yml}", ...(await includeFor(path.dirname(configPath), unrun))].map((glob) => JSON.stringify(glob)).join(", ");
       const shown = `${unrun.slice(0, 3).join(", ")}${unrun.length > 3 ? ` and ${unrun.length - 3} more` : ""}`;
-      process.stderr.write(`slicetest: not run: ${shown}. npx slicetest runs *.scenario.yaml unless the config says otherwise; to run these too, add to ${path.basename(configPath)}:\n  include: ["**/*.scenario.{yaml,yml}", "**/*.test.{ts,mts,js,mjs}"]\n`);
+      process.stderr.write(`slicetest: not run: ${shown}. npx slicetest runs *.scenario.yaml unless the config says otherwise; to run these too, add to ${path.basename(configPath)}:\n  include: [${add}]\n`);
     }
   }
   const { slicetestPlugin, YAML_SCENARIOS } = await import("./runner/vitest-plugin.js");

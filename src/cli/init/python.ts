@@ -88,7 +88,9 @@ export async function pythonAppModule(root: string, framework: "FastAPI" | "Flas
     const i = ["main", "app", "wsgi", "server", "api", "__init__"].indexOf(path.basename(file, ".py"));
     return (i < 0 ? 9 : i) + file.split("/").length * 10;
   };
-  for (const file of files.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))) {
+  // `my-service/app.py` can't be named to `flask --app` or `uvicorn`.
+  const importable = files.filter((file) => /^(\w+\/)?\w+\.py$/.test(file));
+  for (const file of importable.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))) {
     const text = await readFile(path.join(root, file), "utf8").catch(() => "");
     const variable = made.exec(text)?.[1] ?? (framework === "Flask" && /^def create_app\(/m.test(text) ? "create_app" : undefined);
     if (variable) return { file, module: file.replace(/(\/__init__)?\.py$/, "").replace(/\//g, "."), variable };

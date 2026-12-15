@@ -5,7 +5,7 @@ import { App, freePort, interpolate, usesApp } from "../environment/app.js";
 import { Issuer } from "../stubs/auth.js";
 import { seedFiles, type ResolvedOptions, type ResolvedProcess } from "../config/config.js";
 import { Dependency } from "../environment/containers.js";
-import { summarizeHosts } from "../network/host-routing.js";
+import { lookupHost, summarizeHosts } from "../network/host-routing.js";
 import { collapseRepeats, formatGrpcCall, formatStubCall } from "../reporting/call-format.js";
 import { callHook, pollIdle, probeIdle } from "./hooks.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
@@ -194,7 +194,7 @@ export class Runtime {
       for (const name of opts.stubs) stubs.set(name, await Stub.start(name, { proto: protos.get(name) }));
       const network = needsNetwork(opts) ? await machineNetwork(opts.root, opts.network) : undefined;
       for (const [name, r] of Object.entries(opts.recordings)) recorders.set(name, await Recorder.load(name, path.resolve(opts.root, r.file), r.upstream, r.record, network, Redactor.from(opts.redact)));
-      const clerk = opts.auth ? opts.intercept["api.clerk.com"] : undefined;
+      const clerk = opts.auth ? lookupHost(new Map(Object.entries(opts.intercept)), "api.clerk.com") : undefined;
       // The issuer starts further down; it is there by the time the app asks for its keys.
       wireFallbacks(stubs, recorders, opts.openapi.autoReply, specs.stubs, clerk ? { stub: clerk, keys: () => issuer!.jwks } : undefined);
       db = engine
@@ -663,7 +663,7 @@ export class Runtime {
       sections.push(`calls refused by \`offline\` (no stub answers these hosts; add them to a stub's \`hosts\`):\n${summarizeHosts(this.interceptor.blocked).map((h) => `  ${h}`).join("\n")}`);
     }
     if (this.interceptor?.passedThrough.size) {
-      sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${this.#passedSummary().map((h) => `  ${h}`).join("\n")}`);
+      sections.push(`outbound calls to hosts no stub intercepts (sent to the real host; add them to a stub's \`hosts\` to answer them):\n${summarizeHosts([...this.interceptor.passedThrough].map((h) => this.#passedLine(h))).map((h) => `  ${h}`).join("\n")}`);
     }
     if (this.queryLog) {
       const q = this.queryLog.queries();
@@ -680,13 +680,6 @@ export class Runtime {
     }
     // Last, over everything: what the app printed, SQL, mail and the mismatches name values as text.
     return this.redactor.text(sections.join("\n\n"));
-  }
-
-  /** The hosts the app reached for real; those it couldn't reach keep their own line, with the reason. */
-  #passedSummary() {
-    const failed = this.interceptor!.failures;
-    const passed = [...this.interceptor!.passedThrough];
-    return [...summarizeHosts(passed.filter((h) => !failed.has(h))), ...passed.filter((h) => failed.has(h)).map((h) => this.#passedLine(h))];
   }
 
   /** A host the app reached for real, and why it couldn't be reached if it couldn't. */

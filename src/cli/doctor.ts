@@ -272,7 +272,6 @@ export async function doctor(configPath: string | undefined, probes: Probes = ma
   return checks;
 }
 
-/** With `browser` in the config, the page of `slicetest/browser` needs Playwright and its browser. */
 async function checkVitest(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes) {
   try {
     const version = await probes.vitest();
@@ -284,6 +283,7 @@ async function checkVitest(add: (s: Check["status"], l: string, d?: string) => v
   }
 }
 
+/** With `browser` in the config, the page of `slicetest/browser` needs Playwright and its browser. */
 function checkBrowser(add: (s: Check["status"], l: string, d?: string) => void, probes: Probes, opts: ResolvedOptions, root: string) {
   const { name } = opts.browser;
   if (!probes.resolvePackage("playwright", root)) {

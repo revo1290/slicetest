@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { resolveOptions } from "../../src/config/config.js";
 import { detect, init } from "../../src/cli/init.js";
+import { pythonAppModule } from "../../src/cli/init/python.js";
 import { repoRoot } from "../support/paths.js";
 
 async function project(files: Record<string, string>) {
@@ -778,4 +779,9 @@ test("a Python project's stub is named after its PyPI package, not the npm one",
   const { notes } = await detect(await project({ "requirements.txt": "flask\ngoogle-genai\nanthropic\n" }));
   expect(notes).toContain("stubs.gemini: google-genai calls generativelanguage.googleapis.com; the stub answers there (register its routes in scenarios)");
   expect(notes).toContain("stubs.anthropic: anthropic calls api.anthropic.com; the stub answers there (register its routes in scenarios)");
+});
+
+test("a directory that isn't a Python name doesn't become a module to import", async () => {
+  const root = await project({ "my-service/app.py": "app = Flask(__name__)\n" });
+  expect(await pythonAppModule(root, "Flask")).toBeUndefined();
 });

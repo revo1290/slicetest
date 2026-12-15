@@ -8,7 +8,7 @@ export default defineConfig({
       app: { command: "node app.mjs", env: { PORT: "{{app.port}}", CLERK_API: "{{stub.clerk}}" }, ready: { log: "app ready" } },
       db: false,
       auth: true,
-      stubs: [{ name: "clerk", hosts: ["api.clerk.com"] }],
+      stubs: [{ name: "clerk", hosts: ["*.clerk.com"] }],
     }),
   ],
   test: { name: "clerk", include: ["*.scenario.yaml"] },

@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 /**
  * The entry of `map` for `host`: an exact name, else the closest `*.domain` pattern
  * (which covers every subdomain, at any depth, but not the domain itself).
@@ -19,7 +21,8 @@ const PUBLIC_SUFFIX = /^(co|com|net|org|ac|ne|or|go|gov|edu)\.[a-z]{2}$/;
 /** `hosts` for a message: four or more subdomains of one domain become the `*.domain` pattern a stub takes. */
 export function summarizeHosts(hosts: Iterable<string>): string[] {
   const all = [...hosts];
-  const parent = (host: string) => host.slice(host.indexOf(".") + 1);
+  // An address has no domain, and a line that carries a reason ("host (not reached: …)") keeps it.
+  const parent = (host: string) => (isIP(host) || host.includes(" ") ? "" : host.slice(host.indexOf(".") + 1));
   const under = new Map<string, string[]>();
   for (const host of all) {
     const domain = parent(host);

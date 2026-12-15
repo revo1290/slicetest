@@ -143,7 +143,7 @@ export function formatReport(r: RequestReport) {
     for (const s of r.sql.shapes) out.push(`  ${s.count > 1 ? `×${s.count} ` : ""}${s.sql.length > 160 ? `${s.sql.slice(0, 157)}...` : s.sql}`);
   }
   if (r.mail.length) out.push("", "mail sent:", ...r.mail.map((m) => `  ${m.from} → ${m.to.join(", ")}: ${m.subject}`));
-  if (r.unstubbedHosts.length) out.push("", "calls to hosts no stub intercepts (sent to the real host):", ...r.unstubbedHosts.map((h) => `  ${h}`));
+  if (r.unstubbedHosts.length) out.push("", "calls to hosts no stub intercepts (sent to the real host):", ...summarizeHosts(r.unstubbedHosts).map((h) => `  ${h}`));
   if (r.blockedHosts.length) out.push("", "calls refused by `offline` (no stub answers these hosts):", ...summarizeHosts(r.blockedHosts).map((h) => `  ${h}`));
   if (r.busy) out.push("", r.busy);
   out.push("", r.output.app ? `app output:\n${indent(r.output.app)}` : "app output: (none)");
