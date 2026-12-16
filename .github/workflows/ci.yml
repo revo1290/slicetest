@@ -25,7 +25,7 @@ jobs:
         with: { node-version: "${{ matrix.node }}", cache: npm }
       # Bundled npm 10.9.4 crashes switching Vitest majors; npm 11.5.1 misses a Rolldown native binding.
       - run: npm install --global npm@11.21.3
-      - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
+      - uses: ariga/setup-atlas@faac62728ba43fdb33f8a304971906342cc5b724 # v0.7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.15" }
       - run: python -m venv examples/python-api/.venv && examples/python-api/.venv/bin/pip install "psycopg[binary]" grpcio grpcio-tools
@@ -53,7 +53,7 @@ jobs:
         with: { node-version: 24, cache: npm }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: 21, cache: maven }
-      - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
+      - uses: ariga/setup-atlas@faac62728ba43fdb33f8a304971906342cc5b724 # v0.7
       - run: npm ci
       - run: npm run test:spring
       - run: npm run test:comparison # the JUnit side needs Docker, which ubuntu runners have
@@ -90,7 +90,7 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "${{ matrix.python }}" }
       - if: matrix.ruby
-        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: "${{ matrix.ruby }}" }
       - if: matrix.php
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
@@ -132,7 +132,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: npm }
-      - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
+      - uses: ariga/setup-atlas@faac62728ba43fdb33f8a304971906342cc5b724 # v0.7
       - run: npm ci
       # Not --with-deps: its apt run upgrades dbus and mesa on the runner, which already has Chromium's libraries.
       - run: npx playwright install chromium # for the page of test/integration/browser.test.ts
