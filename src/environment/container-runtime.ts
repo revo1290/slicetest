@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { sleep } from "../util/sleep.js";
 
 /**
  * Testcontainers talks to the Docker API. When Docker isn't configured but a
@@ -88,7 +89,7 @@ export async function startWithLogs<T>(definition: { withLogConsumer(consumer: (
     return await definition.start();
   } catch (e) {
     // The consumer's stream can lag the wait strategy's by a moment.
-    await new Promise((r) => setTimeout(r, 200));
+    await sleep(200);
     const shown = [...head, ...(dropped ? ["…"] : []), ...tail];
     const log = shown.length ? `\nIts log:\n${shown.map((l) => `  ${l}`).join("\n")}` : "";
     throw new ContainerStartError(`slicetest: ${label} didn't start: ${(e as Error).message}${log}`, [...head, ...tail], { cause: e });
