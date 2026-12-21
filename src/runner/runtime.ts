@@ -1,11 +1,11 @@
-import { App, interpolate, usesApp } from "../environment/app.js";
+import { interpolate, type App } from "../environment/app.js";
 import type { Issuer } from "../stubs/auth.js";
-import type { ResolvedOptions, ResolvedProcess } from "../config/config.js";
+import type { ResolvedOptions } from "../config/config.js";
 import type { Dependency } from "../environment/containers.js";
-import { callHook, pollIdle, probeIdle } from "./hooks.js";
 import { CoverageShards } from "./coverage-shards.js";
 import { diagnostics } from "./diagnostics.js";
-import { appVars, startEnvironment, type Environment, type SharedDirs } from "./environment.js";
+import { startEnvironment, type Environment, type SharedDirs } from "./environment.js";
+import { Processes } from "./processes.js";
 import { diagramOf, reportDiagram, ScenarioReport, type FinishedScenario } from "./scenario-report.js";
 import type { ScenarioView } from "./scenario-view.js";
 import { markOf, since, type RuntimeMark } from "./session-snapshot.js";
@@ -68,9 +68,8 @@ export class Runtime implements ScenarioView {
   #checks: StubChecks;
   #report: ScenarioReport;
   #extensions = new Map<symbol, RuntimeExtension>();
+  #processes: Processes;
 
-  app: App;
-  readonly services: Map<string, App>;
   readonly db: Db;
   readonly stubs: Map<string, Stub>;
   readonly specs: Specs;
@@ -86,7 +85,8 @@ export class Runtime implements ScenarioView {
 
   private constructor(env: Environment, readonly coverage: CoverageShards) {
     const { opts, specs, stubs, recorders } = env;
-    ({ app: this.app, services: this.services, db: this.db, stubs: this.stubs, specs: this.specs, recorders: this.recorders, containers: this.containers } = env);
+    this.#processes = new Processes(env.app, env.services, opts, env.vars);
+    ({ db: this.db, stubs: this.stubs, specs: this.specs, recorders: this.recorders, containers: this.containers } = env);
     ({ mailbox: this.mailbox, issuer: this.issuer, queryLog: this.queryLog, interceptor: this.interceptor, neon: this.neon, opts: this.opts, vars: this.vars } = env);
     this.redactor = Redactor.from(opts.redact);
     this.#checks = new StubChecks(stubs, specs, recorders);
@@ -233,52 +233,26 @@ export class Runtime implements ScenarioView {
     return interpolate(template, this.vars, where);
   }
 
-  /** Services that name the app start after it, and keep the app on its port when it restarts. */
-  #afterApp(name: string) {
-    return usesApp(this.opts.services[name]!);
+  get app() {
+    return this.#processes.app;
   }
 
-  /** The port a restarted app gets: its old one when a service was handed {{app.url}}, else a fresh one. */
-  #appPort() {
-    return Object.keys(this.opts.services).some((n) => this.#afterApp(n)) ? this.app.port : undefined;
+  get services(): ReadonlyMap<string, App> {
+    return this.#processes.services;
   }
 
   /** The app and every service, for checks that apply to all of them. */
   get processes() {
-    return [this.app, ...this.services.values()];
+    return this.#processes.all;
   }
 
-  // Marked busy until afterScenario() sees `idle` answer 2xx, so a scenario that failed, or that Vitest
-  // timed out mid-wait, leaves its processes flagged and the next scenario restarts them.
-  #busy = new Set<App>();
   #queue: Promise<unknown> = Promise.resolve();
 
-  /** Not concurrent: a scenario Vitest timed out leaves its beforeScenario() running, and a second would race it for `this.app`. */
+  /** Not concurrent: a scenario Vitest timed out leaves its beforeScenario() running, and a second would race it for the app. */
   #serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.#queue.then(fn);
     this.#queue = run.catch(() => {});
     return run;
-  }
-
-  #hooked(hook: "reset" | "idle") {
-    const all = [
-      { name: "app", proc: this.app, options: this.opts.app as ResolvedProcess },
-      ...[...this.services].map(([n, proc]) => ({ name: `services.${n}`, proc, options: this.opts.services[n]! })),
-    ];
-    return all.filter((p) => p.options[hook] && !p.proc.exited);
-  }
-
-  /** Every busy process fails the scenario, not only the first, and each is flagged for a restart. */
-  async #waitIdle(deadline?: number) {
-    const hooked = this.#hooked("idle");
-    const results = await Promise.allSettled(
-      hooked.map(async ({ name, proc, options }) => {
-        await pollIdle(proc, options.idle!, `${name}.idle`, deadline);
-        this.#busy.delete(proc);
-      }),
-    );
-    const failed = results.flatMap((r) => (r.status === "rejected" ? [(r.reason as Error).message] : []));
-    if (failed.length > 0) throw new Error(failed.join("\n"));
   }
 
   /** Said while starting; `session start` repeats it, as its app's output goes to a log. */
@@ -300,17 +274,9 @@ export class Runtime implements ScenarioView {
 
   async #before() {
     this.#collectUsage();
-    // A failed scenario skipped afterScenario(). One look, not a wait: it already failed, and a restart ends the work.
-    for (const { proc, options } of this.#hooked("idle")) {
-      if (this.#busy.has(proc) && (await probeIdle(proc, options.idle!))) this.#busy.delete(proc);
-    }
     // Stop before the reset, start after. Not start-then-reset: the old process could still write into the
     // fresh database, and the new one would boot against stale rows.
-    const restartService = (name: string, service: App) => service.exited || this.#busy.has(service) || this.opts.services[name]!.restart === "scenario";
-    const services = [...this.services].filter(([name, service]) => restartService(name, service));
-    const restartApp = !!this.app.exited || this.#busy.has(this.app) || this.opts.app.restart === "scenario";
-    await this.#stop(restartApp, services);
-    this.#busy.clear();
+    const stopped = await this.#processes.stopForScenario();
     this.#contract = [];
     await this.db.reset();
     for (const stub of this.stubs.values()) stub.reset();
@@ -323,41 +289,13 @@ export class Runtime implements ScenarioView {
     this.interceptor?.failures.clear();
     await Promise.all([...this.containers.values()].map((c) => c.reset()));
     this.http.reset();
-    await this.#startServices(services.filter(([name]) => !this.#afterApp(name)));
-    if (restartApp) {
-      this.app = await App.start(this.opts.app, this.opts.root, this.vars, "app", this.#appPort());
-      Object.assign(this.vars, appVars(this.app));
+    // Not after the start returns: a reset hook or a service that fails would leave http on the old port.
+    await this.#processes.startForScenario(stopped, () => {
       this.#http = this.#client();
       this.#reconnectGrpc();
-    }
-    await this.#startServices(services.filter(([name]) => this.#afterApp(name)));
+    });
     this.#grpc?.reset();
-    for (const p of this.processes) p.beginScenario();
-    // Not before the start: a cache filled at boot would hold the pre-reset rows.
-    for (const { name, proc, options } of this.#hooked("reset")) {
-      await callHook(proc, options.reset!, `${name}.reset`);
-    }
-    for (const { proc } of this.#hooked("idle")) this.#busy.add(proc);
     for (const ext of this.#extensions.values()) await ext.beforeScenario?.();
-  }
-
-  /** Last started first: the services that name the app, the app (if `app`), then the other services. */
-  async #stop(app: boolean, services: [string, App][]) {
-    const reversed = [...services].reverse();
-    for (const [name, service] of reversed) if (this.#afterApp(name)) await service.stop();
-    if (app) await this.app.stop();
-    for (const [name, service] of reversed) if (!this.#afterApp(name)) await service.stop();
-  }
-
-  /** Start these services again on the ports they had, so the URLs handed to other processes stay valid. */
-  async #startServices(services: [string, App][]) {
-    const started: App[] = [];
-    for (const [name, old] of services) {
-      const service = await App.start(this.opts.services[name]!, this.opts.root, this.vars, `service.${name}`, old.port);
-      this.services.set(name, service);
-      started.push(service);
-    }
-    return started;
   }
 
   /** After the app restarted (on a new port, unless gRPC has its own): a new connection to it. */
@@ -370,8 +308,8 @@ export class Runtime implements ScenarioView {
   /** Failures that the scenario body can't see on its own. */
   async #after(deadline?: number) {
     await Promise.all(this.processes.map((p) => p.settle()));
-    this.#assertAlive();
-    await this.#waitIdle(deadline);
+    this.#processes.assertAlive();
+    await this.#processes.waitIdle(deadline);
     if (this.interceptor?.blocked.size) throw new Error(blockedHint([...this.interceptor.blocked]));
     const thrown = this.#checks.handlerErrors({ location: true });
     if (thrown.length > 0) throw new Error(`slicetest: a stub's reply threw, so the app got an error response instead of the reply:\n${thrown.join("\n")}`);
@@ -442,7 +380,7 @@ export class Runtime implements ScenarioView {
   async settle(ms: number) {
     await Promise.all(this.processes.map((p) => p.settle()));
     try {
-      await this.#waitIdle(Date.now() + ms);
+      await this.#processes.waitIdle(Date.now() + ms);
     } catch (e) {
       return (e as Error).message;
     }
@@ -454,19 +392,7 @@ export class Runtime implements ScenarioView {
    * ports they had, so the http client and URLs handed to other processes stay valid. Returns their labels.
    */
   restart(which: "all" | "exited") {
-    return this.#serial(async () => {
-      const services = [...this.services].filter(([, s]) => which === "all" || s.exited);
-      const app = which === "all" || !!this.app.exited;
-      await this.#stop(app, services);
-      const restarted = await this.#startServices(services.filter(([name]) => !this.#afterApp(name)));
-      if (app) {
-        this.app = await App.start(this.opts.app, this.opts.root, this.vars, "app", this.app.port);
-        restarted.push(this.app);
-      }
-      restarted.push(...(await this.#startServices(services.filter(([name]) => this.#afterApp(name)))));
-      for (const p of restarted) p.beginScenario();
-      return restarted.map((p) => p.label);
-    });
+    return this.#serial(() => this.#processes.restart(which));
   }
 
   /** Hand the coverage and recordings gathered so far to the run (merged when it ends). */
@@ -481,7 +407,7 @@ export class Runtime implements ScenarioView {
     this.#grpc?.close();
     for (const r of this.recorders.values()) r.close();
     const results = await Promise.allSettled([
-      this.#stop(true, [...this.services]),
+      this.#processes.stopAll(),
       this.db.close(),
       ...[...this.stubs.values()].map((s) => s.close()),
       ...[...this.containers.values()].map((c) => c.stop()),
@@ -493,13 +419,6 @@ export class Runtime implements ScenarioView {
     ]);
     const failed = results.find((r) => r.status === "rejected");
     if (failed) throw failed.reason;
-  }
-
-  #assertAlive() {
-    for (const p of this.processes) {
-      const exit = p.exited;
-      if (exit) throw new Error(`slicetest: ${p.label} process exited (code ${exit.code}, signal ${exit.signal})\n${p.logs()}`);
-    }
   }
 }
 
