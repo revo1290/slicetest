@@ -11,7 +11,7 @@ node examples/mutate-check/measure.mjs   # about a minute; writes results/<date>
 
 It needs a database server, as the examples do (`SLICETEST_DB_SERVER=local` for PostgreSQL installed on the machine).
 
-Two suites are run: [`polls.scenario.yaml`](../scenarios/polls.scenario.yaml), the example's own, and [`thin.scenario.yaml`](thin.scenario.yaml), which sends much the same requests and checks little more than their statuses. The OpenAPI specs of the example are left out, because they notice some of the bugs on their own.
+Two suites are run: [`polls.scenario.yaml`](../scenarios/polls.scenario.yaml), the example's own, and [`thin.yaml`](thin.yaml), which sends much the same requests and checks little more than their statuses. The OpenAPI specs of the example are left out, because they notice some of the bugs on their own. `thin.yaml` isn't named `*.scenario.yaml`, so that ordinary runs of the examples leave it out.
 
 ## Results (2026-12-22)
 
@@ -20,11 +20,13 @@ One Linux cloud container (Intel Xeon @ 2.30 GHz, 4 cores), Node 22.24.0, Vitest
 | Suite | `--mutate` says | Real bugs that fail a scenario | Verdicts that agree |
 |---|---|---|---|
 | `polls.scenario.yaml` | notices all 26 | 20 of 20 | 20 of 20 |
-| `thin.scenario.yaml` | notices 3 of 23 | 3 of 20 | 20 of 20 |
+| `thin.yaml` | notices 3 of 23 | 3 of 20 | 20 of 20 |
 
 `polls.scenario.yaml` alone took 2.4 s, and 3.8 s with `--mutate` (medians of 5 runs, whole command).
 
 The example's suite wasn't at 26 to begin with. The first `--mutate` found two bugs it passed over: `GET /polls/:id` answering with another poll's `id`, and `/health` without its `ok`. Both checks were added because of it.
+
+The [Python](../python-api) and [Spring Boot](../spring-boot-api/README.md) apps, which have the same API, were given to `--mutate` with the same `polls.scenario.yaml`: 26 of 26 each. No real bugs were written into those two.
 
 ## What this doesn't show
 

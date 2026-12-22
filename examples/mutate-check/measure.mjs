@@ -40,7 +40,7 @@ const BUGS = [
   ["GET /polls/:id → 404", "answers 200", undefined, "if (rows.length === 0) return send(res, 404", "if (rows.length === 0) return send(res, 200"],
 ];
 
-const suites = { "polls.scenario.yaml": "../scenarios/polls.scenario.yaml", "thin.scenario.yaml": "thin.scenario.yaml" };
+const suites = { "polls.scenario.yaml": "../scenarios/polls.scenario.yaml", "thin.yaml": "thin.yaml" };
 
 /** Runs a suite against `code` in a directory of its own (inside the repository, so the app finds `pg`). */
 async function run(suite, code, args = []) {
