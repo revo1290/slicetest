@@ -81,6 +81,7 @@ export function formatMutation(s: MutationSummary, root: string): { text: string
       : `slicetest: ${score}.${s.missed.length ? " They all still pass when the app does this:" : ""}`,
   ];
   const rows: string[] = [];
+  const cell = (s: string) => s.replace(/[\\|]/g, "\\$&");
   for (const [at, missed] of places) {
     lines.push("", at);
     const said: string[] = [];
@@ -91,7 +92,7 @@ export function formatMutation(s: MutationSummary, root: string): { text: string
       lines.push(...what.map((w) => `  ✗ ${w}`), ...(check ? [`    check  ${check}`] : []));
     }
     lines.push(`  tried in ${where(missed[0]!.scenario)}`);
-    rows.push(`| \`${at}\` | ${said.map((w) => w.replace(/\|/g, "\\|")).join("<br>")} |`);
+    rows.push(`| \`${cell(at)}\` | ${said.map(cell).join("<br>")} |`);
   }
   if (s.stopped.length) lines.push("", "Not tried:", ...s.stopped.map((c) => `  ${where(c)}: ${c.stopped}`));
   const markdown = s.total ? [`### slicetest: ${score}`, "", ...(rows.length ? ["| Where | Nothing fails when the app |", "|---|---|", ...rows, ""] : [])].join("\n") : "";

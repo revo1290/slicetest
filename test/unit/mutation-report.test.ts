@@ -121,3 +121,8 @@ test("the job summary has the score and a row per place", () => {
 | \`slack: POST /hook\` | never makes the call<br>makes the call twice |
 `);
 });
+
+test("a name with a pipe or a backslash stays in its cell of the GitHub summary's table", () => {
+  const { markdown } = formatMutation(summarize([check([missed({ kind: "column", table: "t", column: "a\\|b", ...answered, at: "GET /a|b → 200" })])]), "/repo");
+  expect(markdown).toContain(String.raw`| ${"`"}GET /a\|b → 200${"`"} | stores another a\\\|b in t |`);
+});
