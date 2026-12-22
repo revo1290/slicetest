@@ -1,5 +1,7 @@
 import { clearScenarioDeadline, setScenarioDeadline } from "../environment/deadline.js";
 import { test } from "vitest";
+import { mutating } from "../mutation/probe.js";
+import { runMutated } from "../mutation/rerun.js";
 import type { Runtime, ScenarioContext } from "./runtime.js";
 
 // Kept on globalThis so it survives the setup file and the test file loading
@@ -69,19 +71,21 @@ function define<C extends ScenarioContext>(register: Register, extension?: Conte
           await runtime.reportDiagram(file, task.name, true);
           await runtime.reportScenario({ file, name: task.name, id: task.id, tags, failed: true, startedAt, t0, error: task.result?.errors?.[0]?.message });
         });
-        const started = Date.now();
-        try {
+        /** `limit`: how long this run may take, for the waits inside it; `rerun`: with a bug of `--mutate` in place. */
+        const run = async (limit: number | undefined, rerun = false) => {
+          const started = Date.now();
           await runtime.beforeScenario();
-          setScenarioDeadline(started, task.timeout);
+          setScenarioDeadline(started, limit);
           try {
             if (!extension) {
               await body(runtime.context() as C);
             } else {
-              const opened = await extension.open(runtime, { file, name: task.name, id: task.id, timeout: task.timeout ? started + task.timeout - Date.now() : 0 });
+              const opened = await extension.open(runtime, { file, name: task.name, id: task.id, timeout: limit ? started + limit - Date.now() : 0 });
               try {
                 await body(opened.context);
               } catch (e) {
-                await opened.close(e);
+                // Without the error on a rerun: it was meant to fail, so there is nothing to keep a screenshot of.
+                await opened.close(rerun ? undefined : e);
                 throw e;
               }
               await opened.close();
@@ -90,16 +94,23 @@ function define<C extends ScenarioContext>(register: Register, extension?: Conte
             clearScenarioDeadline();
           }
           // Leaves a margin for the checks after the wait, so `idle` reports before Vitest's timeout does.
-          await runtime.afterScenario(task.timeout ? started + task.timeout - 500 : undefined);
+          await runtime.afterScenario(limit ? started + limit - 500 : undefined);
+        };
+        const passed = async () => {
+          await runtime.reportDiagram(file, task.name, false);
+          await runtime.reportScenario({ file, name: task.name, id: task.id, tags, failed: false, startedAt, t0 });
+        };
+        try {
+          if (mutating()) return await runMutated({ runtime, task, file, timeout, run, passed });
+          await run(task.timeout);
         } catch (e) {
           // The one place every scenario's failure passes, before a reporter prints it.
           runtime.redactor.error(e);
           throw e;
         }
-        await runtime.reportDiagram(file, task.name, false);
-        await runtime.reportScenario({ file, name: task.name, id: task.id, tags, failed: false, startedAt, t0 });
+        await passed();
       },
-      timeout,
+      mutating() ? 0 : timeout,
     );
   };
 }

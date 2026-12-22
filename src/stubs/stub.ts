@@ -7,7 +7,7 @@ import { explainGrpc, explainHttp } from "./explain.js";
 import { readGrpcCall, sendGrpc } from "./grpc-wire.js";
 import { checkGrpcConditions, grpcConditions, isGrpcMethod } from "./grpc-answer.js";
 import { compilePath, matchConditions, matchPath, splitQuery, type Matcher, type MatchOptions } from "./match.js";
-import { readHttpCall, sendHttp } from "./http-wire.js";
+import { readHttpCall, rewriteBody, sendHttp } from "./http-wire.js";
 import { graphqlBuilder, grpcBuilder, httpRoute, newRoute, type GraphQLRouteBuilder, type GrpcRouteBuilder, type RouteBuilder } from "./route-builders.js";
 import { RouteTable } from "./routes.js";
 import { statusName, type GrpcMethod, type GrpcStatus, type ProtoSchema } from "../protocols/grpc.js";
@@ -117,6 +117,14 @@ export function sse(events: ServerSentEvent[], init: Omit<StubResponse, "body"> 
 }
 
 export type Responder = StubResponse | ((call: RecordedCall) => StubResponse | Promise<StubResponse>);
+
+type Probe = (call: RecordedCall) => { body?: string; times: number };
+const probes = new WeakMap<Stub, Probe>();
+
+/** `--mutate`: how a call's body reads, and how many calls it counts as. Not a method: it isn't for scenarios. */
+export function probeCalls(stub: Stub, probe: Probe) {
+  probes.set(stub, probe);
+}
 
 /**
  * A fake outbound service. The app is pointed at `url`; tests register routes
@@ -412,7 +420,10 @@ export class Stub {
 
   async #handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const call = await readHttpCall(req, res, this.url);
-    this.#calls.push(call);
+    const probed = probes.get(this)?.(call);
+    if (probed?.body !== undefined) rewriteBody(call, probed.body);
+    const times = probed?.times ?? 1;
+    for (let i = 0; i < times; i++) this.#calls.push(call);
 
     const found = this.#routes.findHttp(call);
     const route = found?.route;
@@ -444,6 +455,8 @@ export class Stub {
     }
     call.matched = true;
     this.#routes.consume(route);
+    // A call that never happened leaves its route unused, which `strictStubs` reports.
+    if (times === 0) route.hits--;
     if (route.delayMs > 0) await sleep(route.delayMs);
     if (route.fault === "reset") {
       req.socket.destroy();

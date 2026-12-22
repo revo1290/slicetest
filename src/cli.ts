@@ -11,6 +11,7 @@ import { parseConfigText } from "./config/config-file.js";
 import { compatStart, failedSelection, packageVersion, parseCliArgs, runOptions } from "./cli/cli-run.js";
 import { CONFIG_NAMES, type CliConfig } from "./config/config.js";
 import { HELP } from "./cli/help.js";
+import { minScore } from "./mutation/report.js";
 
 export type { CliConfig } from "./config/config.js";
 
@@ -154,6 +155,13 @@ export async function main(argv = process.argv.slice(2)) {
 async function runScenarios(configPath: string, values: ReturnType<typeof parseCliArgs>["values"], positionals: string[]) {
   const { include, ...options } = parseConfigText<CliConfig>(await readFile(configPath, "utf8"), configPath);
 
+  if (values["min-score"] !== undefined && !values.mutate) throw new Error("slicetest: --min-score goes with --mutate (npx slicetest --mutate --min-score 80)");
+  if (values.mutate) {
+    for (const flag of ["watch", "update", "repeats"] as const) if (values[flag]) throw new Error(`slicetest: --mutate doesn't go with --${flag}; it runs the scenarios again on its own, without changing any file`);
+    process.env.SLICETEST_MUTATE = "1";
+    if (values["min-score"] !== undefined) process.env.SLICETEST_MIN_SCORE = values["min-score"];
+    minScore();
+  }
   const selection = await failedSelection(path.dirname(configPath), values, positionals);
   if (selection.message) process.stdout.write(`${selection.message}\n`);
   if (!selection.filters) return;

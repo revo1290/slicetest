@@ -72,6 +72,8 @@ export const OPTIONS = {
   repeats: { type: "string" },
   timeout: { type: "string" },
   failed: { type: "boolean" },
+  mutate: { type: "boolean" },
+  "min-score": { type: "string" },
   run: { type: "boolean" },
 } as const;
 

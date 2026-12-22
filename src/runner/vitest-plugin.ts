@@ -6,6 +6,7 @@ import { configDefaults } from "vitest/config";
 import { CONFIG_NAMES, resolveOptions, type ResolvedOptions, type SlicetestOptions } from "../config/config.js";
 import { buildAll } from "../environment/build.js";
 import { parseConfigText } from "../config/config-file.js";
+import { mutating } from "../mutation/probe.js";
 import { parseScenarioFile } from "../scenario-yaml/parse.js";
 import { userFrames } from "./stack-frames.js";
 import { setupFailed } from "./setup-state.js";
@@ -85,6 +86,8 @@ export function slicetestPlugin(options?: SlicetestOptions | string, cli: { incl
     // Vitest answers a failed global setup with "No test files found" above the real error, whatever files there are.
     configureVitest({ vitest, project }) {
       if (vitest.config.watch) watch?.start(vitest, project);
+      // A run with a bug in place would otherwise write what it saw as the new snapshot.
+      if (mutating()) for (const config of [vitest.config, project.config]) config.snapshotOptions.updateSnapshot = "none";
       // Vitest reads this from the root config; the project's own copy answers for errors found while collecting.
       const keep = userFrames(path.resolve(here, ".."));
       for (const config of [vitest.config, project.config]) {

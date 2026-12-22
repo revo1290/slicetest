@@ -37,10 +37,10 @@ const TYPES = {
 // Every flag `slicetest --help` documents, with its short form where it has one.
 const CLI_FLAGS = [
   "--config", "-c", "--watch", "-w", "--name", "-t", "--failed", "--tag", "--spec", "--out", "--port", "--stub", "--upstream", "--uncovered", "--force", "--run",
-  "--update", "-u", "--reporter", "--output-file", "--shard", "--shuffle", "--seed", "--retry", "--repeats", "--bail", "--timeout", "--diagrams", "--report", "--trace", "--sql", "--json",
+  "--update", "-u", "--reporter", "--output-file", "--shard", "--shuffle", "--seed", "--retry", "--repeats", "--bail", "--timeout", "--mutate", "--min-score", "--diagrams", "--report", "--trace", "--sql", "--json",
   "--version", "-v", "--help", "-h",
 ] as const;
-const BOOLEAN_FLAGS = new Set(["--watch", "-w", "--failed", "--uncovered", "--force", "--run", "--update", "-u", "--shuffle", "--json", "--version", "-v", "--help", "-h"]);
+const BOOLEAN_FLAGS = new Set(["--watch", "-w", "--failed", "--mutate", "--uncovered", "--force", "--run", "--update", "-u", "--shuffle", "--json", "--version", "-v", "--help", "-h"]);
 
 const REMOVED = (kind: string, entry: string, missing: string[]) =>
   `${kind} of "${entry}" no longer exported: ${missing.join(", ")}. Removing one is a breaking change: keep it (or deprecate it first, see docs/stability.md).`;

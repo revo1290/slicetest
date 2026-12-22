@@ -57,6 +57,32 @@ npx slicetest --watch       # あとはアプリかシナリオを編集すれ�
 
 `init` が認識するのは Node（npm / Bun / pnpm / Yarn）、Deno、Phoenix、Django、FastAPI、Flask、Rails、Laravel、Symfony、PHP、Spring Boot、ASP.NET Core、Go、Rust と、主要なマイグレーションツール（Atlas、Prisma、Alembic、Django、Rails、Laravel、Doctrine、EF Core、Ecto、Drizzle、Knex、SQL ファイル）です。compose の SQL Server イメージ、EF Core の `Microsoft.EntityFrameworkCore.SqlServer`、Spring の `mssql-jdbc` からは `db.engine: mssql` を設定します。`pymssql`、`mssql-django`、Laravel の `DB_CONNECTION=sqlsrv` からも同じく設定します。`acceptEula: true` を書くのは、compose のサービスがすでに `ACCEPT_EULA=Y` を設定しているときだけです。接続設定はフレームワークごとに書きます。Laravel は `DB_CONNECTION=sqlsrv`、SQLAlchemy は `mssql+pymssql://` または `mssql+pyodbc://`、Django は mssql-django（ODBC Driver 18 経由）です。FastAPI と Flask は、アプリを作っている場所からモジュールを読み取ります（`flask --app main run`、`uvicorn app.main:app`）。Stripe、Anthropic、OpenAI、Gemini、Resend、SendGrid、Slack、GitHub、Twilio、Vercel Blob の SDK があれば、その API のホストにスタブを置きます。実際に動かして確認しているスタックは [Compatibility](README.md#compatibility-and-releases) にあります。
 
+## そのテストは、バグに気づけるか: `--mutate`
+
+テストが通っても、確認が足りているかは分かりません。`npx slicetest --mutate` は、通ったシナリオをもう一度ずつ、アプリのレスポンス・書き込む行・外部への呼び出しに 1 つだけバグを入れて実行し、どのシナリオも気づかなかったバグを並べます。[英語版 README](README.md) の先頭にある TypeScript のシナリオは、よく書けているように見えて、次のバグを見逃します。
+
+```
+slicetest: the scenarios notice 5 of 9 bugs (55%). They all still pass when the app does this:
+
+POST /polls → 201
+  ✗ leaves id out of the response
+    check  expect(res.json).toMatchObject({ id: 2 });
+  ✗ stores another option_a, option_b in polls
+    check  await expect(db).toHaveRow("polls", { option_a: "Dogs", option_b: "Cats" }, 1);
+  tried in polls.scenario.ts (creating a poll stores it and notifies Slack)
+
+slack: POST /hook
+  ✗ makes the call twice
+    check  expect(stub("slack")).toHaveReceivedTimes(1, "POST", "/hook");
+  tried in polls.scenario.ts (creating a poll stores it and notifies Slack)
+```
+
+投票のたびに Slack へ 2 回通知しても、テストは通ってしまうということです。1 行で書ける場合は、そのバグを捕まえる確認がそのまま貼れる形で出ます。
+
+ソースコードを書き換えるミューテーションテストは、言語ごとのツールと、変異ごとのビルドが要ります。`--mutate` が変えるのはアプリの境界を通るデータだけなので、アプリの言語を問わず、アプリを動かしたまま試せます。上の実行は 2 秒でした。サンプルのスイートは通常 2.4 秒、`--mutate` 付きで 3.8 秒です。判定が正しいかは、サンプルアプリのソースに本物のバグを 20 個入れ、2 つのスイートで確かめました。[40 件の判定はすべて一致](examples/mutate-check/README.md)しています（小さなアプリ 1 つでの結果です）。
+
+期待値そのものが正しいかどうかや、どのシナリオも送っていない入力でのバグは分かりません（[点数の意味](docs/guarantees.md#--mutate)、英語）。CI では `--min-score 90` のように下限を決められます。詳しくは [CLI のページ](docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate)（英語）へ。
+
 ## なぜ使うのか、使わないほうがよい場面
 
 E2E テストは利用者の操作にいちばん近い確認ですが、回し続けるのが難しいテストでもあります。バックエンド、決まった行の入ったデータベース、アプリが呼ぶ外部サービスが要り、毎回同じ状態から始める必要があり、失敗したらログとテーブルを追うことになり、1 本 1 本が遅い。このコストの大半はブラウザではなく環境です。slicetest はこの環境（アプリの起動、ワーカーごとの DB、自分で持たない外部サービスのスタブ、シナリオ間のリセット、レスポンス・変更された行・スタブ呼び出し・アプリの出力をまとめた失敗出力）を引き受け、その上で 2 通りの書き方を用意します。
@@ -178,6 +204,7 @@ redact:
 ## 主な機能
 
 - **1 シナリオで 3 つの境界を確認**: HTTP レスポンス、実 DB の行、外部 API への呼び出し。
+- **テストのテスト**: `npx slicetest --mutate` は、レスポンス・行・外部呼び出しにバグを 1 つずつ入れ、どのシナリオも気づかないものと、足すべき確認を示します。
 - **同じ環境でブラウザシナリオ**: `import { scenario } from "slicetest/browser"` で Playwright の `page` が使えます。アプリか、`services` の 1 つとして起動したフロントエンド（`{{app.url}}` を受け取れます）を操作し、画面の裏で書かれた行とスタブ呼び出しを確かめます。シナリオごとに新しいブラウザコンテキストになり、失敗するとページの URL・リクエスト・コンソールエラーを表示してスクリーンショットを保存します。[Browser scenarios](docs/browser.md)（英語）
 - **`changes`（`db.changes()`）**: シナリオ中に追加・更新・削除されたすべての行の差分。想定外の書き込みも検出できます。
 - **提供元の OpenAPI 仕様と照合されるスタブ**: 仕様にない応答を返すスタブはテストを失敗させます（仕様が正しく網羅的であることが前提です）。
@@ -222,6 +249,7 @@ scenario("投票を作ると保存され、Slack に通知される", async ({ h
 2. `session request POST /polls --json '…'` を送り、レポート全体を読む。レスポンス、書かれた行、スタブへの呼び出し、SQL、アプリの出力。別テーブルへの余計な行、2 回呼ばれた外部サービス、同じ形の SQL の `×20` が、テストを書く前に見えます。
 3. コードを直してもう一度送る。ソースが変わるとセッションがアプリを起動し直します。
 4. `session save <名前>` で保存し、期待値を要件と照らして見直してから `npx slicetest <名前>` で実行する。
+5. `npx slicetest <名前> --mutate` で足りない確認を探し、足す。
 
 外から観測するので、エージェントがアプリの内部をモックして通すことはできません。ただし期待値が正しいかは保証しません（[レポートが示すもの・示さないもの](docs/guarantees.md#slicetest-session-reports)、英語）。[`examples/agent-loop`](examples/agent-loop/README.md) に、間違いを含む変更をこの手順で見つけて直す実例と、確認 1 回の所要時間（セッションのリクエストと毎回の実行、Node / Python / Spring、Docker あり／なし）の実測値があります。
 

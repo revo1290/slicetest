@@ -62,6 +62,10 @@ Options:
                        failure fails it (finds flaky ones that --retry would hide)
       --bail <n>       Stop the run after n failed scenarios
       --timeout <ms>   How long a scenario may run (default 5000), unless it sets its own
+      --mutate         Check the scenarios themselves: run each one again with a bug in the
+                       app's answers, rows and calls, one at a time, and list the bugs that
+                       no scenario notices (works for an app in any language)
+      --min-score <n>  With --mutate: fail when the scenarios notice less than n% of them
       --diagrams <dir> Write a Mermaid sequence diagram of every scenario to <dir>,
                        one Markdown page per scenario file
       --report <dir>   Write an HTML report to <dir>/index.html: every scenario's calls to the

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`npx slicetest --mutate`: would the scenarios notice a bug?** Runs every passing scenario again with one bug at a time in the app's responses, the rows it wrote and its stub calls (a field missing, a column with another value, a call made twice, …), and lists the ones no scenario notices, with the check to add. The app isn't changed or rebuilt, so it works for any language. `--min-score <n>` fails a full run that notices less than n% of them; without it the exit code doesn't change. `SLICETEST_MUTATE=1` and `SLICETEST_MIN_SCORE` do the same with Vitest. [docs/cli.md](docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate) says what is and isn't tried, and [examples/mutate-check](examples/mutate-check/README.md) compares its verdicts with 20 real bugs in the example app.
+
 Found by adding slicetest to existing Next.js, Flask and multi-module Spring projects.
 
 - **Fixes a run on Vitest 2 going ahead.** Vitest 2 doesn't export its version, so the check for an old Vitest let it through: the run ignored slicetest's settings, ran the project's own unit tests and stayed in watch mode. The version is now read from Vitest's package, and `session`, `record` and the MCP server check it too. A Vitest that fails to load (Vitest 5 next to an older Vite) says which to update. `slicetest doctor` reports an old or unloadable Vitest, and warns about one outside `^4.1.12 || ^5.0.3`.

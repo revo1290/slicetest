@@ -87,6 +87,22 @@ export async function countRows(db: Db) {
   return (await counters.get(db)?.()) ?? new Map<string, number>();
 }
 
+/** Changes rows the app wrote, by primary key. Rejects when a constraint refuses it. */
+export interface RowEditor {
+  /** The table's primary-key columns; none when it has no primary key. */
+  key(table: string): string[];
+  set(table: string, row: Row, columns: Row): Promise<void>;
+  remove(table: string, row: Row): Promise<void>;
+  add(table: string, row: Row): Promise<void>;
+}
+
+const editors = new WeakMap<Db, RowEditor>();
+
+/** Not a method, like `countRows()`: a scenario has `insert()` and SQL. */
+export function rowEditor(db: Db) {
+  return editors.get(db);
+}
+
 /** Test-side handle to the database the app under test is using. */
 export class Db {
   #driver: Driver;
@@ -117,11 +133,31 @@ export class Db {
       tables.forEach((t, i) => counts.set(t.name, Number(results[i]![0]?.n ?? 0)));
       return counts;
     });
+    editors.set(this, this.#editor());
     this.#factory = new Factory(
       (table) => driver.describe(table),
       (table, row) => this.#insertRow(table, row),
       opts.epoch,
     );
+  }
+
+  #editor(): RowEditor {
+    const d = this.#driver;
+    const find = (name: string) => this.#tables?.find((t) => t.name === name);
+    const run = async (name: string, row: Row, verb: (quoted: string, param: (v: unknown) => string) => string) => {
+      const table = find(name);
+      if (!table?.key.length) throw new Error(`slicetest: ${name} has no primary key`);
+      const params: unknown[] = [];
+      const param = (v: unknown) => d.param(params.push(v));
+      const statement = verb(table.quoted, param);
+      await d.query(`${statement} WHERE ${table.key.map((c) => `${d.column(c)} = ${param(row[c])}`).join(" AND ")}`, params);
+    };
+    return {
+      key: (name) => find(name)?.key ?? [],
+      set: (name, row, columns) => run(name, row, (table, param) => `UPDATE ${table} SET ${Object.entries(columns).map(([c, v]) => `${d.column(c)} = ${param(v)}`).join(", ")}`),
+      remove: (name, row) => run(name, row, (table) => `DELETE FROM ${table}`),
+      add: async (name, row) => void (await d.insert(name, row)),
+    };
   }
 
   static async connect(driver: Driver, url: string, opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[]; epoch?: string; seedFiles?: string[] }) {

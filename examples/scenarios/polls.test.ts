@@ -102,7 +102,10 @@ scenario("db.changes() は seed の行の削除も報告する", async ({ db }) 
 });
 
 scenario("ヘルスチェックに応答する", async ({ http }) => {
-  expect(await http.get("/health")).toHaveStatus(200);
+  const res = await http.get("/health");
+
+  expect(res).toHaveStatus(200);
+  expect(res.json).toEqual({ ok: true });
 });
 
 scenario("必須項目がない投票は 400 で、DBにもSlackにも何も起きない", async ({ http, db, stub }) => {
