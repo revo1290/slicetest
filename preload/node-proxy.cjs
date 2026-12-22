@@ -5,6 +5,7 @@
 "use strict";
 const http = require("node:http");
 const https = require("node:https");
+const tls = require("node:tls");
 const { syncBuiltinESMExports } = require("node:module");
 
 // Not for a subclass with its own `protocol` accessor (agent-base: https-proxy-agent, so gaxios and
@@ -26,4 +27,19 @@ for (const mod of [http, https]) {
   }
   mod.Agent = Agent;
 }
+
+// Node 22.24.0, 24.24.0 and 26.15.0 take the handshake's answer on a socket that was connected before (a
+// tunnel through this proxy) for leftovers of an earlier response, and fail the request with "socket hang
+// up" (nodejs/node#68144). The check is back once the handshake is over.
+const connect = tls.connect;
+tls.connect = function (...args) {
+  const socket = connect.apply(this, args);
+  const handle = args.some((a) => a?.socket) && socket._handle;
+  if (typeof handle?.hasPendingRead === "function") {
+    const check = handle.hasPendingRead;
+    handle.hasPendingRead = () => false;
+    socket.once("secureConnect", () => (handle.hasPendingRead = check));
+  }
+  return socket;
+};
 syncBuiltinESMExports();
