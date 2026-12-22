@@ -5,10 +5,12 @@ import type { AddressInfo } from "node:net";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import tls from "node:tls";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { Worker } from "node:worker_threads";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Interceptor } from "../../src/network/intercept.js";
-import { trustedCertificates, Upstream } from "../../src/network/network.js";
+import { send, trustedCertificates, Upstream } from "../../src/network/network.js";
 import { Authority } from "../../src/network/x509.js";
 import { startUpstreamProxy, type TestProxy } from "../support/upstream-proxy.mjs";
 
@@ -137,6 +139,36 @@ test("a proxy that refuses slicetest's credentials gives the app a 502, and the 
     expect(wrong.failures.get("api.real.test")).toMatch(/upstream proxy http:\/\/jane:\*\*\*@127\.0\.0\.1:\d+ \(HTTPS_PROXY\) refused the credentials/);
   } finally {
     await wrong.close();
+  }
+});
+
+test("a recorded request goes through when the handshake's answer is there before the request is", async () => {
+  const leaf = corp.leaf("api.recorded.test");
+  // On a thread of its own, so that it answers while this one is busy.
+  const worker = new Worker(
+    `const { parentPort, workerData } = require("node:worker_threads"); const net = require("node:net"); const tls = require("node:tls");
+     const server = net.createServer((socket) => socket.on("error", () => {}).once("data", () => {
+       const secure = new tls.TLSSocket(socket, { isServer: true, ...workerData });
+       secure.on("error", () => {}).once("data", () => secure.end("HTTP/1.1 200 OK\\r\\ncontent-length: 2\\r\\nconnection: close\\r\\n\\r\\nok"));
+       socket.write("HTTP/1.1 200 Connection Established\\r\\n\\r\\n");
+     }));
+     server.listen(0, "127.0.0.1", () => parentPort.postMessage(server.address().port));`,
+    { eval: true, workerData: { key: leaf.key.export({ type: "pkcs8", format: "pem" }), cert: leaf.pem } },
+  );
+  const connect = tls.connect;
+  const busy = vi.spyOn(tls, "connect").mockImplementation(((...args: Parameters<typeof connect>) => {
+    const socket = connect(...args);
+    for (const until = Date.now() + 100; Date.now() < until; );
+    return socket;
+  }) as typeof connect);
+  try {
+    const port = await new Promise<number>((r) => worker.once("message", r));
+    const res = await send(new URL("https://api.recorded.test/v1"), { method: "GET", headers: new Headers() }, Upstream.from({ HTTPS_PROXY: `http://127.0.0.1:${port}` }), [corp.pem]);
+    expect([res.status, res.body.toString()]).toEqual([200, "ok"]);
+    expect(busy).toHaveBeenCalledOnce();
+  } finally {
+    busy.mockRestore();
+    await worker.terminate();
   }
 });
 

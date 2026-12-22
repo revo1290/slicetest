@@ -180,7 +180,12 @@ class ProxyAgent extends http.Agent {
   createConnection(options, cb) {
     const socket = net.connect(Number(this.proxy.port), this.proxy.hostname, () => {
       socket.write("CONNECT " + options.host + ":443 HTTP/1.1\\r\\nhost: " + options.host + ":443\\r\\n\\r\\n");
-      socket.once("data", () => cb(null, tls.connect({ socket, servername: options.host })));
+      socket.once("data", () => {
+        const secure = tls.connect({ socket, servername: options.host });
+        // An app busy with something else: the stub's half of the handshake is there before the request is.
+        for (const until = Date.now() + 100; Date.now() < until; );
+        cb(null, secure);
+      });
     });
   }
 }
