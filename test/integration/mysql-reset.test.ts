@@ -103,6 +103,11 @@ describe.skipIf(noServer)("MySQL reset", () => {
     expect(await db.rows("receipts")).toEqual([stored]);
     await editor.set("receipts", stored!, { qty: 3, doc: stored!.doc });
     expect(await db.rows("receipts")).toEqual([{ ...stored, qty: 3, total: 6 }]);
+    // A JSON string is read back as a bare one, which isn't JSON any more.
+    const [text] = await db.insert("receipts", { qty: 1, doc: JSON.stringify("b") });
+    await editor.remove("receipts", text!);
+    await editor.add("receipts", text!);
+    expect(await db.rows("receipts", { id: text!.id })).toEqual([text]);
     await expect(editor.set("receipts", { ...stored, id: 99 }, { qty: 4 })).rejects.toThrow("no row");
     await db.reset();
   });

@@ -201,7 +201,13 @@ export class MysqlDriver implements Driver {
         WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? AND COALESCE(GENERATION_EXPRESSION, '') = ''`,
       [schema, name],
     );
-    return columns.map((c) => ({ name: c.name, json: c.type === "json" }));
+    // Not the type alone: MariaDB's JSON is a LONGTEXT with this check, and mysql2 parses it all the same.
+    const [{ version }] = (await this.query<{ version: string }>("SELECT VERSION() AS version")) as [{ version: string }];
+    const checks = isMariaDb(version)
+      ? await this.query<{ clause: string }>("SELECT CHECK_CLAUSE AS clause FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ?", [schema, name])
+      : [];
+    const valid = new Set(checks.map((c) => c.clause.toLowerCase()));
+    return columns.map((c) => ({ name: c.name, json: c.type === "json" || valid.has(`json_valid(${this.column(c.name)})`.toLowerCase()) }));
   }
 
   async describe(table: string): Promise<TableShape> {
