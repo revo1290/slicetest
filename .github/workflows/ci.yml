@@ -93,7 +93,7 @@ jobs:
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: "${{ matrix.ruby }}" }
       - if: matrix.php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with: { php-version: "${{ matrix.php }}", extensions: pdo_sqlite, tools: composer }
       - if: matrix.go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
