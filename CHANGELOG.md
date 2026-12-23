@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Found by trying a first run the way a new user would.
+
+- **An app that doesn't become ready says why.** The message now ends with what the check saw: nothing on the port the app was given, a server on `[::1]` only (what `listen(port, "localhost")` can leave), the status of a `ready.path` that answers 500 or above, or the `ready.log` pattern that never matched.
+- **A mistyped table or column names the ones there are.** `db` steps, `toHaveRow` and `db.rows` / `count` / `one` / `insert` add the tables or columns after the database's error, with a "did you mean".
+- **A scenario file that doesn't parse is reported by its message alone**, without Vite's plugin name, file and stack frames; a file with `steps:` at the top level is told where they go.
+
 Found by adding slicetest to existing Next.js, Flask and multi-module Spring projects.
 
 - **Fixes a run on Vitest 2 going ahead.** Vitest 2 doesn't export its version, so the check for an old Vitest let it through: the run ignored slicetest's settings, ran the project's own unit tests and stayed in watch mode. The version is now read from Vitest's package, and `session`, `record` and the MCP server check it too. A Vitest that fails to load (Vitest 5 next to an older Vite) says which to update. `slicetest doctor` reports an old or unloadable Vitest, and warns about one outside `^4.1.12 || ^5.0.3`.

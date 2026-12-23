@@ -246,6 +246,9 @@ export class App {
     const ready = opts.ready;
     // A service without `ready` (e.g. a queue worker) counts as ready once it's spawned.
     if (!ready) return;
+    // The last thing the readiness check saw, for the message when time runs out.
+    let status: number | undefined;
+    let slow = false;
     let logSeen = false;
     let onLine: ((line: string) => void) | undefined;
     if ("log" in ready) {
@@ -269,16 +272,39 @@ export class App {
           try {
             const res = await fetch(this.url + ready.path, { signal: AbortSignal.timeout(1000) });
             await res.body?.cancel();
+            status = res.status;
             // Our child may not own the port yet if something else grabbed it; only trust a live child.
             if (res.status < 500 && !this.#exit) return;
-          } catch {}
+          } catch (e) {
+            status = undefined;
+            slow = (e as Error).name === "TimeoutError";
+          }
         }
         await sleep(50);
       }
-      throw new Error(`slicetest: ${this.label} did not become ready within ${timeout}ms\n${this.logs()}`);
+      const why = await this.#notReady(ready, status, slow);
+      throw new Error(`slicetest: ${this.label} did not become ready within ${timeout}ms: ${why}\n${this.logs()}`);
     } finally {
       if (onLine) this.#listeners.delete(onLine);
     }
+  }
+
+  async #notReady(ready: NonNullable<ProcessOptions["ready"]>, status: number | undefined, slow: boolean) {
+    const key = this.label.replace(/^service /, "services.");
+    if ("log" in ready) return `no line of its output matched ${key}.ready.log /${ready.log}/${ready.flags}`;
+    const url = "path" in ready ? this.url + ready.path : undefined;
+    if (status !== undefined) return `GET ${url} answered ${status}. ${key}.ready.path has to answer below 500`;
+    const at = `${this.port}`;
+    if ((await probePort(this.port, 0)) === "gone") {
+      // Node resolves "localhost" to ::1 first on some systems, and such a server takes no IPv4 connection.
+      if ((await probePort(this.port, 0, "::1")) === "open") {
+        return `it answers on [::1]:${at} but not on 127.0.0.1:${at}, where slicetest calls it. Listen on 127.0.0.1 or 0.0.0.0, not "localhost"`;
+      }
+      const given = this.label === "app" ? "{{app.port}}" : `{{${key.replace(/^services/, "service")}.port}}`;
+      return `nothing ${url ? `answered GET ${url}` : `is listening on port ${at}`}. It has to listen on port ${at}, which ${given} stands for in ${key}.env`;
+    }
+    if (!url) return `port ${at} is open but doesn't answer as a gRPC server`;
+    return slow ? `GET ${url} did not respond within 1000ms` : `GET ${url} got no HTTP response`;
   }
 }
 
@@ -355,9 +381,9 @@ class PortInUse extends Error {}
  * Connects and holds the connection for `holdMs`: "gone" if it is refused, reset or closed meanwhile (a dying
  * process may still accept for a moment). A slow connect counts as "open", so a live process is never waited for.
  */
-function probePort(port: number, holdMs: number): Promise<"open" | "gone"> {
+function probePort(port: number, holdMs: number, host = "127.0.0.1"): Promise<"open" | "gone"> {
   return new Promise((resolve) => {
-    const socket = connect({ port, host: "127.0.0.1" });
+    const socket = connect({ port, host });
     let timer: NodeJS.Timeout | undefined;
     const done = (result: "open" | "gone") => {
       clearTimeout(timer);

@@ -31,7 +31,7 @@ This does three things, and stops at the first one that needs you:
    ```
 
    Fix it and run `npx slicetest`.
-3. **Runs the scenarios.** If the first run fails, the config stays and the output says why. The usual causes are an app that doesn't read its port from `PORT` (it must listen on `{{app.port}}`), a `ready` path the app doesn't answer, or a migration command that needs another variable; the app's own output is shown next to the error.
+3. **Runs the scenarios.** If the first run fails, the config stays and the output says why. The usual causes are an app that doesn't read its port from `PORT` (it must listen on `{{app.port}}`), one that listens on `"localhost"` and ends up on `[::1]` only (slicetest calls `127.0.0.1`), a `ready` path the app doesn't answer, or a migration command that needs another variable; the app's own output is shown next to the error.
 
 `init` without `--run` only writes the files; `npx slicetest doctor` and `npx slicetest` are the other two steps.
 

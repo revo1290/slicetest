@@ -6,7 +6,7 @@ import { configDefaults } from "vitest/config";
 import { CONFIG_NAMES, resolveOptions, type ResolvedOptions, type SlicetestOptions } from "../config/config.js";
 import { buildAll } from "../environment/build.js";
 import { parseConfigText } from "../config/config-file.js";
-import { parseScenarioFile } from "../scenario-yaml/parse.js";
+import { parseScenarioFile, YamlScenarioError } from "../scenario-yaml/parse.js";
 import { userFrames } from "./stack-frames.js";
 import { setupFailed } from "./setup-state.js";
 import { appDirs, classifyChange, gitIgnored } from "./watch.js";
@@ -78,7 +78,15 @@ export function slicetestPlugin(options?: SlicetestOptions | string, cli: { incl
     transform(code, id) {
       const file = id.split("?")[0]!;
       if (!YAML_ID.test(file)) return;
-      const doc = { ...parseScenarioFile(code, path.relative(root ?? process.cwd(), file) || file), path: file };
+      let doc;
+      try {
+        doc = { ...parseScenarioFile(code, path.relative(root ?? process.cwd(), file) || file), path: file };
+      } catch (e) {
+        if (!(e instanceof YamlScenarioError) || process.env.SLICETEST_DEBUG) throw e;
+        // Not thrown here: Vite adds its plugin name, the file and its own frames to a transform error.
+        const thrown = `Object.assign(new Error(${JSON.stringify(e.message)}), { stack: ${JSON.stringify(`Error: ${e.message}`)} })`;
+        return { code: `throw ${thrown};\n`, map: null };
+      }
       const runtime = JSON.stringify(path.join(here, `../scenario-yaml/run${ext}`));
       return { code: `import { defineYamlScenarios } from ${runtime};\ndefineYamlScenarios(${JSON.stringify(doc)});\n`, map: null };
     },
