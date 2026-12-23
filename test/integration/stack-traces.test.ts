@@ -20,6 +20,8 @@ test("a mistake in a scenario file is named by the message alone", async () => {
   expect(output).toContain("$notContains");
   expect(output).toContain("expected");
   expect(output.split("\n").filter((line) => internal.test(line))).toEqual([]);
+  // A file that doesn't parse fails inside Vite's transform, which adds its plugin, file and frames.
+  expect(output).not.toMatch(/Plugin:|File:|node_modules\/vite\//);
 }, 120_000);
 
 test("a migration that fails fails the run with its message, not as an unhandled error with frames", async () => {

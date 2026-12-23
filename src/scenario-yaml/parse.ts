@@ -97,7 +97,8 @@ export function parseScenarioFile(text: string, file: string): YamlFile {
   const root = doc.contents;
   if (!isMap(root)) return fail(root, "expected a mapping with a `scenarios:` list");
   const top = doc.toJS() as Record<string, unknown>;
-  for (const key of Object.keys(top)) if (!["scenarios", "setup", "define"].includes(key)) fail(root, `unknown top-level key "${key}" (expected scenarios, setup, define)`);
+  const misplaced = "steps" in top ? ". A file holds a list of scenarios: `scenarios:`, then `- name:` with its `steps:` under it" : "";
+  for (const key of Object.keys(top)) if (!["scenarios", "setup", "define"].includes(key)) fail(root, `unknown top-level key "${key}" (expected scenarios, setup, define)${misplaced}`);
 
   const stepsOf = (seqNode: unknown, what: string): Step[] => {
     if (!isSeq(seqNode)) return fail(seqNode, `${what} must be a list of steps`);

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { editDistance } from "../util/edit-distance.js";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Driver, Row, Table } from "./drivers/driver.js";
@@ -160,7 +161,8 @@ export class Db {
       .map((c) => (c.startsWith("-") ? `${ident(c.slice(1))} DESC` : ident(c)))
       .join(", ");
     const limit = opts.limit === undefined ? "" : (this.#driver.limit?.(opts.limit) ?? ` LIMIT ${Math.trunc(opts.limit)}`);
-    return this.query<T>(`SELECT * FROM ${ident(table)}${clause} ORDER BY ${order || "1"}${limit}`, params);
+    const named = [...Object.keys(where), ...[opts.orderBy ?? []].flat().map((c) => c.replace(/^-/, ""))];
+    return this.#named(table, named, () => this.query<T>(`SELECT * FROM ${ident(table)}${clause} ORDER BY ${order || "1"}${limit}`, params));
   }
 
   /** The single row matching `where`. Throws, listing what was found, unless there is exactly one. */
@@ -179,7 +181,9 @@ export class Db {
 
   async count(table: string, where: Where = {}): Promise<number> {
     const { clause, params } = this.#where(where);
-    const [row] = await this.query<{ n: string }>(`SELECT count(*) AS n FROM ${this.#driver.ident(table)}${clause}`, params);
+    const [row] = await this.#named(table, Object.keys(where), () =>
+      this.query<{ n: string }>(`SELECT count(*) AS n FROM ${this.#driver.ident(table)}${clause}`, params),
+    );
     return Number(row!.n);
   }
 
@@ -193,7 +197,7 @@ export class Db {
 
   /** An explicit id would otherwise be handed out again by the sequence: the app's next insert would collide. */
   async #insertRow(table: string, row: Row) {
-    const stored = await this.#driver.insert(table, row);
+    const stored = await this.#named(table, Object.keys(row), () => this.#driver.insert(table, row));
     await this.#driver.syncSequences?.(table, Object.keys(row));
     return stored;
   }
@@ -308,6 +312,31 @@ export class Db {
     return tables.filter((t) => named(t) !== "django_migrations" && !(django && DJANGO_TABLES.includes(named(t))));
   }
 
+  /** Run a helper's statement; an error about a table or column there isn't also lists the ones there are. */
+  async #named<T>(table: string, columns: string[], run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (e) {
+      // The database's error stands when looking the names up fails too.
+      const hint = await this.#hint(table, columns, String((e as Error).message)).catch(() => undefined);
+      if (hint) (e as Error).message += `\n  ${hint}`;
+      throw e;
+    }
+  }
+
+  async #hint(table: string, columns: string[], message: string) {
+    const shape = await this.#driver.describe(table).catch(() => undefined);
+    if (!shape) {
+      const tables = (await this.#driver.listTables(this.opts.schemas, [])).map((t) => t.name);
+      if (tables.includes(table) || !message.includes(table.split(".").pop()!)) return;
+      return `there is no table "${table}" (tables: ${tables.join(", ")})${didYouMean(table, tables)}`;
+    }
+    const names = shape.columns.map((c) => c.name);
+    const unknown = columns.find((c) => !names.includes(c) && message.includes(c));
+    if (unknown === undefined) return;
+    return `${table} has no column "${unknown}" (columns: ${names.join(", ")})${didYouMean(unknown, names)}`;
+  }
+
   /** `WHERE ...` for a filter: `null` is IS NULL, an array is IN (...), anything else `=`. */
   #where(where: Where) {
     const d = this.#driver;
@@ -327,6 +356,11 @@ export class Db {
   async close() {
     await this.#driver.close();
   }
+}
+
+function didYouMean(name: string, names: string[]) {
+  const [best] = names.map((n) => ({ n, d: editDistance(n.toLowerCase(), name.toLowerCase()) })).sort((a, b) => a.d - b.d);
+  return best && best.d <= 2 ? `; did you mean "${best.n}"?` : "";
 }
 
 /** A data seed file: `table: [rows]`, in file order; each row a mapping of columns. */

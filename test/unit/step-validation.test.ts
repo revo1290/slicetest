@@ -238,3 +238,9 @@ test.each(ACCEPTED)("accepts %s as written", (step) => {
   const written = parse(step) as Record<string, unknown>;
   expect(parsed.scenarios[0]!.steps[0]).toEqual({ ...written, line: 8 });
 });
+
+test("one scenario written at the top of a file is told where it goes", () => {
+  expect(() => parseScenarioFile("name: create\nsteps:\n  - checkpoint: true\n", FILE)).toThrow(
+    'unknown top-level key "name" (expected scenarios, setup, define). A file holds a list of scenarios: `scenarios:`, then `- name:` with its `steps:` under it',
+  );
+});

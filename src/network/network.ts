@@ -199,6 +199,18 @@ export function connectVia(proxy: ProxyServer, host: string, port: number, ca?: 
   });
 }
 
+/** TLS inside a tunnel. The same workaround as in preload/node-proxy.cjs, which only the app loads (nodejs/node#68144). */
+function tlsOver(tunnel: net.Socket, options: tls.ConnectionOptions) {
+  const socket = tls.connect({ ...options, socket: tunnel });
+  const handle = (socket as { _handle?: { hasPendingRead?: () => boolean } })._handle;
+  const check = handle?.hasPendingRead;
+  if (handle && check) {
+    handle.hasPendingRead = () => false;
+    socket.once("secureConnect", () => (handle.hasPendingRead = check));
+  }
+  return socket;
+}
+
 /** A plain-HTTP request sent to `proxy` with the absolute URL, as proxies expect. */
 export function requestVia(proxy: ProxyServer, target: URL, options: http.RequestOptions, ca?: readonly string[]) {
   const headers = { ...(options.headers as http.OutgoingHttpHeaders), ...(proxy.auth ? { "proxy-authorization": proxy.auth } : {}) };
@@ -235,7 +247,7 @@ export async function send(url: URL, init: { method: string; headers: Headers; b
     req = https.request(url, {
       ...options,
       ca: [...ca],
-      ...(tunnel ? { agent: undefined, createConnection: () => tls.connect({ socket: tunnel, servername, ca: [...ca] }) } : {}),
+      ...(tunnel ? { agent: undefined, createConnection: () => tlsOver(tunnel, { servername, ca: [...ca] }) } : {}),
     });
   } else req = proxy ? requestVia(proxy, url, options, ca) : http.request(url, options);
   const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
