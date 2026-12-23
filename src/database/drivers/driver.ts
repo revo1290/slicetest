@@ -36,6 +36,13 @@ export interface ForeignKey {
   references: string[];
 }
 
+/** A column a statement may write: not one the database computes. */
+export interface WritableColumn {
+  name: string;
+  /** Holds JSON the driver parses when it reads the row, so it has to be written as text again. */
+  json: boolean;
+}
+
 /** What `db.make()` needs to build a valid row. */
 export interface TableShape {
   columns: Column[];
@@ -66,8 +73,12 @@ export interface Driver {
   listTables(schemas: string[], keep: string[]): Promise<Table[]>;
   /** Empty `tables` and restart their id sequences, without dropping the app's connections. */
   truncate(tables: Table[]): Promise<void>;
-  /** Insert one row and return it as stored (defaults and generated ids filled in). */
-  insert(table: string, row: Row): Promise<Row[]>;
+  /**
+   * Insert one row and return it as stored (defaults and generated ids filled in). `ownId`: with the id it
+   * has, also where only the database gives one (Postgres's GENERATED ALWAYS AS IDENTITY).
+   */
+  insert(table: string, row: Row, ownId?: boolean): Promise<Row[]>;
+  writable(table: string): Promise<WritableColumn[]>;
   /**
    * Move `table`'s id sequences past the ids it holds, after rows were inserted with explicit ids
    * (only those of `columns`, when given). Only Postgres needs it: MySQL's AUTO_INCREMENT and

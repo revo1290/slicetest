@@ -1,0 +1,279 @@
+{
+  "at": "2026-12-23T13:42:10.747Z",
+  "machine": {
+    "platform": "linux x64",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cores": 4,
+    "node": "v22.24.0"
+  },
+  "agree": 40,
+  "total": 40,
+  "scores": [
+    {
+      "suite": "polls.scenario.yaml",
+      "score": "all 26 bugs (100%)"
+    },
+    {
+      "suite": "thin.yaml",
+      "score": "3 of 23 bugs (13%)"
+    }
+  ],
+  "wallMs": {
+    "plain": [
+      1903,
+      2091,
+      2021,
+      2054,
+      2115
+    ],
+    "mutate": [
+      3782,
+      3847,
+      3851,
+      3914,
+      3815
+    ]
+  },
+  "rows": [
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "GET /polls/:id → 200: answers 500",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "GET /polls/:id → 200: answers another id",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "GET /polls/:id → 200: answers another options.b",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "GET /polls/:id → 200: answers another title",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "GET /polls/:id → 200: answers another votes.a",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "GET /polls/:id → 200: leaves id out of the response",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "GET /polls/:id → 404: answers 200",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls → 201: answers 500",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls → 201: answers another id",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls → 201: doesn't store the new polls row",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls → 201: leaves id out of the response",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls → 201: stores another option_a",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls → 201: stores another title",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls → 400: answers 200",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls/:id/votes → 204: answers 500",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls/:id/votes → 204: doesn't store the new votes row",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "POST /polls/:id/votes → 204: stores another choice",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "slack: POST /hook: makes the call twice",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "slack: POST /hook: never makes the call",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "polls.scenario.yaml",
+      "bug": "slack: POST /hook: sends another text",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "GET /polls/:id → 200: answers 500",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "GET /polls/:id → 200: answers another id",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "GET /polls/:id → 200: answers another options.b",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "GET /polls/:id → 200: answers another title",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "GET /polls/:id → 200: answers another votes.a",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "GET /polls/:id → 200: leaves id out of the response",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "GET /polls/:id → 404: answers 200",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls → 201: answers 500",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls → 201: answers another id",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls → 201: doesn't store the new polls row",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls → 201: leaves id out of the response",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls → 201: stores another option_a",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls → 201: stores another title",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls → 400: answers 200",
+      "mutate": "noticed",
+      "real": "noticed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls/:id/votes → 204: answers 500",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls/:id/votes → 204: doesn't store the new votes row",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "POST /polls/:id/votes → 204: stores another choice",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "slack: POST /hook: makes the call twice",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "slack: POST /hook: never makes the call",
+      "mutate": "missed",
+      "real": "missed"
+    },
+    {
+      "suite": "thin.yaml",
+      "bug": "slack: POST /hook: sends another text",
+      "mutate": "missed",
+      "real": "missed"
+    }
+  ]
+}

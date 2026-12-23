@@ -85,15 +85,16 @@ With Vitest, set `SLICETEST_MUTATE=1` (and `SLICETEST_MIN_SCORE=90`) for `npx vi
 - A bug is counted once for the whole run, by endpoint (`POST /orders`, `GET /orders/:id`), status and place, and one scenario that notices it is enough.
 - A scenario first runs again with nothing changed. Response fields that differ between the two runs (a time, a random token) are only expected to be there. A scenario that fails this second run is listed under `Not tried:` with the reason, as is one that calls real hosts.
 - A bug the database refuses (a foreign key, a unique index) isn't counted.
-- After a bug was noticed, the scenario runs once more unchanged. If the interrupted run left something in the app's memory that makes it fail, the app is restarted, so that isn't taken for the next bug being noticed.
+- After a run with a bug failed, the scenario runs once more unchanged. If that fails too, the app's memory may be the reason (what the interrupted run left there, a rate limit the reruns used up): the app is restarted and the bug tried again, and only a failure on the fresh app counts. A scenario that no longer passes after a restart either is listed under `Not tried:`.
+- What a scenario registers with `onTestFinished` runs after each of its runs, and `expect.assertions()` counts each run on its own. A scenario with a failed `expect.soft` isn't judged.
 - At most 300 bugs are tried per scenario; the report says when there were more.
 - The scenario runs many times, so side effects outside what slicetest resets (files, a cache of your own) happen many times too.
 
-**What it costs.** One or two reruns of the scenario per bug. A bug noticed by an earlier scenario isn't tried again. `polls.scenario.yaml` in the examples took 2.4 s without and 3.8 s with it ([measurement](../examples/mutate-check/README.md)). A scenario that waits (`within`, `vi.waitFor`) takes longer, since a check that waits for something the bug took away waits until its time is up. Narrow it with the usual filters: `npx slicetest orders -t refund --mutate`.
+**What it costs.** One or two reruns of the scenario per bug. A bug noticed by an earlier scenario isn't tried again. `polls.scenario.yaml` in the examples took 2.1 s without and 3.8 s with it ([measurement](../examples/mutate-check/README.md)). A scenario that waits (`within`, `vi.waitFor`) takes longer, since a check that waits for something the bug took away waits until its time is up. Narrow it with the usual filters: `npx slicetest orders -t refund --mutate`.
 
 **On CI.** Bugs that go unnoticed don't fail the run on their own. `--min-score <n>` does when less than n% are noticed, or when no bug could be tried; a run filtered by file, `-t`, `--tag` or a shard is exempt, as it is from `minCoverage`. On GitHub Actions the job summary gets the list as a table.
 
-**Not combined with** `--watch`, `--update`, `--repeats` or recording. **Not tried**: gRPC (the app's own and stubs), mail, what a browser page receives, response headers and cookies, rows written after the response arrived or by overlapping requests, and tables without a primary key. The changes to rows have been run on PostgreSQL, SQLite and MariaDB, not yet on SQL Server. What a score does and doesn't say is in [guarantees](guarantees.md#--mutate).
+**Not combined with** `--watch`, `--update`, `--repeats` or recording. **Not tried**: gRPC (the app's own and stubs), mail, what a browser page receives, response headers and cookies, rows written by a GET, after the response arrived or by overlapping requests, and tables without a primary key. What a score does and doesn't say is in [guarantees](guarantees.md#--mutate).
 
 ## Scenarios from your OpenAPI spec: `npx slicetest gen`
 

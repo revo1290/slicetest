@@ -33,6 +33,8 @@ export interface Observation {
   responses: ResponseSeen[];
   writes: WriteSeen[];
   calls: CallSeen[];
+  /** Rows `db.changes()` lists as inserted when the scenario ends, by table: what a check of their number sees. */
+  inserted?: Record<string, number>;
 }
 
 /** Which requests of a scenario a fault applies to: every one to this endpoint answered with this status. */
@@ -51,7 +53,7 @@ export type Fault = {
   | ({ kind: "field"; path: Path; volatile?: boolean; type?: string; sample?: unknown } & Answered)
   | ({ kind: "list"; path: Path; length?: number } & Answered)
   | ({ kind: "body" } & Answered)
-  | ({ kind: "row"; table: string } & Answered)
+  | ({ kind: "row"; table: string; count: number; inserted?: number } & Answered)
   | ({ kind: "column"; table: string; column: string; sample?: unknown } & Answered)
   | ({ kind: "update"; table: string; column: string; sample?: unknown } & Answered)
   | ({ kind: "delete"; table: string; count: number; key: Row } & Answered)
@@ -84,6 +86,7 @@ export function plan(seen: Observation, control: Observation): Fault[] {
   const out: Fault[] = [];
   for (const { values, ...fault } of faultsOf(seen)) {
     if (!again.has(fault.id)) continue;
+    if (fault.kind === "row" && seen.inserted?.[fault.table]) fault.inserted = seen.inserted[fault.table];
     if (same(values, again.get(fault.id)) && !(fault.kind === "field" && fault.volatile)) out.push(fault);
     else if (fault.kind === "field") {
       const { sample: _, ...rest } = fault;
@@ -100,6 +103,7 @@ function faultsOf(o: Observation): Found[] {
   const add = (fault: Found) => {
     const known = found.get(fault.id);
     if (!known) found.set(fault.id, fault);
+    else if ((known.kind === "row" || known.kind === "delete") && known.kind === fault.kind) known.count += fault.count;
     else if (known.values && fault.values) {
       known.values.push(...fault.values);
       if ("sample" in known) delete known.sample;
@@ -148,7 +152,7 @@ function writeFaults(w: WriteSeen, add: (f: Found) => void) {
       }
     };
     if (changes.inserted.length) {
-      add({ id: `${p.at}|row|${table}`, kind: "row", table, ...p });
+      add({ id: `${p.at}|row|${table}`, kind: "row", table, count: changes.inserted.length, ...p });
       columns(changes.inserted, Object.keys, "column");
     }
     const changed = new Map(changes.updated.map((u) => [u.after, u.changed]));

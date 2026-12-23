@@ -2,7 +2,7 @@
 // CI supplies SLICETEST_DATABASE_URL (sqlserver://…) for the SQL Server jobs. Skip
 // on Windows and in local mode unless an existing SQL Server URL is supplied.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { Db } from "../../src/database/db.js";
+import { Db, rowEditor } from "../../src/database/db.js";
 import { mssqlEngine } from "../../src/database/drivers/mssql.js";
 import type { Admin, Driver } from "../../src/database/drivers/driver.js";
 
@@ -31,6 +31,7 @@ describe.skipIf(noServer)("SQL Server", () => {
       CREATE TABLE settings ([key] NVARCHAR(50) PRIMARY KEY, value NVARCHAR(100));
       CREATE TABLE fresh (id INT IDENTITY(1,1) PRIMARY KEY, x INT);
       CREATE TABLE billing.invoices (id INT IDENTITY(100,10) PRIMARY KEY, total INT);
+      CREATE TABLE receipts (id INT IDENTITY(1,1) PRIMARY KEY, qty INT NOT NULL, total AS (qty * 2), doc NVARCHAR(MAX), version ROWVERSION, at DATETIME2(3) NOT NULL DEFAULT '2026-01-02T03:04:05');
       CREATE TABLE a (id INT PRIMARY KEY, b_id INT NULL);
       CREATE TABLE b (id INT PRIMARY KEY, a_id INT NULL REFERENCES a(id));
       ALTER TABLE a ADD CONSTRAINT a_b FOREIGN KEY (b_id) REFERENCES b(id);
@@ -233,5 +234,18 @@ describe.skipIf(noServer)("SQL Server", () => {
     expect((await admin.databases(name)).sort()).toEqual([name, `${name}_w2`].sort());
     expect(await exists()).toBe(0);
     await master.close();
+  });
+
+  test("--mutate puts a deleted row back as it was, with its id, JSON and computed columns", async () => {
+    const [stored] = await db.insert("receipts", { qty: 2, doc: JSON.stringify([{ sku: "a" }, "b"]) });
+    const editor = rowEditor(db)!;
+    await editor.remove("receipts", stored!);
+    expect(await db.count("receipts")).toBe(0);
+    await editor.add("receipts", stored!);
+    expect(await db.rows("receipts")).toEqual([{ ...stored, version: expect.anything() }]);
+    await editor.set("receipts", stored!, { qty: 3, doc: stored!.doc });
+    expect(await db.rows("receipts")).toEqual([{ ...stored, qty: 3, total: 6, version: expect.anything() }]);
+    await expect(editor.set("receipts", { ...stored, id: 99 }, { qty: 4 })).rejects.toThrow("no row");
+    await db.reset();
   });
 });

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { editDistance } from "../util/edit-distance.js";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import type { Driver, Row, Table } from "./drivers/driver.js";
+import type { Driver, Row, Table, WritableColumn } from "./drivers/driver.js";
 import { Factory } from "./factory.js";
 import { activeRedactor } from "../reporting/redact.js";
 import type { QueryList, QueryLog } from "./query-log.js";
@@ -88,7 +88,7 @@ export async function countRows(db: Db) {
   return (await counters.get(db)?.()) ?? new Map<string, number>();
 }
 
-/** Changes rows the app wrote, by primary key. Rejects when a constraint refuses it. */
+/** Changes rows the app wrote, by primary key. Rejects when a constraint refuses it or the row isn't there. */
 export interface RowEditor {
   /** The table's primary-key columns; none when it has no primary key. */
   key(table: string): string[];
@@ -145,19 +145,37 @@ export class Db {
   #editor(): RowEditor {
     const d = this.#driver;
     const find = (name: string) => this.#tables?.find((t) => t.name === name);
+    const columns = new Map<string, Promise<WritableColumn[]>>();
+    /** `row` as a statement takes it: without computed columns, and JSON as text. */
+    const writable = async (name: string, row: Row): Promise<Row> => {
+      const known = columns.get(name) ?? d.writable(name);
+      columns.set(name, known);
+      const own = (await known).filter((c) => Object.hasOwn(row, c.name));
+      return Object.fromEntries(own.map((c) => [c.name, c.json && row[c.name] !== null ? JSON.stringify(row[c.name]) : row[c.name]]));
+    };
     const run = async (name: string, row: Row, verb: (quoted: string, param: (v: unknown) => string) => string) => {
       const table = find(name);
       if (!table?.key.length) throw new Error(`slicetest: ${name} has no primary key`);
-      const params: unknown[] = [];
-      const param = (v: unknown) => d.param(params.push(v));
-      const statement = verb(table.quoted, param);
-      await d.query(`${statement} WHERE ${table.key.map((c) => `${d.column(c)} = ${param(row[c])}`).join(" AND ")}`, params);
+      const where = (param: (v: unknown) => string) => ` WHERE ${table.key.map((c) => `${d.column(c)} = ${param(row[c])}`).join(" AND ")}`;
+      const bound = async (sql: (param: (v: unknown) => string) => string) => {
+        const params: unknown[] = [];
+        const text = sql((v) => d.param(params.push(v)));
+        return d.query(text, params);
+      };
+      // A key read back less exactly than it is stored (microseconds) finds nothing, and the edit would pass for done.
+      const [found] = await bound((param) => `SELECT count(*) AS n FROM ${table.quoted}${where(param)}`);
+      if (Number(found?.n) !== 1) throw new Error(`slicetest: ${name} has no row with this key`);
+      await bound((param) => `${verb(table.quoted, param)}${where(param)}`);
     };
     return {
       key: (name) => find(name)?.key ?? [],
-      set: (name, row, columns) => run(name, row, (table, param) => `UPDATE ${table} SET ${Object.entries(columns).map(([c, v]) => `${d.column(c)} = ${param(v)}`).join(", ")}`),
+      set: async (name, row, columns) => {
+        const values = Object.entries(await writable(name, columns));
+        if (!values.length) throw new Error(`slicetest: the database computes ${Object.keys(columns).join(", ")} of ${name} itself`);
+        await run(name, row, (table, param) => `UPDATE ${table} SET ${values.map(([c, v]) => `${d.column(c)} = ${param(v)}`).join(", ")}`);
+      },
       remove: (name, row) => run(name, row, (table) => `DELETE FROM ${table}`),
-      add: async (name, row) => void (await d.insert(name, row)),
+      add: async (name, row) => void (await d.insert(name, await writable(name, row), true)),
     };
   }
 

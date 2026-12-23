@@ -53,53 +53,66 @@ export async function checkScenario(opts: { scenario: { file: string; name: stri
     check.runs++;
     return attempt();
   };
+  let brokenBy: unknown;
+  /**
+   * How the scenario takes the bug. A failure counts only when the scenario passes without the bug right
+   * after; else the app's memory may have failed it (a rate limit running out), and it is tried on a fresh app.
+   */
+  const judge = async (fault: Fault, how: Change): Promise<"passed" | "failed" | "hung" | "unapplied" | "broken"> => {
+    for (let fresh = false; ; fresh = true) {
+      const tried = await run(fault, how);
+      // Not applied: a constraint refused it, or the scenario went another way this time. Neither says anything.
+      const verdict = probe.applied ? (tried.error === undefined ? "passed" : "failed") : "unapplied";
+      if (tried.hung) {
+        await restart();
+        return "hung";
+      }
+      if (tried.error === undefined) return verdict;
+      const clean = await run();
+      if (clean.error === undefined) return verdict;
+      await restart();
+      if (!clean.hung && !fresh) continue;
+      const last = clean.hung ? clean : await run();
+      if (last.error === undefined) return verdict;
+      if (last !== clean && last.hung) await restart();
+      brokenBy = last.error;
+      return "broken";
+    }
+  };
   try {
     const control = await run();
     if (control.error !== undefined) {
-      check.stopped = `it failed when run a second time with nothing changed: ${firstLine(control.error)}`;
+      check.stopped = `it failed when run a second time with nothing changed: ${firstLine(control.error, redactor)}`;
       if (control.hung) await restart();
       return check;
     }
-    const all = plan(seen, probe.seen());
-    const faults = all.filter((f) => !known.has(f.id));
+    const faults = plan(seen, probe.seen()).filter((f) => !known.has(f.id));
     for (const [i, fault] of faults.entries()) {
       if (i === MAX_FAULTS) {
         check.stopped = `${faults.length - i} of its bugs weren't tried (at most ${MAX_FAULTS} per scenario)`;
         break;
       }
       const missing = fault.kind === "field" && fault.volatile;
-      const first = await run(fault, missing ? "missing" : "another");
-      let { hung } = first;
-      let failed = first.error !== undefined;
-      // Not applied: a constraint refused it, or the scenario went another way this time. Neither says anything.
-      if (probe.applied) {
-        const caught = failed;
-        const result: FaultResult = { fault: shown(fault, redactor), caught };
-        if (caught) known.add(fault.id);
+      let verdict = await judge(fault, missing ? "missing" : "another");
+      let judged = 0;
+      if (verdict === "passed" || verdict === "failed" || (verdict === "hung" && probe.applied)) {
+        const result: FaultResult = { fault: shown(fault, redactor), caught: verdict !== "passed" };
+        judged = 1;
+        check.results.push(result);
+        if (result.caught) known.add(fault.id);
         else if (missing) result.unmissed = true;
         else if (fault.kind === "field") {
-          const second = await run(fault, "missing");
-          result.unmissed = second.error === undefined;
-          failed = second.error !== undefined;
-          hung = second.hung;
+          verdict = await judge(fault, "missing");
+          result.unmissed = verdict === "passed";
         }
-        check.results.push(result);
       }
-      const left = faults.length - i - 1;
-      if (hung) {
-        await restart();
-        if (left) check.stopped = `it hung with "${fault.id}", so ${left} of its bugs weren't tried`;
+      const left = faults.length - i - judged;
+      if (verdict === "hung") {
+        if (left) check.stopped = `it hung with "${redactor.text(fault.id)}", so ${left} of its bugs weren't tried`;
         break;
       }
-      if (!failed) continue;
-      // A run that failed halfway can leave the app's memory in a state the next run fails on, whatever its bug.
-      let clean = await run();
-      if (clean.error !== undefined && !clean.hung) {
-        await restart();
-        clean = await run();
-      }
-      if (clean.error !== undefined) {
-        check.stopped = `it stopped passing after "${fault.id}", with the app restarted too, so ${left} of its bugs weren't tried: ${firstLine(clean.error)}`;
+      if (verdict === "broken") {
+        check.stopped = `it stopped passing after "${redactor.text(fault.id)}", with the app restarted too, so ${left} of its bugs weren't judged: ${firstLine(brokenBy, redactor)}`;
         break;
       }
     }
@@ -119,9 +132,11 @@ function shown(fault: Fault, redactor: Redactor): Fault {
   return (visible && !names.some((n) => redactor.enabled && redactor.key(n)) ? fault : rest) as Fault;
 }
 
-function firstLine(e: unknown) {
+function firstLine(e: unknown, redactor: Redactor) {
+  // `expect.soft` leaves a plain object without a prototype, which String() throws on.
+  const message = typeof e === "object" && e !== null && "message" in e ? String(e.message) : typeof e === "object" ? "it threw an object" : String(e);
   // A YAML step's error starts with where it is; the line after it says what was wrong.
-  const lines = (e instanceof Error ? e.message : String(e)).replace(/\x1b\[[0-9;]*m/g, "").split("\n").filter(Boolean);
+  const lines = redactor.text(message.replace(/\x1b\[[0-9;]*m/g, "")).split("\n").filter(Boolean);
   return lines.slice(0, 2).join(": ").slice(0, 300);
 }
 
@@ -134,14 +149,20 @@ export async function readChecks(dir: string): Promise<ScenarioCheck[]> {
   return Promise.all(files.map(async (f) => JSON.parse(await readFile(path.join(dir, f), "utf8")) as ScenarioCheck));
 }
 
-/** The bugs scenarios of any worker have caught so far. A file another worker is still writing is left for later. */
-export async function caughtSoFar(dir: string) {
-  const caught = new Set<string>();
+/** What the workers have caught so far: `ids`, from the result files in `read`. */
+export interface Caught {
+  ids: Set<string>;
+  read: Set<string>;
+}
+
+/** Adds what scenarios of any worker have caught since. A file another worker is still writing is left for later. */
+export async function updateCaught(dir: string, caught: Caught) {
   for (const f of await readdir(dir).catch(() => [])) {
+    if (caught.read.has(f)) continue;
     try {
       const check = JSON.parse(await readFile(path.join(dir, f), "utf8")) as ScenarioCheck;
-      for (const r of check.results) if (r.caught) caught.add(r.fault.id);
+      for (const r of check.results) if (r.caught) caught.ids.add(r.fault.id);
+      caught.read.add(f);
     } catch {}
   }
-  return caught;
 }

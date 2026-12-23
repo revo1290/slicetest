@@ -4,12 +4,17 @@ import { DatabaseSync } from "node:sqlite";
 const db = new DatabaseSync(process.env.DB_PATH);
 db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
 let visits = 0;
+let quota = 0;
 
 async function handle(req) {
   let body = "";
   for await (const chunk of req) body += chunk;
   const id = Number(/\/orders\/(\d+)/.exec(req.url)?.[1]);
   if (req.url === "/visits") return [200, { visits: ++visits }];
+  // Runs out for good, as an in-memory rate limit does within its window.
+  if (req.url === "/quota") return ++quota > 3 ? [429, { error: "slow down" }] : [200, {}];
+  if (req.url === "/greeting") return [200, { hello: "world" }];
+  if (req.url === "/session") return [200, { password: `pw-${++visits}` }];
   if (req.url === "/page") return [200, "<h1>Orders</h1>"];
   if (req.method === "POST" && req.url === "/orders") {
     const { item, qty } = JSON.parse(body);

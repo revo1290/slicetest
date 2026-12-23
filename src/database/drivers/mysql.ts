@@ -193,6 +193,17 @@ export class MysqlDriver implements Driver {
     return this.query(`SELECT * FROM ${this.ident(table)} WHERE ${conds.join(" AND ")}`, Object.values(where));
   }
 
+  async writable(table: string) {
+    const [schema, name] = table.includes(".") ? table.split(".", 2) : [null, table];
+    // Not EXTRA: it says DEFAULT_GENERATED for a default that is an expression.
+    const columns = await this.query<{ name: string; type: string }>(
+      `SELECT COLUMN_NAME AS name, DATA_TYPE AS type FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? AND COALESCE(GENERATION_EXPRESSION, '') = ''`,
+      [schema, name],
+    );
+    return columns.map((c) => ({ name: c.name, json: c.type === "json" }));
+  }
+
   async describe(table: string): Promise<TableShape> {
     const [schema, name] = table.includes(".") ? table.split(".", 2) : [null, table];
     const columns = await this.query<{ name: string; type: string; nullable: string; dflt: unknown; extra: string; max: number | null }>(

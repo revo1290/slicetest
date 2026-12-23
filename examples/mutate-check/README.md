@@ -13,16 +13,16 @@ It needs a database server, as the examples do (`SLICETEST_DB_SERVER=local` for 
 
 Two suites are run: [`polls.scenario.yaml`](../scenarios/polls.scenario.yaml), the example's own, and [`thin.yaml`](thin.yaml), which sends much the same requests and checks little more than their statuses. The OpenAPI specs of the example are left out, because they notice some of the bugs on their own. `thin.yaml` isn't named `*.scenario.yaml`, so that ordinary runs of the examples leave it out.
 
-## Results (2026-12-22)
+## Results (2026-12-23)
 
-One Linux cloud container (Intel Xeon @ 2.30 GHz, 4 cores), Node 22.24.0, Vitest 5.1.2, PostgreSQL 16 on the machine.
+One Linux cloud container (Intel Xeon @ 2.30 GHz, 4 cores), Node 22.24.0, Vitest 5.1.2, PostgreSQL 17 in Docker.
 
 | Suite | `--mutate` says | Real bugs that fail a scenario | Verdicts that agree |
 |---|---|---|---|
 | `polls.scenario.yaml` | notices all 26 | 20 of 20 | 20 of 20 |
 | `thin.yaml` | notices 3 of 23 | 3 of 20 | 20 of 20 |
 
-`polls.scenario.yaml` alone took 2.4 s, and 3.8 s with `--mutate` (medians of 5 runs, whole command).
+`polls.scenario.yaml` alone took 2.1 s, and 3.8 s with `--mutate` (medians of 5 runs, whole command).
 
 The example's suite wasn't at 26 to begin with. The first `--mutate` found two bugs it passed over: `GET /polls/:id` answering with another poll's `id`, and `/health` without its `ok`. Both checks were added because of it.
 

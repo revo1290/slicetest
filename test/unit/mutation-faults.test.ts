@@ -99,6 +99,12 @@ test("an inserted row can be lost or hold other values, except its key, nulls an
   ]);
 });
 
+test("several rows are one bug that knows their number, over all requests to the endpoint", () => {
+  const lines = (n: number) => ({ endpoint: "POST /orders", status: 201, keys: { lines: ["id"] }, changes: { lines: { inserted: Array.from({ length: n }, (_, i) => ({ id: i, sku: `s${i}` })), updated: [], deleted: [] } } });
+  const o = seen({ writes: [lines(2), lines(1)], inserted: { lines: 4 } });
+  expect(plan(o, o)[0]).toMatchObject({ kind: "row", count: 3, inserted: 4 });
+});
+
 test("an update can be lost column by column, and a delete can not happen", () => {
   const o = seen({
     writes: [{

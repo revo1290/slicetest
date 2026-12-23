@@ -84,6 +84,46 @@ test("snapshots are compared, not rewritten", async () => {
   expect(all.output).not.toContain("answers with an empty body");
 });
 
+/** What the report says of `file`'s own endpoints: thin.scenario.yaml runs along, as every *.scenario.yaml does. */
+const missedAt = (run: FixtureRun, at: string) => run.output.split("\n\n").find((part) => part.startsWith(`${at}\n`));
+
+test("a scenario that counts its assertions passes, and its count notices bugs in the reruns", async () => {
+  const run = await mutate("counted.case.ts");
+  expect(run.tests.get("counts its assertions")).toEqual({ status: "passed", message: "" });
+  expect(run.exitCode).toBe(0);
+  expect(run.output).not.toContain("Not tried:");
+  expect(missedAt(run, "POST /orders → 400")).toBeUndefined();
+  expect(missedAt(run, "GET /page → 200")).toContain("answers 500 instead of 200\n");
+}, 60_000);
+
+test("a scenario with a failed expect.soft fails with that alone, and isn't judged", async () => {
+  const run = await mutate("soft.case.ts");
+  const { status, message } = run.tests.get("fails softly")!;
+  expect(status).toBe("failed");
+  expect(message).toContain("to deeply equal { hello: 'nobody' }");
+  expect(message).not.toContain("TypeError");
+  expect(missedAt(run, "GET /greeting → 200")).toBeUndefined();
+}, 60_000);
+
+test("a limit in the app's memory that the reruns use up isn't taken for a bug being noticed", async () => {
+  const run = await mutate("quota.case.ts");
+  expect(run.exitCode).toBe(0);
+  expect(missedAt(run, "GET /greeting → 200")).toContain("✗ leaves hello out of the response");
+}, 60_000);
+
+test("what a scenario cleans up with onTestFinished is cleaned up before it runs again", async () => {
+  const run = await mutate("cleanup.case.ts");
+  expect(run.exitCode).toBe(0);
+  expect(run.output).not.toContain("Not tried:");
+  expect(missedAt(run, "GET /greeting → 200")).toBe("GET /greeting → 200\n  ✗ answers 500 instead of 200\n    check  expect(res).toHaveStatus(200);\n  tried in cleanup.case.ts (closes its own server when it is through)");
+}, 60_000);
+
+test("the reason a scenario wasn't judged doesn't print its secrets", async () => {
+  const run = await mutate("secret.case.ts");
+  expect(run.output).toContain("secret.case.ts (gets the same password): it failed when run a second time");
+  expect(run.output).not.toContain("pw-");
+}, 60_000);
+
 test("SLICETEST_MIN_SCORE fails a full run below it, and a filtered one says it isn't checked", async () => {
   const [full, part, wrong] = await Promise.all([
     mutate("thin.scenario.yaml", { SLICETEST_MIN_SCORE: "50" }),

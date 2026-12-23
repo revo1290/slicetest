@@ -61,7 +61,7 @@ slack: POST /hook
 
 A second Slack message on every poll would have passed. Each finding comes with the check that catches it, where one fits on a line, ready to paste.
 
-Mutation testing usually changes the source code, so it needs a tool per language and a rebuild per mutant. This changes what crosses the app's boundaries instead, so it works for an app in any language, with the app left running. That run took 2 seconds; the example suite takes 2.4 s without `--mutate` and 3.8 s with it. To see whether the verdicts hold, 20 real bugs were written into the example app's source and run against two suites: [all 40 verdicts agreed](examples/mutate-check/README.md), on one small app. It can't tell whether an expected value is right, or find a bug for an input no scenario sends ([what a score means](docs/guarantees.md#--mutate)). [How it works, and `--min-score` for CI](docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate).
+Mutation testing usually changes the source code, so it needs a tool per language and a rebuild per mutant. This changes what crosses the app's boundaries instead, so it works for an app in any language, with the app left running. That run took 2 seconds; the example suite takes 2.1 s without `--mutate` and 3.8 s with it. To see whether the verdicts hold, 20 real bugs were written into the example app's source and run against two suites: [all 40 verdicts agreed](examples/mutate-check/README.md), on one small app. It can't tell whether an expected value is right, or find a bug for an input no scenario sends ([what a score means](docs/guarantees.md#--mutate)). [How it works, and `--min-score` for CI](docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate).
 
 ## Why, and when not to use it
 

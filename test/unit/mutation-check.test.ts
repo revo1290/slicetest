@@ -63,14 +63,34 @@ test("a bug the scenario fails on is caught, and one it passes with isn't", asyn
   expect(t.log.at(-1)).toBe("off");
 });
 
-test("what a failed run leaves in the app's memory isn't taken for the next bug being noticed", async () => {
+test("a bug whose run leaves the app's memory dirty is caught when a fresh app fails on it too", async () => {
   const t = trial((f, _, state) => {
     if (state.dirty) return FAILED;
     return f?.kind === "status" ? { ...FAILED, dirty: true } : {};
   });
   const { results } = await t.run();
   expect(results.filter((r) => r.caught).map((r) => r.fault.kind)).toEqual(["status"]);
-  expect(t.log.slice(0, 5)).toEqual(["clean", "GET /a → 200|status", "clean", "restart", "clean"]);
+  expect(t.log.slice(0, 8)).toEqual(["clean", "GET /a → 200|status", "clean", "restart", "GET /a → 200|status", "clean", "restart", "clean"]);
+});
+
+test("a run that fails because the app's memory ran out of something doesn't count as the bug being noticed", async () => {
+  // A rate limit of three requests: the fourth run since the last start fails, whatever the bug.
+  let used = 0;
+  const t = trial((_, __, state) => {
+    if (!state.dirty) used = 0;
+    state.dirty = true;
+    return ++used > 3 ? FAILED : {};
+  });
+  const { results, stopped } = await t.run();
+  expect(results.map((r) => [r.fault.kind, r.caught, r.unmissed])).toEqual([
+    ["status", false, undefined],
+    ["field", false, true],
+    ["field", false, true],
+    ["uncalled", false, undefined],
+    ["twice", false, undefined],
+  ]);
+  expect(stopped).toBeUndefined();
+  expect(t.known.size).toBe(0);
 });
 
 test("nor is what a run without a field leaves there, when another value of it went unnoticed", async () => {
@@ -101,8 +121,16 @@ test("a scenario that no longer passes even with the app restarted is given up o
     return broken ? FAILED : {};
   });
   const { results, stopped } = await t.run();
-  expect(results).toHaveLength(1);
-  expect(stopped).toMatch(/^it stopped passing after "GET \/a → 200\|status", with the app restarted too, so 4 of its bugs weren't tried: noticed$/);
+  // Nor is the bug it was on: anything could have failed that run.
+  expect(results).toEqual([]);
+  expect(t.known.size).toBe(0);
+  expect(stopped).toMatch(/^it stopped passing after "GET \/a → 200\|status", with the app restarted too, so 5 of its bugs weren't judged: noticed$/);
+});
+
+test("the reason a scenario wasn't judged keeps its secrets, and reads an expect.soft failure", async () => {
+  const soft = Object.assign(Object.create(null), { message: "expected { password: 'hunter2' } to be nothing" });
+  const { stopped } = await trial(() => ({ error: soft })).run();
+  expect(stopped).toBe("it failed when run a second time with nothing changed: expected { password: '[redacted]' } to be nothing");
 });
 
 test("a scenario that fails with nothing changed is not judged", async () => {

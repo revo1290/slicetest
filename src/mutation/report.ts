@@ -121,7 +121,7 @@ function describe(missed: Missed[]): string[] {
       case "body":
         return "answers with an empty body";
       case "row":
-        return `doesn't store the new ${"table" in f ? f.table : ""} row`;
+        return f.kind === "row" ? `doesn't store the new ${f.table} row${f.count === 1 ? "" : "s"}` : "";
       case "column":
         return `stores another ${names(list)} in ${"table" in f ? f.table : ""}`;
       case "update":
@@ -172,7 +172,8 @@ function rowCheck(yaml: boolean, table: string, faults: Fault[]) {
   const where = Object.fromEntries(faults.flatMap((f) => ((f.kind === "column" || f.kind === "update") && f.sample !== undefined && (f.sample === null || typeof f.sample !== "object") ? [[f.column, f.sample]] : [])));
   if (Object.keys(where).length) checks.push(row(where, 1));
   // Counted, not named: the columns are checked already, or no single value stands for them.
-  else if (faults.some((f) => f.kind === "row")) checks.push(yaml ? `- ${flow({ changes: { [table]: { inserted: 1 } } })}` : `expect((await db.changes())[${literal(table)}]?.inserted).toHaveLength(1);`);
+  const inserted = faults.find((f) => f.kind === "row")?.inserted;
+  if (inserted && !Object.keys(where).length) checks.push(yaml ? `- ${flow({ changes: { [table]: { inserted } } })}` : `expect((await db.changes())[${literal(table)}]?.inserted).toHaveLength(${inserted});`);
   const deleted = faults.find((f) => f.kind === "delete");
   if (deleted?.kind === "delete") checks.push(row(deleted.key, 0));
   return checks.join(yaml ? "\n           " : " ") || undefined;

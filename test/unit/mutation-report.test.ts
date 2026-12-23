@@ -10,7 +10,7 @@ const check = (results: FaultResult[], rest: Partial<ScenarioCheck> = {}): Scena
 const text = (...checks: ScenarioCheck[]) => formatMutation(summarize(checks), "/repo").text;
 
 test("a bug is caught when any scenario catches it, and counts once", () => {
-  const fault = missed({ kind: "row", table: "polls", ...answered });
+  const fault = missed({ kind: "row", table: "polls", count: 1, ...answered });
   const s = summarize([check([fault]), check([{ ...fault, caught: true }]), check([missed({ kind: "uncalled", ...called })])]);
   expect(s).toMatchObject({ total: 2, caught: 1, percent: 50 });
   expect(s.missed.map((m) => m.fault.kind)).toEqual(["uncalled"]);
@@ -30,7 +30,7 @@ test("--min-score isn't met by a run that tried nothing", () => {
 });
 
 test("the percentage is rounded down, so 100% means every bug", () => {
-  const caught = Array.from({ length: 299 }, (_, i) => ({ ...missed({ kind: "row", table: `t${i}`, ...answered }), caught: true }));
+  const caught = Array.from({ length: 299 }, (_, i) => ({ ...missed({ kind: "row", table: `t${i}`, count: 1, ...answered }), caught: true }));
   expect(summarize([check([...caught, missed({ kind: "uncalled", ...called })])]).percent).toBe(99);
 });
 
@@ -44,7 +44,7 @@ test("what nothing noticed is grouped by where it happens, with the checks that 
   const results = [
     missed({ kind: "field", path: ["id"], type: "number", volatile: true, ...answered }, { unmissed: true }),
     missed({ kind: "field", path: ["owner", "name"], type: "string", sample: "Ann", ...answered }, { unmissed: false }),
-    missed({ kind: "row", table: "polls", ...answered }),
+    missed({ kind: "row", table: "polls", count: 1, ...answered }),
     missed({ kind: "column", table: "polls", column: "title", sample: "Tea", ...answered }),
     missed({ kind: "column", table: "polls", column: "open", sample: true, ...answered }),
     missed({ kind: "twice", times: 1, ...called }),
@@ -90,6 +90,14 @@ test("an update, a delete, a short list, an empty page, a wrong status and a cal
   expect(out).toContain("✗ never makes the call\n    check  - { received: slack, call: POST /hook }\n");
 });
 
+test("several new rows are asked for by how many db.changes() lists, not one", () => {
+  const results = [missed({ kind: "row", table: "lines", count: 3, inserted: 4, ...answered })];
+  expect(text(check(results))).toContain("✗ doesn't store the new lines rows\n    check  - { changes: { lines: { inserted: 4 } } }\n");
+  expect(text(check(results, { file: "/repo/a.test.ts" }))).toContain('check  expect((await db.changes())["lines"]?.inserted).toHaveLength(4);');
+  // The scenario deleted them again: there is no number to ask for.
+  expect(text(check([missed({ kind: "row", table: "lines", count: 3, ...answered })]))).not.toContain("check");
+});
+
 test("a field of every entry of a list has no check on one line, so none is made up", () => {
   const out = text(check([missed({ kind: "field", path: ["items", null, "id"], type: "number", ...answered }, { unmissed: true })]));
   expect(out).toContain("  ✗ leaves items[].id out of the response\n  tried in");
@@ -109,7 +117,7 @@ test("scenarios that couldn't be tried are named, and a run with nothing to try 
 Not tried:
   scenarios/polls.scenario.yaml (creates a poll): it failed when run a second time with nothing changed: nope
 `);
-  expect(text(check([{ ...missed({ kind: "row", table: "polls", ...answered }), caught: true }]))).toBe("slicetest: the scenarios notice the 1 bug tried (100%).\n");
+  expect(text(check([{ ...missed({ kind: "row", table: "polls", count: 1, ...answered }), caught: true }]))).toBe("slicetest: the scenarios notice the 1 bug tried (100%).\n");
 });
 
 test("the job summary has the score and a row per place", () => {

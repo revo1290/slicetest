@@ -73,6 +73,14 @@ export class Probe {
     this.#open.clear();
   }
 
+  /** `seen()`, with how many rows of each table are new to `db.changes()`. */
+  async seenInFull(): Promise<Observation> {
+    const seen = this.seen();
+    if (!seen.writes.length) return seen;
+    const changes = await this.traffic.db.changes();
+    return { ...seen, inserted: Object.fromEntries(Object.entries(changes).map(([table, c]) => [table, c.inserted.length])) };
+  }
+
   /** What the scenario did since `watch()` or `again()`. */
   seen(): Observation {
     const { http, stubs } = this.traffic;

@@ -134,13 +134,21 @@ export class PostgresDriver implements Driver {
     if (dirty.length > 0) await this.client.query(`TRUNCATE ${dirty.map((t) => t.quoted).join(", ")} RESTART IDENTITY CASCADE`);
   }
 
-  async insert(table: string, row: Row) {
+  async insert(table: string, row: Row, ownId = false) {
     const cols = Object.keys(row);
     const sql =
       cols.length === 0
         ? `INSERT INTO ${this.ident(table)} DEFAULT VALUES RETURNING *`
-        : `INSERT INTO ${this.ident(table)} (${cols.map((c) => this.ident(c)).join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING *`;
+        : `INSERT INTO ${this.ident(table)} (${cols.map((c) => this.ident(c)).join(", ")})${ownId ? " OVERRIDING SYSTEM VALUE" : ""} VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING *`;
     return this.query(sql, Object.values(row));
+  }
+
+  async writable(table: string) {
+    return this.query<{ name: string; json: boolean }>(
+      `SELECT attname AS name, atttypid IN ('json'::regtype, 'jsonb'::regtype) AS json
+         FROM pg_attribute WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped AND attgenerated = ''`,
+      [this.ident(table)],
+    );
   }
 
   /** Columns backed by a sequence, per table: looked up once, since most inserts don't give their ids. */
