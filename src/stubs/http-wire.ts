@@ -32,6 +32,14 @@ export async function readHttpCall(req: http.IncomingMessage, res: http.ServerRe
   return call;
 }
 
+/** The call as if its body had been `body`. */
+export function rewriteBody(call: RecordedCall, body: string) {
+  call.body = body;
+  call.json = parseJson(body);
+  if (isForm(call.headers["content-type"])) call.form = parseForm(body);
+  call.graphql = graphqlOf(call);
+}
+
 export function sendHttp(call: RecordedCall, res: http.ServerResponse, out: StubResponse) {
   if (out.body instanceof ArrayBuffer || (ArrayBuffer.isView(out.body) && !(out.body instanceof Uint8Array))) {
     const view = out.body as ArrayBuffer | ArrayBufferView;

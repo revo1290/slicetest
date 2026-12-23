@@ -56,7 +56,7 @@ async function runSteps(doc: YamlFile, sc: YamlScenario, steps: Step[], ctx: Sce
       const label = activeRedactor().text(step.name ?? action.label(step));
       const where = `${doc.file}:${step.line} (${sc.name}, ${[...trail, `step ${i + 1}: ${label}`].join(" → ")})`;
       const ciDir = inject("slicetestDb")?.ciDir;
-      if (ciDir && doc.path) {
+      if (ciDir && doc.path && !currentRuntime()?.probe?.rerunning) {
         const message = activeRedactor().text((e instanceof Error ? e.message : String(e)).replace(/\x1b\[[0-9;]*m/g, ""));
         recordYamlFailure(ciDir, { file: doc.path, line: step.line, scenario: sc.name, step: [...trail, `step ${i + 1}: ${label}`].join(" → "), message });
       }

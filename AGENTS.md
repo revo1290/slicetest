@@ -17,6 +17,7 @@ The package entry points live in `src/`. `index.ts` serves `slicetest`, `vitest.
 | `stubs/` | Outbound HTTP, GraphQL and gRPC stubs, upstream recording and replay, HAR import, test mail and OIDC. |
 | `scenario-yaml/` | Parse and execute YAML scenarios, and generate replayable YAML from recorded traffic. `step.ts` lists the step kinds and their types; `steps/` holds what each kind may contain (the parser's rules) and `actions/` what running it does, each a `Record` over the kinds, so a kind missing from either doesn't compile. Parsed keys must match `schema/scenario.schema.json`. |
 | `browser/` | The Playwright page of `slicetest/browser`: one browser per runtime, a context per scenario, and its part of the failure output. It reaches the runtime through `Runtime.extension()` and `ContextExtension`, so Playwright's types stay out of the other entry points. |
+| `mutation/` | `--mutate`: which bugs to simulate (`faults.ts`), applying one through the `Probe` that the HTTP client, the stubs and the DB helper consult, judging the reruns (`check.ts`) and the report. Nothing here runs in a normal run. |
 | `assertions/` | Vitest matchers and inline schema assertions. |
 | `reporting/` | Trace, timeline, diagrams, CI and session output, and the redactor. Run output and persisted diagnostics go through the run's redactor. |
 | `session/`, `record/` | Long-running session and interactive recorder. Both use the YAML scenario writer. The MCP adapter delegates to the session actions and leaves SQL and file checks with the code that performs those operations. |
@@ -35,7 +36,7 @@ Put shared behavior with the module that owns it. The runner and commands compos
 
 Use the smallest boundary that can show a user-visible regression. For example, test OpenAPI response validation with an input and its error, and test whether filtered runs enforce the coverage threshold with a real Vitest run. `test/fixtures/` contains the small apps and scenarios used by the integration tests, and `test/support/` contains their runners and process helpers. Keep assertions in the tests.
 
-The Node, Python and Spring Boot apps in `examples/` run the same scenarios. If startup or session execution changes, rerun the measurements in `examples/agent-loop/`. If the comparison suites change, rerun `examples/comparison/measure.mjs` and `diagnose.mjs` to update their results. If browser scenarios change, rerun `examples/browser-vs-api/measure.mjs`. If the reset between scenarios or the per-scenario path of a run changes, rerun `examples/scale/reset.mjs` (with `DIST=` set to a build of the commit before, to compare) and `suite.mjs`.
+The Node, Python and Spring Boot apps in `examples/` run the same scenarios. If startup or session execution changes, rerun the measurements in `examples/agent-loop/`. If the comparison suites change, rerun `examples/comparison/measure.mjs` and `diagnose.mjs` to update their results. If browser scenarios change, rerun `examples/browser-vs-api/measure.mjs`. If the bugs `--mutate` tries or how it judges them change, rerun `examples/mutate-check/measure.mjs`; every verdict should still agree. If the reset between scenarios or the per-scenario path of a run changes, rerun `examples/scale/reset.mjs` (with `DIST=` set to a build of the commit before, to compare) and `suite.mjs`.
 
 ## Commands
 

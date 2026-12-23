@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`npx slicetest --mutate`: would the scenarios notice a bug?** Runs every passing scenario again with one bug at a time in the app's responses, the rows it wrote and its stub calls (a field missing, a column with another value, a call made twice, …), and lists the ones no scenario notices, with the check to add. The app isn't changed or rebuilt, so it works for any language. `--min-score <n>` fails a full run that notices less than n% of them; without it the exit code doesn't change. `SLICETEST_MUTATE=1` and `SLICETEST_MIN_SCORE` do the same with Vitest. [docs/cli.md](docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate) says what is and isn't tried, and [examples/mutate-check](examples/mutate-check/README.md) compares its verdicts with 20 real bugs in the example app.
+
 - **Fixes `socket hang up` now and then on Node 22.24.0, 24.24.0 and 26.15.0.** On those versions Node can take the answer to a TLS handshake inside a tunnel for leftovers of an earlier response, and fail the request before it is sent ([nodejs/node#68144](https://github.com/nodejs/node/issues/68144)). slicetest puts such a tunnel in front of the app with `hosts`, `offline` and recordings, so clients built on `agent-base` (`https-proxy-agent`, `gaxios`) were hit, and so was recording through a company proxy. Both now go through.
 
 Found by trying a first run the way a new user would.

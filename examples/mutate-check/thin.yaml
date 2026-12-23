@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../schema/scenario.schema.json
+# The requests of ../scenarios/polls.scenario.yaml with little more than their statuses checked.
+scenarios:
+  - name: a poll is created
+    steps:
+      - stub: slack
+        on: POST /hook
+        reply: { status: 200, body: ok }
+      - request: POST /polls
+        json: { title: Tea?, a: "yes", b: "no" }
+        expect: { status: 201 }
+
+  - name: a poll without options is refused
+    steps:
+      - request: POST /polls
+        json: { title: Tea? }
+        expect: { status: 400 }
+
+  - name: a vote is taken and the poll read
+    steps:
+      - request: POST /polls/1/votes
+        json: { choice: a }
+      - request: GET /polls/1
+        expect: { json: { title: 朝食は？ } }
+
+  - name: an unknown poll and the health check answer
+    steps:
+      - request: GET /polls/999
+      - request: GET /health

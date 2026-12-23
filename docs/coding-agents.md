@@ -8,6 +8,7 @@ An agent that changes a backend can check the change the way it would check a we
 2. `session request POST /polls --json '…'` and read the whole report: the response, the rows written, the stub calls, the SQL, the app's output. A stray row in another table, a service called twice or `×20` on one query shape shows there before any test is written.
 3. Fix the code and send the request again: the session restarts the app on its own when the source changes.
 4. `session save <name>`, review the expectations against the requirement, and run `npx slicetest <name>`.
+5. `npx slicetest <name> --mutate` lists the bugs the new scenario wouldn't notice, each with the check to add. Take the expected values from the requirement, not from the suggestion.
 
 The checks come from outside the app, so an agent can't pass them by mocking the app's internals. They don't say whether the expected values are right, though: [what a report shows and doesn't](guarantees.md#slicetest-session-reports).
 

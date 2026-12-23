@@ -1,4 +1,5 @@
 import type { ResolvedOptions } from "../config/config.js";
+import type { MutationRun } from "../mutation/check.js";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -7,6 +8,8 @@ declare module "vitest" {
     slicetestSetupError: string;
     /** Watch mode: set while the rebuild after a change to the app's source fails. */
     slicetestWatch: { buildError?: string };
+    /** `--mutate`: null for an ordinary run. */
+    slicetestMutation: MutationRun | null;
     slicetestDb: { adminUrl: string; template: string; prefix: string; coverageDir?: string; recordDir?: string; ciDir?: string; usageDir?: string; grpcCoverageDir?: string; startupDir?: string };
   }
 }

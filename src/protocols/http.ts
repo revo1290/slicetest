@@ -57,6 +57,15 @@ export function parseEvents(text: string): ServerEvent[] {
   return out;
 }
 
+type Answer = { status: number; text: string };
+/** `--mutate`: told of each request to the app, and returns what turns its answer into the one the scenario gets. */
+type Probe = (method: string, path: string) => Promise<((answer?: Answer) => Promise<Answer | undefined>) | undefined>;
+
+/** Not a method: it isn't for scenarios. */
+export function probeRequests(client: HttpClient, probe: Probe) {
+  probes.set(sessionOf(client), probe);
+}
+
 type QueryValue = string | number | boolean;
 
 export interface RequestOptions {
@@ -84,6 +93,10 @@ class Session {
   listeners: ((res: HttpResponse) => void)[] = [];
 }
 
+const probes = new WeakMap<Session, Probe>();
+
+let sessionOf: (client: HttpClient) => Session;
+
 const HISTORY = 20;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
@@ -96,6 +109,10 @@ function withoutContentType(headers: Record<string, string> | undefined, body: u
 /** HTTP client bound to the app under test. Keeps cookies for the duration of a scenario. */
 export class HttpClient {
   #session: Session;
+
+  static {
+    sessionOf = (client) => client.#session;
+  }
 
   constructor(
     readonly baseUrl: string,
@@ -262,6 +279,7 @@ export class HttpClient {
       if (!headers.has("content-type")) headers.set("content-type", "application/json");
     }
 
+    const probed = stub ? undefined : await probes.get(this.#session)?.(method, url.pathname);
     const started = performance.now();
     const request = { headers: Object.fromEntries(headers), body: describePayload(payload) };
     let res: Response;
@@ -273,6 +291,7 @@ export class HttpClient {
       timeline.set(failed, { start: started, end: performance.now() });
       sent.set(failed, request);
       this.#record(failed);
+      await probed?.();
       throw new Error(`slicetest: ${method} ${failed.url}: ${requestFailure(e, cause, opts.timeout)}`, { cause: e });
     }
     if (!stub) for (const cookie of res.headers.getSetCookie()) this.#storeCookie(cookie, url.pathname);
@@ -286,12 +305,17 @@ export class HttpClient {
       timeline.set(failed, { start: started, end: performance.now() });
       sent.set(failed, request);
       this.#record(failed);
+      await probed?.();
       const why =
         (e as Error).name === "TimeoutError"
           ? `answered ${res.status}${type ? ` (${type})` : ""} but the body didn't finish within ${opts.timeout}ms (http timeout)${/event-stream/i.test(type ?? "") ? "; the event stream has to end for its events to be checked" : ""}`
           : `the connection broke while reading the ${res.status} response's body: ${(e as Error).message}`;
       throw new Error(`slicetest: ${method} ${failed.url}: ${why}`, { cause: e });
     }
+    const durationMs = Math.round(performance.now() - started);
+    const ended = performance.now();
+    const answer = (await probed?.({ status: res.status, text })) ?? { status: res.status, text };
+    text = answer.text;
     let json: unknown;
     try {
       json = text ? JSON.parse(text) : undefined;
@@ -299,14 +323,14 @@ export class HttpClient {
     const out: HttpResponse = {
       method,
       url: stub ? url.href : url.pathname + url.search,
-      status: res.status,
+      status: answer.status,
       headers: res.headers,
       text,
       json,
-      durationMs: Math.round(performance.now() - started),
+      durationMs,
       ...(/^text\/event-stream\b/i.test(res.headers.get("content-type") ?? "") ? { events: parseEvents(text) } : {}),
     };
-    timeline.set(out, { start: started, end: performance.now() });
+    timeline.set(out, { start: started, end: ended });
     sent.set(out, request);
     this.#record(out);
     // Listeners (contract checks, coverage) are about the app's responses only.

@@ -1,0 +1,12 @@
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item TEXT NOT NULL,
+  qty INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('new', 'paid')),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE lines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES orders (id),
+  note TEXT NOT NULL
+);

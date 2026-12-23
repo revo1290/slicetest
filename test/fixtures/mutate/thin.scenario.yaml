@@ -1,0 +1,10 @@
+# Passes, and checks next to nothing: what --mutate is for.
+scenarios:
+  - name: an order is accepted
+    steps:
+      - stub: pay
+        on: POST /charges
+        reply: { status: 200 }
+      - request: POST /orders
+        json: { item: tea, qty: 2 }
+        expect: { status: 201 }
