@@ -1,5 +1,6 @@
 import { clearScenarioDeadline, setScenarioDeadline } from "../environment/deadline.js";
-import { test } from "vitest";
+import { inject, test } from "vitest";
+import "./provided.js";
 import type { Runtime, ScenarioContext } from "./runtime.js";
 
 // Kept on globalThis so it survives the setup file and the test file loading
@@ -47,9 +48,13 @@ export function tagsSelected(tags: readonly string[] = [], filter = process.env.
 function define<C extends ScenarioContext>(register: Register, extension?: ContextExtension<C>) {
   return (name: string, body: (ctx: C) => Promise<void> | void, options?: number | ScenarioOptions) => {
     const { timeout, tags } = typeof options === "number" ? { timeout: options, tags: undefined } : (options ?? {});
+    // Not left to the `repeats` config option: Vitest 4 drops it without a word and runs once.
+    const repeats = inject("slicetestRepeats");
     // Scenarios the tag filter leaves out show as skipped, so the filter is visible in the summary.
     return (tagsSelected(tags) ? register : test.skip)(
       name,
+      // An explicit undefined would hide a surrounding describe's own value.
+      { ...(timeout !== undefined ? { timeout } : {}), ...(repeats !== undefined ? { repeats } : {}) },
       async ({ onTestFailed, task }) => {
         const runtime = slot[KEY];
         if (!runtime) {
@@ -99,7 +104,6 @@ function define<C extends ScenarioContext>(register: Register, extension?: Conte
         await runtime.reportDiagram(file, task.name, false);
         await runtime.reportScenario({ file, name: task.name, id: task.id, tags, failed: false, startedAt, t0 });
       },
-      timeout,
     );
   };
 }
