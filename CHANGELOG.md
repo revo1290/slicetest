@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Tightens an existing check: `npx slicetest --repeats <n>` repeats on Vitest 4 too.** It ran every scenario once there. Vitest 4 has no `repeats` setting for a whole run and ignored it without a word, so the run was green after one pass; only Vitest 5 repeated. Each scenario now carries the count itself, on both. A `--repeats` run that was green on Vitest 4 may now find a flaky scenario.
 - **Fixes `socket hang up` now and then on Node 22.24.0, 24.24.0 and 26.15.0.** On those versions Node can take the answer to a TLS handshake inside a tunnel for leftovers of an earlier response, and fail the request before it is sent ([nodejs/node#68144](https://github.com/nodejs/node/issues/68144)). slicetest puts such a tunnel in front of the app with `hosts`, `offline` and recordings, so clients built on `agent-base` (`https-proxy-agent`, `gaxios`) were hit, and so was recording through a company proxy. Both now go through.
 
 Found by trying a first run the way a new user would.
