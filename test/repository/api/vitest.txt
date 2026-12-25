@@ -36,6 +36,7 @@ interface SlicetestOptions {
 function slicetestPlugin(options?: SlicetestOptions | string, cli?: {
     include?: string[];
     configFile?: string;
+    repeats?: number;
 }): Plugin;
 
 // YAML_SCENARIOS

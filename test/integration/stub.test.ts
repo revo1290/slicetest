@@ -368,3 +368,24 @@ test("multipart fields named like Object's own properties are read as sent", asy
   expect(Object.getOwnPropertyDescriptor(form, "__proto__")?.value).toEqual({ filename: "p.txt", type: "text/plain", size: 1, text: "x" });
   expect(Object.getPrototypeOf(form)).toBe(Object.prototype);
 });
+
+test("a handler of the scenario before that fails late isn't counted against the next one", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let entered = 0;
+  const late = async () => {
+    entered++;
+    await held;
+    throw new Error("too late");
+  };
+  stub.on("GET", "/route").reply(late);
+  stub.fallback(late);
+  const answers = [fetch(`${stub.url}/route`), fetch(`${stub.url}/fallback`)];
+  while (entered < 2) await new Promise((r) => setTimeout(r, 5));
+  // The next scenario.
+  stub.reset();
+  release();
+  // The app that called is still answered.
+  expect((await Promise.all(answers)).map((r) => r.status)).toEqual([500, 502]);
+  expect(stub.handlerErrors()).toEqual([]);
+});

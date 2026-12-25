@@ -1,7 +1,8 @@
 import { clearScenarioDeadline, setScenarioDeadline } from "../environment/deadline.js";
-import { test } from "vitest";
+import { inject, test } from "vitest";
 import { mutating } from "../mutation/probe.js";
 import { runMutated } from "../mutation/rerun.js";
+import "./provided.js";
 import type { Runtime, ScenarioContext } from "./runtime.js";
 
 // Kept on globalThis so it survives the setup file and the test file loading
@@ -49,9 +50,14 @@ export function tagsSelected(tags: readonly string[] = [], filter = process.env.
 function define<C extends ScenarioContext>(register: Register, extension?: ContextExtension<C>) {
   return (name: string, body: (ctx: C) => Promise<void> | void, options?: number | ScenarioOptions) => {
     const { timeout, tags } = typeof options === "number" ? { timeout: options, tags: undefined } : (options ?? {});
+    // Not left to the `repeats` config option: Vitest 4 drops it without a word and runs once.
+    const repeats = inject("slicetestRepeats");
     // Scenarios the tag filter leaves out show as skipped, so the filter is visible in the summary.
     return (tagsSelected(tags) ? register : test.skip)(
       name,
+      // An explicit undefined would hide a surrounding describe's own value.
+      // With `--mutate` the test lasts as long as all of its runs; runMutated() times each one.
+      { ...(mutating() ? { timeout: 0 } : timeout !== undefined ? { timeout } : {}), ...(repeats !== undefined ? { repeats } : {}) },
       async ({ onTestFailed, task }) => {
         const runtime = slot[KEY];
         if (!runtime) {
@@ -74,9 +80,10 @@ function define<C extends ScenarioContext>(register: Register, extension?: Conte
         /** `limit`: how long this run may take, for the waits inside it; `rerun`: with a bug of `--mutate` in place. */
         const run = async (limit: number | undefined, rerun = false) => {
           const started = Date.now();
-          await runtime.beforeScenario();
+          // Before the reset: its wait for a lock ends with the scenario's timeout.
           setScenarioDeadline(started, limit);
           try {
+            await runtime.beforeScenario();
             if (!extension) {
               await body(runtime.context() as C);
             } else {
@@ -110,7 +117,6 @@ function define<C extends ScenarioContext>(register: Register, extension?: Conte
         }
         await passed();
       },
-      mutating() ? 0 : timeout,
     );
   };
 }

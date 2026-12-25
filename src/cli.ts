@@ -203,7 +203,7 @@ async function runScenarios(configPath: string, values: ReturnType<typeof parseC
       testNamePattern: selection.name,
       ...run,
     },
-    { plugins: [slicetestPlugin(options, { include: include ?? [YAML_SCENARIOS], configFile: configPath })] },
+    { plugins: [slicetestPlugin(options, { include: include ?? [YAML_SCENARIOS], configFile: configPath, repeats: run.repeats })] },
   );
   if (!values.watch) await vitest?.close();
 }

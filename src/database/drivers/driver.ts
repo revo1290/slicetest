@@ -51,6 +51,33 @@ export interface TableShape {
   checks: string[];
 }
 
+/** A reset's wait for another connection's lock ran out. */
+export class LockWaitError extends Error {
+  /** `holders`: the connections that may hold it, one line each, as far as the server says. */
+  constructor(
+    readonly holders: string[],
+    cause: unknown,
+  ) {
+    super("lock wait timed out", { cause });
+  }
+}
+
+// An unterminated quote runs to the end: servers cut long statements inside a value too.
+const LITERAL = /'(?:\\[\s\S]|''|[^'\\])*(?:'|$)|\$([A-Za-z_]\w*)?\$[\s\S]*?(?:\$\1\$|$)|(?<![\w"`.$])-?\d+(?:\.\d+)?\b/g;
+/** MySQL also quotes strings with `"`, which elsewhere quotes names. */
+const DOUBLE_QUOTED = /"(?:\\[\s\S]|""|[^"\\])*(?:"|$)/g;
+
+/**
+ * One line about a connection holding a lock, its statement cut short. The values in it are left out: it is printed
+ * in CI logs, and no name says which of them is a password.
+ */
+export function holderLine(what: string, statement: unknown, { doubleQuoted = false } = {}) {
+  let text = String(statement ?? "");
+  if (doubleQuoted) text = text.replace(DOUBLE_QUOTED, "?");
+  const sql = text.replace(LITERAL, "?").replace(/\s+/g, " ").trim();
+  return sql ? `${what}, last statement: ${sql.length > 200 ? `${sql.slice(0, 197)}...` : sql}` : what;
+}
+
 export interface Driver {
   query<T extends Row = Row>(sql: string, params?: unknown[]): Promise<T[]>;
   /** Run one statement, never more, in a transaction that can't write. */
@@ -71,8 +98,13 @@ export interface Driver {
   inList(column: string, values: unknown[], params: unknown[]): string;
   /** Data tables to reset, minus `keep` (bare or `schema.table`) and engine-owned tables. */
   listTables(schemas: string[], keep: string[]): Promise<Table[]>;
-  /** Empty `tables` and restart their id sequences, without dropping the app's connections. */
-  truncate(tables: Table[]): Promise<void>;
+  /**
+   * Empty `tables` and restart their id sequences, without dropping the app's connections. Waits at most about
+   * `waitMs` for a lock another connection holds, then throws a `LockWaitError`.
+   */
+  truncate(tables: Table[], waitMs: number): Promise<void>;
+  /** Run `fn`, whose statements wait for a lock at most about `waitMs`, then fail with a `LockWaitError`. */
+  bounded<T>(waitMs: number, fn: () => Promise<T>): Promise<T>;
   /**
    * Insert one row and return it as stored (defaults and generated ids filled in). `ownId`: with the id it
    * has, also where only the database gives one (Postgres's GENERATED ALWAYS AS IDENTITY).

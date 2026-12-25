@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, open, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { Admin, Driver, Engine, Row, Table, TableShape } from "./driver.js";
+import { LockWaitError, type Admin, type Driver, type Engine, type Row, type Table, type TableShape } from "./driver.js";
 import { sleep } from "../../util/sleep.js";
 
 /**
@@ -76,14 +76,31 @@ function bind(v: unknown) {
   return v === undefined ? null : v;
 }
 
+const BUSY_TIMEOUT = 5000;
+
 async function openDb(file: string) {
   const { DatabaseSync } = await load();
   const db = new DatabaseSync(file);
   // The app may be writing; wait for its lock instead of failing with SQLITE_BUSY.
-  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT}`);
   // No fsync on commit: the database is thrown away, and with it a reset took up to 5.6 s on a Windows runner.
   db.exec("PRAGMA synchronous = OFF");
   return db;
+}
+
+/** Virtual tables that only read another index: they refuse DELETE and hold nothing of their own. */
+const READ_ONLY_MODULE = /^CREATE VIRTUAL TABLE[\s\S]*?\bUSING\s+(fts5vocab|fts4aux|dbstat)\b/i;
+
+/** How to empty a virtual table. One that indexes another table's content, or none, has no rows of its own to DELETE. */
+function emptyVirtual(table: string, sql: string) {
+  const content = /\bcontent\s*=\s*(''|""|[^\s,)]+)/i.exec(sql)?.[1];
+  const fts5 = /\bUSING\s+fts5\b/i.test(sql);
+  if (content === undefined || !(fts5 || /\bUSING\s+fts[34]\b/i.test(sql))) return `DELETE FROM ${table}`;
+  const contentless = content === "''" || content === '""';
+  // Contentless FTS3 and FTS4 take neither command.
+  if (contentless && !fts5) return `DROP TABLE ${table}; ${sql}`;
+  // Not delete-all for an index over another table: a kept table's rows would no longer be found.
+  return `INSERT INTO ${table}(${table}) VALUES ('${contentless ? "delete-all" : "rebuild"}')`;
 }
 
 export class SqliteDriver implements Driver {
@@ -146,27 +163,75 @@ export class SqliteDriver implements Driver {
 
   /** SQLite has one schema per file (`main`), so `schemas` doesn't apply. */
   async listTables(_schemas: string[], keep: string[]): Promise<Table[]> {
-    const rows = await this.query<{ name: string; key: string | null }>(
-      `SELECT m.name AS name,
+    // table_list, not sqlite_master: that calls a full-text index's own tables ordinary ones, and emptying them corrupts it.
+    const rows = await this.query<{ name: string; sql: string; key: string | null }>(
+      `SELECT m.name AS name, m.sql AS sql,
               (SELECT group_concat(name, char(10)) FROM (SELECT name FROM pragma_table_info(m.name) WHERE pk > 0 ORDER BY pk)) AS key
          FROM sqlite_master m
-        WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+         JOIN pragma_table_list l ON l.schema = 'main' AND l.name = m.name
+        WHERE l.type IN ('table', 'virtual') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
         ORDER BY 1`,
     );
     return rows
-      .filter((r) => !keep.includes(r.name) && !keep.includes(`main.${r.name}`))
+      .filter((r) => !READ_ONLY_MODULE.test(r.sql) && !keep.includes(r.name) && !keep.includes(`main.${r.name}`))
       .map((r) => ({ name: r.name, quoted: this.ident(r.name), key: r.key ? r.key.split("\n") : [] }));
   }
 
-  /** DELETE, then forget AUTOINCREMENT counters. Foreign keys are off for this connection only. */
-  async truncate(tables: Table[]) {
+  /**
+   * DELETE, then forget AUTOINCREMENT counters. Foreign keys are off for this connection only, and the triggers of
+   * the tables that hold rows are dropped and made again in the same transaction, as TRUNCATE skips them elsewhere:
+   * an AFTER DELETE trigger would write rows back, and one that raises would refuse the reset.
+   */
+  async truncate(tables: Table[], waitMs: number) {
     if (tables.length === 0) return;
-    const sequence = (await this.query("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'")).length > 0;
-    const names = tables.map((t) => `'${t.name.replace(/'/g, "''")}'`).join(", ");
-    this.db.exec(
-      `PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE; ${tables.map((t) => `DELETE FROM ${t.quoted};`).join(" ")}` +
-        `${sequence ? ` DELETE FROM sqlite_sequence WHERE name IN (${names});` : ""} COMMIT; PRAGMA foreign_keys = ON;`,
-    );
+    await this.bounded(waitMs, () => this.#empty(tables));
+  }
+
+  async bounded<T>(waitMs: number, fn: () => Promise<T>) {
+    this.db.exec(`PRAGMA busy_timeout = ${Math.min(BUSY_TIMEOUT, Math.ceil(waitMs))}`);
+    try {
+      return await fn();
+    } catch (e) {
+      // A script that opened a transaction of its own still holds it.
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      // SQLITE_BUSY and its extended codes. SQLite doesn't say who holds the lock.
+      if (((e as { errcode?: number }).errcode! & 0xff) !== 5) throw e;
+      throw new LockWaitError([], e);
+    } finally {
+      this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT}`);
+    }
+  }
+
+  async #empty(tables: Table[]) {
+    const names = new Set(tables.map((t) => t.name));
+    this.db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      this.db.exec("BEGIN IMMEDIATE");
+      const sequence = (await this.query("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'")).length > 0;
+      const virtual = new Map(
+        (await this.query<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'"))
+          .filter((v) => names.has(v.name))
+          .map((v) => [v.name, v.sql]),
+      );
+      const filled = new Set(tables.filter((t) => !virtual.has(t.name) && this.db.prepare(`SELECT 1 FROM ${t.quoted} LIMIT 1`).get()).map((t) => t.name));
+      // In creation order, so they are made again in the order they fire in.
+      const triggers = (await this.query<{ name: string; table: string; sql: string }>("SELECT name, tbl_name AS \"table\", sql FROM sqlite_master WHERE type = 'trigger' ORDER BY rowid")).filter((t) => filled.has(t.table));
+      for (const t of triggers) this.db.exec(`DROP TRIGGER ${this.column(t.name)}`);
+      for (const t of tables) if (filled.has(t.name)) this.db.exec(`DELETE FROM ${t.quoted}`);
+      // After the tables: an index over another table's content is rebuilt from what that table holds now.
+      for (const [name, sql] of virtual) this.db.exec(emptyVirtual(this.column(name), sql));
+      for (const t of triggers) this.db.exec(t.sql);
+      if (sequence) this.db.exec(`DELETE FROM sqlite_sequence WHERE name IN (${[...names].map((n) => `'${n.replace(/'/g, "''")}'`).join(", ")})`);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      // Left open, the app couldn't write again. A trigger's RAISE(ROLLBACK) has ended it already.
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw e;
+    } finally {
+      this.db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 
   async insert(table: string, row: Row) {

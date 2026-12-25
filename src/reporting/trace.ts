@@ -1,7 +1,7 @@
 import type { Changes } from "../database/db.js";
 import type { HttpResponse } from "../protocols/http.js";
 import type { Mailbox } from "../stubs/mail.js";
-import type { Redactor } from "./redact.js";
+import { oneBoundary, type Redactor } from "./redact.js";
 import type { Stub } from "../stubs/stub.js";
 import type { GrpcResponse } from "../protocols/grpc-client.js";
 
@@ -84,7 +84,8 @@ export function buildTrace(history: readonly HttpResponse[], stubs: Iterable<Stu
     const calls = stub.calls();
     if (calls.length === 0) continue;
     trace.stubs[stub.name] = calls.map((c) => {
-      const body = c.json !== undefined ? c.json : c.body || undefined;
+      // A multipart body's boundary is drawn anew for every request, and a snapshot would never hold.
+      const body = c.json !== undefined ? c.json : c.body ? oneBoundary(c.body) : undefined;
       if (c.grpc) return { request: `gRPC ${c.grpc.method}`, ...(body !== undefined ? { body } : {}), ...(c.grpc.status ? { grpcStatus: c.grpc.status } : {}) };
       return {
         request: `${c.method} ${c.path}${c.query.size ? `?${c.query}` : ""}`,

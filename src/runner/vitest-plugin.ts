@@ -45,9 +45,9 @@ export function slicetest(options?: SlicetestOptions | string): Plugin {
 
 /**
  * @internal `include`: the CLI's test files, used as they are instead of extending Vitest's.
- * `configFile`: the file the CLI read the options from.
+ * `configFile`: the file the CLI read the options from. `repeats`: its `--repeats`.
  */
-export function slicetestPlugin(options?: SlicetestOptions | string, cli: { include?: string[]; configFile?: string } = {}): Plugin {
+export function slicetestPlugin(options?: SlicetestOptions | string, cli: { include?: string[]; configFile?: string; repeats?: number } = {}): Plugin {
   let root: string | undefined;
   let watch: AppWatch | undefined;
   return {
@@ -69,7 +69,7 @@ export function slicetestPlugin(options?: SlicetestOptions | string, cli: { incl
           ...(resolved.workers ? { maxWorkers: resolved.workers, sequence: { groupOrder: 1000 + resolved.workers } } : {}),
           globalSetup: [path.join(here, `global-setup${ext}`)],
           setupFiles: [path.join(here, `setup-file${ext}`)],
-          provide: { slicetestOptions: resolved, slicetestWatch: {} },
+          provide: { slicetestOptions: resolved, slicetestWatch: {}, ...(cli.repeats ? { slicetestRepeats: cli.repeats } : {}) },
           hookTimeout: 120_000,
           // Not forced: a testTimeout the project or `--timeout` already set is the more specific choice.
           ...(resolved.timeout && test.testTimeout === undefined ? { testTimeout: resolved.timeout } : {}),

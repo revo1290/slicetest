@@ -1,4 +1,6 @@
 import type http from "node:http";
+import { promisify } from "node:util";
+import zlib from "node:zlib";
 import { parseForm } from "../protocols/form.js";
 import { graphqlOf } from "../protocols/graphql.js";
 import { requestUrl } from "../protocols/request-url.js";
@@ -6,12 +8,44 @@ import { timeline } from "../reporting/timeline.js";
 import { isForm, parseJson, parseMultipart } from "./request-body.js";
 import type { RecordedCall, StubResponse } from "./stub.js";
 
+/** A call's body as the app sent it, which a recording forwards; `call.body` is its text, decompressed. */
+export const sentBytes = new WeakMap<RecordedCall, Buffer>();
+
+const inflate = promisify(zlib.inflate);
+const inflateRaw = promisify(zlib.inflateRaw);
+const DECODERS: Record<string, (bytes: Buffer) => Promise<Buffer>> = {
+  gzip: promisify(zlib.gunzip),
+  "x-gzip": promisify(zlib.gunzip),
+  br: promisify(zlib.brotliDecompress),
+  zstd: promisify(zlib.zstdDecompress),
+  // HTTP's deflate has zlib's header; some clients leave it out.
+  deflate: (bytes) => inflate(bytes).catch(() => inflateRaw(bytes)),
+};
+
+/** The body with its Content-Encoding undone, as the provider would read it; as sent when it isn't what the header says. */
+async function decode(raw: Buffer, encoding: string) {
+  let out = raw;
+  // Listed in the order they were applied.
+  for (const name of encoding.split(",").map((e) => e.trim().toLowerCase()).reverse()) {
+    if (!name || name === "identity") continue;
+    const decoder = DECODERS[name];
+    if (!decoder) return raw;
+    try {
+      out = await decoder(out);
+    } catch {
+      return raw;
+    }
+  }
+  return out;
+}
+
 /** An HTTP request as a recorded call: body read, JSON, form and GraphQL parsed, and its timing started. */
 export async function readHttpCall(req: http.IncomingMessage, res: http.ServerResponse, baseUrl: string): Promise<RecordedCall> {
   const start = performance.now();
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
-  const raw = Buffer.concat(chunks);
+  const sent = Buffer.concat(chunks);
+  const raw = await decode(sent, req.headers["content-encoding"] ?? "");
   const body = raw.toString("utf8");
   const contentType = req.headers["content-type"] ?? "";
   const url = requestUrl(req.url, baseUrl);
@@ -26,6 +60,7 @@ export async function readHttpCall(req: http.IncomingMessage, res: http.ServerRe
     params: {},
     matched: false,
   };
+  sentBytes.set(call, sent);
   call.graphql = graphqlOf(call);
   timeline.set(call, { start });
   res.once("close", () => (timeline.get(call)!.end = performance.now()));

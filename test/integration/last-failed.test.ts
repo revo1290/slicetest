@@ -45,6 +45,20 @@ test("a run updates the scenarios it ran and leaves the others as they were", as
   }
 });
 
+test("a scenario that was renamed or deleted leaves the list once its file has run again", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "slicetest-last-failed-"));
+  try {
+    const a = path.join(root, "a.scenario.yaml");
+    await writeFile(a, "");
+    await updateLastFailed(root, [{ file: a, name: "old name", state: "failed" }]);
+    // Every scenario the file holds is in a run's results, the filtered ones as skipped.
+    await updateLastFailed(root, [{ file: a, name: "new name", state: "skipped" }]);
+    expect(await failedRun(root)).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("without a previous run there is nothing to rerun", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "slicetest-last-failed-"));
   try {

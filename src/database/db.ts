@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { editDistance } from "../util/edit-distance.js";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import type { Driver, Row, Table, WritableColumn } from "./drivers/driver.js";
+import { LockWaitError, type Driver, type Row, type Table, type WritableColumn } from "./drivers/driver.js";
+import { waitBudget } from "../environment/deadline.js";
 import { Factory } from "./factory.js";
 import { activeRedactor } from "../reporting/redact.js";
 import type { QueryList, QueryLog } from "./query-log.js";
@@ -36,6 +37,12 @@ const READING = /^(?:\s|\(|--[^\n]*(?:\n|$)|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|#[^
 /** Rows Django's `migrate` writes through post_migrate, which nothing writes again and no seed can reproduce. */
 const DJANGO_TABLES = ["django_content_type", "auth_permission", "django_site"];
 
+
+/** The longest a reset waits for a lock. Not the scenario's timeout alone: `slicetest session`'s is a day. */
+const LOCK_WAIT_MS = 60_000;
+
+/** The database wasn't reset: another connection kept a lock on it. */
+export class ResetBlockedError extends Error {}
 
 export type { Row } from "./drivers/driver.js";
 
@@ -115,6 +122,8 @@ export class Db {
   #checkpoint?: Snapshot | "start";
   #factory: Factory;
   #queryLog?: QueryLog;
+  /** The last reset was blocked, so there is no start to compare with, and reading may block too. */
+  #blocked = false;
 
   private constructor(
     driver: Driver,
@@ -306,16 +315,39 @@ export class Db {
   async reset() {
     // Listed again each time: a table the app or a scenario created since the last reset must be emptied too.
     this.#tables = await this.#listTables();
-    await this.#driver.truncate(this.#tables);
+    const tables = this.#tables;
+    await this.#unblocked((wait) => this.#driver.truncate(tables, wait));
     this.#factory.reset();
     this.#start = undefined;
     this.#checkpoint = undefined;
-    if (this.#seeds.length) {
-      for (const seed of this.#seeds) {
-        if (typeof seed === "string") await this.#driver.exec(seed);
-        else for (const [table, rows] of seed) for (const row of rows) await this.#insertRow(table, row);
-      }
-      this.#start = await this.#snapshot();
+    if (this.#seeds.length) await this.#unblocked((wait) => this.#driver.bounded(wait, () => this.#seed()));
+  }
+
+  async #seed() {
+    for (const seed of this.#seeds) {
+      if (typeof seed === "string") await this.#driver.exec(seed);
+      else for (const [table, rows] of seed) for (const row of rows) await this.#insertRow(table, row);
+    }
+    this.#start = await this.#snapshot();
+  }
+
+  /** Without a limit, a transaction the app left open held the reset, and every scenario after it, for ever. */
+  async #unblocked(run: (waitMs: number) => Promise<void>) {
+    const { ms, note } = waitBudget(LOCK_WAIT_MS);
+    const wait = Math.max(100, ms);
+    const started = performance.now();
+    this.#blocked = false;
+    try {
+      await run(wait);
+    } catch (e) {
+      if (!(e instanceof LockWaitError)) throw e;
+      this.#blocked = true;
+      throw new ResetBlockedError(
+        `slicetest: couldn't reset the database: another connection still holds a lock on it after ${Math.round(performance.now() - started)}ms${note}. ` +
+          "Usually the app, a service or a job they started opened a transaction and never committed or rolled it back." +
+          e.holders.map((h) => `\n  ${h}`).join(""),
+        { cause: e.cause },
+      );
     }
   }
 
@@ -341,6 +373,7 @@ export class Db {
 
   /** Changes since the scenario started, regardless of checkpoints. Used for failure output. */
   async changesSinceStart(): Promise<Changes> {
+    if (this.#blocked) throw new Error("the database wasn't reset for this scenario");
     return diff(this.#tables ?? [], this.#start, await this.#snapshot(), this.opts.ignoreChanges ?? []);
   }
 

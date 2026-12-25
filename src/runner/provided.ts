@@ -10,6 +10,8 @@ declare module "vitest" {
     slicetestWatch: { buildError?: string };
     /** `--mutate`: null for an ordinary run. */
     slicetestMutation: MutationRun | null;
+    /** `npx slicetest --repeats`: extra runs of every scenario. */
+    slicetestRepeats?: number;
     slicetestDb: { adminUrl: string; template: string; prefix: string; coverageDir?: string; recordDir?: string; ciDir?: string; usageDir?: string; grpcCoverageDir?: string; startupDir?: string };
   }
 }
