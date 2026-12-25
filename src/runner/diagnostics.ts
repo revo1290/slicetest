@@ -1,7 +1,7 @@
 import { summarizeHosts } from "../network/host-routing.js";
 import { collapseRepeats, formatGrpcCall, formatStubCall } from "../reporting/call-format.js";
 import { formatChanges } from "../database/db.js";
-import { formatHistory } from "../protocols/http.js";
+import { formatHistory, pendingRequests } from "../protocols/http.js";
 import { passedLine, type ScenarioView } from "./scenario-view.js";
 
 /** What happened during the current scenario, printed when it fails. */
@@ -9,7 +9,8 @@ export async function diagnostics(view: ScenarioView) {
   const sections: string[] = [];
   // A request the app never answered: it may be on its way out (a Spring runner that failed after the port
   // opened). Wait for its exit, and show what it printed before the scenario, where the cause usually is.
-  const unanswered = view.http.history.some((r) => !r.status);
+  const waiting = pendingRequests(view.http);
+  const unanswered = waiting.length > 0 || view.http.history.some((r) => !r.status);
   if (unanswered) await Promise.all(view.processes.map((p) => p.settle()));
   for (const p of view.processes) {
     const exit = p.exited;
@@ -26,7 +27,9 @@ export async function diagnostics(view: ScenarioView) {
   const contract = view.contractViolations();
   if (contract.length > 0) sections.push(`${view.checks.contractLabel()}:\n${contract.map((c) => `  ${c}`).join("\n")}`);
   const history = view.http.history.map((r) => ({ ...r, url: view.redactor.url(r.url), text: view.redactor.body(r.text) }));
-  if (history.length > 0) sections.push(`requests to the app:\n${formatHistory(history)}`);
+  // A request the scenario's timeout cut off has no response to list, and is the one to look at.
+  const stillOut = waiting.map((r) => `  ${r.method} ${view.redactor.url(r.url)} → no answer yet (${r.waitedMs}ms)`);
+  if (history.length + stillOut.length > 0) sections.push(["requests to the app:", ...(history.length > 0 ? [formatHistory(history)] : []), ...stillOut].join("\n"));
   sections.push(...view.extensionDiagnostics());
   if (view.grpc?.calls.length) sections.push(`gRPC calls to the app:\n${view.grpc.calls.map((c) => formatGrpcCall(view.redactor.value({ ...c }))).join("\n")}`);
   const stubCalls = [...view.stubs.values()].flatMap((s) => s.calls().map((c) => `  ${s.name}: ${formatStubCall({ ...c, body: view.redactor.body(c.body) })}`));

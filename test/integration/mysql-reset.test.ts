@@ -1,9 +1,13 @@
 // What a reset between scenarios leaves behind on a real MySQL. CI also runs this against MariaDB through
 // SLICETEST_DATABASE_URL (mysql://…). The macOS and Windows jobs have no container runtime and no MySQL: skipped there.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Db } from "../../src/database/db.js";
 import { mysqlEngine } from "../../src/database/drivers/mysql.js";
 import type { Driver } from "../../src/database/drivers/driver.js";
+import { clearScenarioDeadline, setScenarioDeadline } from "../../src/environment/deadline.js";
 
 const given = process.env.SLICETEST_DATABASE_URL && /^mysql:/.test(process.env.SLICETEST_DATABASE_URL) ? process.env.SLICETEST_DATABASE_URL : undefined;
 let server: { url: string; stop: () => Promise<unknown> } | undefined;
@@ -62,6 +66,58 @@ describe.skipIf(noServer)("MySQL reset", () => {
     expect(await db.query("SELECT id FROM users")).toEqual([{ id: 1 }]);
     await db.reset();
   });
+
+  test.each([
+    // A metadata lock, which MySQL waits a year for, and a row lock, which it waits 50 s for.
+    ["read", "SELECT * FROM users"],
+    ["wrote", "INSERT INTO users (name) VALUES ('uncommitted')"],
+  ])("a transaction left open that %s fails the reset, instead of waiting for it", async (_, statement) => {
+    await db.reset();
+    await db.query("INSERT INTO users (name) VALUES ('held')");
+    const app = await mysqlEngine.driver(url);
+    try {
+      await app.exec(`START TRANSACTION; ${statement}`);
+      setScenarioDeadline(Date.now(), 4000);
+      const message = await db.reset().then(() => "reset", (e: Error) => e.message);
+      expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+      expect(message).toMatch(/a transaction open for \d+s/);
+      // TRUNCATE runs with foreign key checks off; a failure must not leave them off for the scenario's own queries.
+      expect(await db.query("SELECT @@foreign_key_checks AS fk")).toEqual([{ fk: 1 }]);
+      await app.exec("ROLLBACK");
+      clearScenarioDeadline();
+      await db.reset();
+      expect(await db.count("users")).toBe(0);
+    } finally {
+      clearScenarioDeadline();
+      await app.close();
+    }
+  }, 20_000);
+
+  test("a seed that waits for a row the app holds fails the reset too", async () => {
+    await db.query("INSERT INTO settings VALUES ('kept', 'row')");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-reset-seed-"));
+    await writeFile(path.join(dir, "seed.sql"), "UPDATE settings SET value = 'seeded' WHERE `key` = 'kept';");
+    const seeded = await Db.connect(await mysqlEngine.driver(url), url, { schemas: ["public"], keep: ["settings"], seedFiles: [path.join(dir, "seed.sql")] });
+    const app = await mysqlEngine.driver(url);
+    try {
+      await app.exec("START TRANSACTION; UPDATE settings SET value = 'uncommitted' WHERE `key` = 'kept'");
+      setScenarioDeadline(Date.now(), 4000);
+      const message = await seeded.reset().then(() => "reset", (e: Error) => e.message);
+      expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+      expect(message).toMatch(/a transaction open for \d+s/);
+      expect(message).not.toContain("uncommitted");
+      await app.exec("ROLLBACK");
+      clearScenarioDeadline();
+      await seeded.reset();
+      expect((await seeded.rows("settings")).map((r) => r.value)).toEqual(["seeded"]);
+    } finally {
+      clearScenarioDeadline();
+      await app.close();
+      await seeded.close();
+      await db.query("DELETE FROM settings");
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 
   test("a write the app hasn't committed when the scenario ends is waited for, then emptied", async () => {
     const app = await mysqlEngine.driver(url);

@@ -1,10 +1,14 @@
 // What the SQL Server driver does on a real server: resets, copies of a template and read-only queries.
 // CI supplies SLICETEST_DATABASE_URL (sqlserver://…) for the SQL Server jobs. Skip
 // on Windows and in local mode unless an existing SQL Server URL is supplied.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Db } from "../../src/database/db.js";
 import { mssqlEngine } from "../../src/database/drivers/mssql.js";
 import type { Admin, Driver } from "../../src/database/drivers/driver.js";
+import { clearScenarioDeadline, setScenarioDeadline } from "../../src/environment/deadline.js";
 
 const given = process.env.SLICETEST_DATABASE_URL && /^(sqlserver|mssql):/.test(process.env.SLICETEST_DATABASE_URL) ? process.env.SLICETEST_DATABASE_URL : undefined;
 const noServer = !given && (process.platform === "win32" || process.env.SLICETEST_DB_SERVER === "local");
@@ -234,4 +238,51 @@ describe.skipIf(noServer)("SQL Server", () => {
     expect(await exists()).toBe(0);
     await master.close();
   });
+
+  test("a transaction left open fails the reset instead of waiting for ever", async () => {
+    await db.reset();
+    await db.query("INSERT INTO settings VALUES ('held', 'row')");
+    const app = await mssqlEngine.driver(url);
+    try {
+      await app.exec("BEGIN TRANSACTION; UPDATE settings SET value = 'uncommitted'");
+      setScenarioDeadline(Date.now(), 3000);
+      const message = await db.reset().then(() => "reset", (e: Error) => e.message);
+      expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+      expect(message).toMatch(/a transaction open for \d+s/);
+      await app.exec("ROLLBACK");
+      clearScenarioDeadline();
+      // slicetest's own connection is as it was.
+      expect(await db.query("SELECT @@LOCK_TIMEOUT AS ms")).toEqual([{ ms: -1 }]);
+      await db.reset();
+      expect(await db.count("settings")).toBe(0);
+    } finally {
+      clearScenarioDeadline();
+      await app.close();
+    }
+  }, 30_000);
+
+  test("a seed that waits for a row the app holds fails the reset too", async () => {
+    await db.reset();
+    await db.query("INSERT INTO settings VALUES ('kept', 'row')");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-reset-seed-"));
+    await writeFile(path.join(dir, "seed.sql"), "UPDATE settings SET value = 'seeded' WHERE [key] = 'kept';");
+    const seeded = await Db.connect(await mssqlEngine.driver(url), url, { schemas: ["dbo"], keep: ["labels", "settings"], seedFiles: [path.join(dir, "seed.sql")] });
+    const app = await mssqlEngine.driver(url);
+    try {
+      await app.exec("BEGIN TRANSACTION; UPDATE settings SET value = 'uncommitted' WHERE [key] = 'kept'");
+      setScenarioDeadline(Date.now(), 3000);
+      const message = await seeded.reset().then(() => "reset", (e: Error) => e.message);
+      expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+      await app.exec("ROLLBACK");
+      clearScenarioDeadline();
+      expect(await seeded.query("SELECT @@LOCK_TIMEOUT AS ms")).toEqual([{ ms: -1 }]);
+      await seeded.reset();
+    } finally {
+      clearScenarioDeadline();
+      await app.close();
+      await seeded.close();
+      await db.query("DELETE FROM settings");
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

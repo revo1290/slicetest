@@ -1,9 +1,13 @@
 // What a reset between scenarios leaves behind on a real Postgres. CI also runs this against 15 to 18 through
 // SLICETEST_DATABASE_URL, and on macOS and Windows against the installed server (SLICETEST_DB_SERVER=local).
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Db } from "../../src/database/db.js";
 import { findPostgres, startLocalPostgres } from "../../src/database/drivers/local-postgres.js";
 import { postgres } from "../../src/database/drivers/postgres.js";
+import { clearScenarioDeadline, setScenarioDeadline } from "../../src/environment/deadline.js";
 import type { Driver } from "../../src/database/drivers/driver.js";
 
 const given = process.env.SLICETEST_DATABASE_URL && /^postgres(ql)?:/.test(process.env.SLICETEST_DATABASE_URL) ? process.env.SLICETEST_DATABASE_URL : undefined;
@@ -100,3 +104,75 @@ test("a write the app hasn't committed when the scenario ends is waited for, the
     await app.close();
   }
 });
+
+test("a transaction left open fails the reset by what holds the lock, instead of waiting for it for ever", async () => {
+  const app = await postgres.driver(url);
+  try {
+    await db.query("INSERT INTO settings VALUES ('held', 'row')");
+    await app.exec("BEGIN; SELECT * FROM settings");
+    setScenarioDeadline(Date.now(), 2000);
+    const message = await db.reset().then(() => "reset", (e: Error) => e.message);
+    expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+    expect(message).toContain("the scenario's timeout of 2000ms ends then");
+    expect(message).toMatch(/settings: idle in transaction for \d+s, last statement: BEGIN; SELECT \* FROM settings/);
+    await expect(db.changesSinceStart()).rejects.toThrow("the database wasn't reset");
+    await app.exec("ROLLBACK");
+    // slicetest's own connection is as it was.
+    expect(await db.query("SHOW lock_timeout")).toEqual([{ lock_timeout: "0" }]);
+    clearScenarioDeadline();
+    await db.reset();
+    expect(await db.count("settings")).toBe(0);
+    expect(await db.changesSinceStart()).toEqual({});
+  } finally {
+    clearScenarioDeadline();
+    await app.close();
+  }
+}, 20_000);
+
+// Pins what docs/state-isolation.md says of them.
+test("a materialized view and a sequence no column owns are left as they are, and db.seed can set both back", async () => {
+  await driver.exec(`CREATE MATERIALIZED VIEW names AS SELECT name FROM users; CREATE SEQUENCE ticket;`);
+  const names = async () => (await db.query("SELECT name FROM names")).map((r) => r.name);
+  const ticket = async () => (await db.query<{ n: number }>("SELECT nextval('ticket') AS n"))[0]!.n;
+  await db.query("INSERT INTO users (name) VALUES ('ada'); REFRESH MATERIALIZED VIEW names");
+  expect(await ticket()).toBe(1);
+  await db.reset();
+  expect([await names(), await ticket()]).toEqual([["ada"], 2]);
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-reset-seed-"));
+  await writeFile(path.join(dir, "seed.sql"), "REFRESH MATERIALIZED VIEW names; ALTER SEQUENCE ticket RESTART;");
+  const seeded = await Db.connect(await postgres.driver(url), url, { schemas: ["public", "billing"], keep: [], seedFiles: [path.join(dir, "seed.sql")] });
+  try {
+    await seeded.reset();
+    expect([await names(), await ticket()]).toEqual([[], 1]);
+  } finally {
+    await seeded.close();
+    await driver.exec("DROP MATERIALIZED VIEW names; DROP SEQUENCE ticket");
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a seed that waits for a lock the app holds fails the reset too", async () => {
+  await driver.exec("CREATE SEQUENCE ticket");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-reset-seed-"));
+  await writeFile(path.join(dir, "seed.sql"), "ALTER SEQUENCE ticket RESTART;");
+  const seeded = await Db.connect(await postgres.driver(url), url, { schemas: ["public", "billing"], keep: [], seedFiles: [path.join(dir, "seed.sql")] });
+  const app = await postgres.driver(url);
+  try {
+    await app.exec("BEGIN; SELECT nextval('ticket')");
+    setScenarioDeadline(Date.now(), 2000);
+    const message = await seeded.reset().then(() => "reset", (e: Error) => e.message);
+    expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+    expect(message).toMatch(/ticket: idle in transaction for \d+s, last statement: BEGIN; SELECT nextval\(\?\)/);
+    await app.exec("ROLLBACK");
+    clearScenarioDeadline();
+    expect(await seeded.query("SHOW lock_timeout")).toEqual([{ lock_timeout: "0" }]);
+    await seeded.reset();
+  } finally {
+    clearScenarioDeadline();
+    await app.close();
+    await seeded.close();
+    await driver.exec("DROP SEQUENCE ticket");
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 20_000);

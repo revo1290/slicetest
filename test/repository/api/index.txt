@@ -769,7 +769,8 @@ interface Driver {
     limit?(n: number): string;
     inList(column: string, values: unknown[], params: unknown[]): string;
     listTables(schemas: string[], keep: string[]): Promise<Table[]>;
-    truncate(tables: Table[]): Promise<void>;
+    truncate(tables: Table[], waitMs: number): Promise<void>;
+    bounded<T>(waitMs: number, fn: () => Promise<T>): Promise<T>;
     insert(table: string, row: Row): Promise<Row[]>;
     syncSequences?(table: string, columns?: string[]): Promise<void>;
     describe(table: string): Promise<TableShape>;
@@ -903,6 +904,12 @@ class Session {
     history: HttpResponse[];
     requests: HttpResponse[];
     listeners: ((res: HttpResponse) => void)[];
+    pending: Set<{
+        method: string;
+        url: string;
+        started: number;
+    }>;
+    generation: number;
 }
 
 // reporting/redact: RedactOptions

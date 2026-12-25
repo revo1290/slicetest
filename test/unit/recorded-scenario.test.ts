@@ -164,3 +164,27 @@ test("saved scenarios externalize credentials from routes, forms, headers and ty
   expect(summary.secrets).toHaveLength(5);
   expect(() => parseScenarioFile(yaml, "saved.scenario.yaml")).not.toThrow();
 });
+
+test("a body sent as text keeps its content type, without which the replay sends it as text/plain", () => {
+  const xml: Exchange = { method: "POST", path: "/soap", contentType: "text/xml; charset=utf-8", body: "<ping/>", status: 200, response: "" };
+  const form = '--b1\r\nContent-Disposition: form-data; name="title"\r\n\r\nTea\r\n--b1--\r\n';
+  const multipart: Exchange = { method: "POST", path: "/upload", contentType: "multipart/form-data; boundary=b1", body: form, status: 201, response: "" };
+  const own: Exchange = { ...xml, headers: { "Content-Type": "application/soap+xml" } };
+  const { yaml } = buildScenario([xml, multipart, own], {}, {});
+  const [first, second, third] = parse(yaml).scenarios[0].steps;
+  expect([first.headers, first.body]).toEqual([{ "content-type": "text/xml; charset=utf-8" }, "<ping/>"]);
+  expect([second.headers, second.body]).toEqual([{ "content-type": "multipart/form-data; boundary=b1" }, form]);
+  // A header the session was given stands.
+  expect(third.headers).toEqual({ "Content-Type": "application/soap+xml" });
+  expect(yaml).not.toContain("wasn't text");
+});
+
+test("a secret field of a multipart request is replaced by an environment reference, and a file that wasn't text is pointed out", () => {
+  const form = '--b1\r\nContent-Disposition: form-data; name="password"\r\n\r\nhunter2\r\n--b1--\r\n';
+  const login: Exchange = { method: "POST", path: "/login", contentType: "multipart/form-data; boundary=b1", body: form, status: 200, response: "" };
+  const upload: Exchange = { method: "POST", path: "/avatar", contentType: "image/png", body: "\uFFFDPNG", lossy: true, status: 201, response: "" };
+  const { yaml, summary } = buildScenario([login, upload], {}, {});
+  expect(yaml).not.toContain("hunter2");
+  expect(summary.secrets).toEqual(["step 1: body → SLICETEST_REPLAY_SECRET_1"]);
+  expect(yaml).toContain("# - The body of POST /avatar wasn't text (a binary file?), so `body:` doesn't hold what was sent: replace it before replaying.");
+});

@@ -1,4 +1,4 @@
-// The cache never invalidates and the timer is never awaited, on purpose: that is the state under test.
+// The cache never invalidates, the timer is never awaited and a transaction is never ended, on purpose: that is the state under test.
 import http from "node:http";
 import { DatabaseSync } from "node:sqlite";
 
@@ -8,6 +8,7 @@ db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchrono
 
 let cachedCount;
 const pending = new Set();
+const heldOpen = [];
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { "content-type": "application/json", ...headers });
@@ -43,6 +44,13 @@ http
           pending.delete(timer);
         }, delayMs);
         pending.add(timer);
+        return send(res, 202, {});
+      }
+      if (route === "POST /items/held") {
+        // A transaction that is opened and never ended, as a handler that returns early leaves one.
+        const held = new DatabaseSync(process.env.DATABASE_PATH);
+        held.exec("BEGIN IMMEDIATE; INSERT INTO items (owner, body) VALUES ('', 'held')");
+        heldOpen.push(held);
         return send(res, 202, {});
       }
       if (route === "GET /login") return send(res, 200, {}, { "set-cookie": "sid=abc; Path=/" });

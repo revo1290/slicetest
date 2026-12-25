@@ -1,5 +1,5 @@
 import sql from "mssql";
-import type { Admin, Driver, Engine, ForeignKey, Row, Table, TableShape } from "./driver.js";
+import { holderLine, LockWaitError, type Admin, type Driver, type Engine, type ForeignKey, type Row, type Table, type TableShape } from "./driver.js";
 import { loadContainers, startAgainAfterCrash, startWithLogs } from "../../environment/container-runtime.js";
 import { mssqlDatabase } from "../connection.js";
 
@@ -196,8 +196,40 @@ export class MssqlDriver implements Driver {
    * tables referencing an emptied one are emptied too, even when kept. The app's triggers are switched off
    * meanwhile, as TRUNCATE skips them: an AFTER DELETE trigger would write rows back, an INSTEAD OF one keep them.
    */
-  async truncate(tables: Table[]) {
+  async truncate(tables: Table[], waitMs: number) {
     if (tables.length === 0) return;
+    await this.bounded(waitMs, () => this.#empty(tables));
+  }
+
+  async bounded<T>(waitMs: number, fn: () => Promise<T>) {
+    await this.pool.request().batch(`SET LOCK_TIMEOUT ${Math.ceil(waitMs)}`);
+    try {
+      return await fn();
+    } catch (e) {
+      // A script that opened a transaction of its own still holds it.
+      await this.pool.request().batch("IF @@TRANCOUNT > 0 ROLLBACK").catch(() => {});
+      if ((e as { number?: number }).number !== 1222) throw e;
+      throw new LockWaitError(await this.#holders().catch(() => []), e);
+    } finally {
+      await this.pool.request().batch("SET LOCK_TIMEOUT -1");
+    }
+  }
+
+  /** The other connections with a transaction open here. Needs VIEW SERVER STATE; without it none are named. */
+  async #holders() {
+    const rows = await this.query<{ seconds: number; statement: string | null }>(
+      `SELECT DATEDIFF(SECOND, a.transaction_begin_time, SYSDATETIME()) AS seconds, q.text AS statement
+         FROM sys.dm_tran_session_transactions t
+         JOIN sys.dm_tran_active_transactions a ON a.transaction_id = t.transaction_id
+         JOIN sys.dm_exec_sessions s ON s.session_id = t.session_id
+         LEFT JOIN sys.dm_exec_connections c ON c.session_id = s.session_id
+        OUTER APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) q
+        WHERE s.session_id <> @@SPID AND s.database_id = DB_ID()`,
+    );
+    return rows.map((r) => holderLine(`a transaction open for ${r.seconds}s`, r.statement));
+  }
+
+  async #empty(tables: Table[]) {
     const [used, edges, triggers, ...filled] = await this.queryAll([
       `SELECT QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name) AS quoted,
               CAST(ic.seed_value AS bigint) - CAST(ic.increment_value AS bigint) AS reseed

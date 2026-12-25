@@ -135,6 +135,8 @@ export class Stub {
   #chaos?: Chaos;
   /** Reply functions (and fallbacks) that threw: the app got a 500 / 502, the scenario must fail with the error. */
   #errors: { call: RecordedCall; error: unknown }[] = [];
+  /** Counts `reset()`s: a handler that fails after one belongs to the scenario before. */
+  #generation = 0;
   #grpcFallback?: (call: RecordedCall, method: GrpcMethod) => GrpcAnswer | undefined | Promise<GrpcAnswer | undefined>;
   /** `http://127.0.0.1:<port>`, or `127.0.0.1:<port>` for a gRPC stub (the form gRPC clients take). */
   url = "";
@@ -324,6 +326,12 @@ export class Stub {
     this.#calls = [];
     this.#chaos = undefined;
     this.#errors = [];
+    this.#generation++;
+  }
+
+  /** `generation`: the one the call arrived in. */
+  #failed(generation: number, call: RecordedCall, error: unknown) {
+    if (generation === this.#generation) this.#errors.push({ call, error });
   }
 
   /**
@@ -354,6 +362,7 @@ export class Stub {
     const { call, method, contentType } = await readGrpcCall(this.proto!, stream, headers);
     const g = call.grpc!;
     const key = g.method;
+    const generation = this.#generation;
     this.#calls.push(call);
     if (!/^application\/grpc/i.test(contentType)) {
       stream.respond({ ":status": 415, "content-type": "text/plain" });
@@ -382,7 +391,7 @@ export class Stub {
       try {
         out = await this.#grpcFallback?.(call, method);
       } catch (e) {
-        this.#errors.push({ call, error: e });
+        this.#failed(generation, call, e);
         return sendGrpc(this.name, call, stream, method, { fail: { status: "UNAVAILABLE", message: `slicetest: ${(e as Error).message}` } }, false);
       }
       if (!out) {
@@ -404,7 +413,7 @@ export class Stub {
     try {
       answer = typeof route.grpc === "function" ? await route.grpc(call) : route.grpc!;
     } catch (e) {
-      this.#errors.push({ call, error: e });
+      this.#failed(generation, call, e);
       return sendGrpc(this.name, call, stream, method, { fail: { status: "UNKNOWN", message: `slicetest: stub handler threw: ${e}` } }, false);
     }
     return sendGrpc(this.name, call, stream, method, answer, true);
@@ -412,6 +421,7 @@ export class Stub {
 
   async #handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const call = await readHttpCall(req, res, this.url);
+    const generation = this.#generation;
     this.#calls.push(call);
 
     const found = this.#routes.findHttp(call);
@@ -427,7 +437,7 @@ export class Stub {
       try {
         out = await this.#fallback?.(call);
       } catch (e) {
-        this.#errors.push({ call, error: e });
+        this.#failed(generation, call, e);
         res.writeHead(502, { "content-type": "text/plain" }).end((e as Error).message);
         return;
       }
@@ -452,7 +462,7 @@ export class Stub {
     try {
       sendHttp(call, res, typeof route.respond === "function" ? await route.respond(call) : route.respond);
     } catch (e) {
-      this.#errors.push({ call, error: e });
+      this.#failed(generation, call, e);
       res.writeHead(500).end(`slicetest: stub handler threw: ${e}`);
     }
   }

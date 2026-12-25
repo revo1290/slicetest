@@ -5,7 +5,9 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { Redactor } from "../../src/reporting/redact.js";
 import { mergeRecordings, readRecordings, Recorder } from "../../src/stubs/recording.js";
 import { Stub } from "../../src/stubs/stub.js";
 import { fixtures, repoRoot } from "../support/paths.js";
@@ -213,5 +215,149 @@ test("in record mode, calls to the upstream go through the company proxy and tru
   } finally {
     await stub.close();
     await proxy.close();
+  }
+});
+
+/** An upstream that keeps the bytes it was sent and answers with `reply`. */
+async function byteUpstream(type: string, reply: Buffer) {
+  const sent: { headers: http.IncomingHttpHeaders; body: Buffer }[] = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    sent.push({ headers: req.headers, body: Buffer.concat(chunks) });
+    res.writeHead(200, { "content-type": type }).end(reply);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { sent, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => (server.closeAllConnections(), server.close()) };
+}
+
+// PNG's signature, then bytes that are no UTF-8.
+const BINARY = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0xfe]);
+
+test("recording passes bytes through as they are, both ways, and replays a binary reply byte for byte", async () => {
+  const up = await byteUpstream("image/png", BINARY);
+  const file = path.join(dir, "binary.yaml");
+  const recorder = await Recorder.load("svc", file, up.url, true);
+  const stub = await stubWith(recorder);
+  try {
+    const upload = () => fetch(`${stub.url}/thumbnail`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: BINARY });
+    expect(Buffer.from(await (await upload()).arrayBuffer())).toEqual(BINARY);
+    expect(up.sent[0]!.body).toEqual(BINARY);
+    await mergeRecordings(file, up.url, recorder.added());
+    const replay = await stubWith(await Recorder.load("svc", file, up.url, false));
+    try {
+      const res = await fetch(`${replay.url}/thumbnail`, { method: "POST", body: BINARY });
+      expect([res.status, res.headers.get("content-type")]).toEqual([200, "image/png"]);
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(BINARY);
+    } finally {
+      await replay.close();
+    }
+  } finally {
+    await stub.close();
+    up.close();
+  }
+});
+
+test("a text reply that isn't UTF-8 keeps its bytes, and the credentials in it are still hidden", async () => {
+  // Latin-1: "café" with é as the single byte 0xE9.
+  const up = await byteUpstream("text/plain; charset=iso-8859-1", Buffer.from("caf\u00e9 access_token=abc123secret", "latin1"));
+  const recorder = await Recorder.load("svc", path.join(dir, "latin1.yaml"), up.url, true);
+  const stub = await stubWith(recorder);
+  try {
+    expect(Buffer.from(await (await fetch(`${stub.url}/menu`)).arrayBuffer()).toString("latin1")).toBe("caf\u00e9 access_token=abc123secret");
+    const stored = Buffer.from(recorder.added()[0]!.response.base64!, "base64").toString("latin1");
+    expect(stored).toBe("caf\u00e9 access_token=[redacted]");
+  } finally {
+    await stub.close();
+    up.close();
+  }
+});
+
+test.each([
+  ["gzip", gzipSync],
+  ["br", brotliCompressSync],
+  ["deflate", deflateSync],
+  // Some clients send deflate without the zlib header.
+  ["deflate", deflateRawSync],
+  ["zstd", zstdCompressSync],
+])("a %s request body is matched as what it holds, and recorded that way while the upstream gets the bytes sent", async (encoding, compress) => {
+  const up = await byteUpstream("application/json", Buffer.from('{"ok":true}'));
+  const recorder = await Recorder.load("svc", path.join(dir, "compressed.yaml"), up.url, true);
+  const stub = await stubWith(recorder);
+  try {
+    const body = compress(Buffer.from('{"n":1}'));
+    const headers = { "content-type": "application/json", "content-encoding": encoding };
+    stub.on("POST", "/events", { json: { n: 1 } }).reply(202);
+    expect((await fetch(`${stub.url}/events`, { method: "POST", headers, body })).status).toBe(202);
+    expect((await fetch(`${stub.url}/other`, { method: "POST", headers, body })).status).toBe(200);
+    expect(up.sent[0]!.body).toEqual(body);
+    expect(up.sent[0]!.headers["content-encoding"]).toBe(encoding);
+    expect(recorder.added()[0]!.request).toEqual({ method: "POST", path: "/other", json: { n: 1 } });
+  } finally {
+    await stub.close();
+    up.close();
+  }
+});
+
+test("a multipart form replays although each request draws a new boundary, and its secret fields aren't stored", async () => {
+  const up = await byteUpstream("application/json", Buffer.from('{"id":"file_1"}'));
+  const file = path.join(dir, "multipart.yaml");
+  const recorder = await Recorder.load("svc", file, up.url, true);
+  const stub = await stubWith(recorder);
+  const form = (purpose: string) => {
+    const f = new FormData();
+    f.set("purpose", purpose);
+    f.set("client_secret", "very-secret-value");
+    f.set("password", "hunter2\r\nwith a second line");
+    f.set("file", new Blob(["hello"], { type: "text/plain" }), "a.txt");
+    return f;
+  };
+  try {
+    await fetch(`${stub.url}/files`, { method: "POST", body: form("avatar") });
+    await mergeRecordings(file, up.url, recorder.added());
+    const text = await readFile(file, "utf8");
+    expect(text).not.toContain("very-secret-value");
+    expect(text).not.toContain("hunter2");
+    expect(text).not.toContain("second line");
+    expect(text).toContain("avatar");
+    const replay = await stubWith(await Recorder.load("svc", file, up.url, false));
+    try {
+      expect(await (await fetch(`${replay.url}/files`, { method: "POST", body: form("avatar") })).json()).toEqual({ id: "file_1" });
+      // The fields that aren't secrets still tell requests apart.
+      expect((await fetch(`${replay.url}/files`, { method: "POST", body: form("invoice") })).status).toBe(501);
+    } finally {
+      await replay.close();
+    }
+  } finally {
+    await stub.close();
+    up.close();
+  }
+});
+
+test.each(["application/octet-stream", "application/yaml", ""])("credentials in a reply that isn't UTF-8 are hidden whatever it is labelled (%j)", async (type) => {
+  const up = await byteUpstream(type, Buffer.from('{"name":"caf\u00e9","access_token":"tok_live_secret"}', "latin1"));
+  const recorder = await Recorder.load("svc", path.join(dir, "unlabelled.yaml"), up.url, true);
+  const stub = await stubWith(recorder);
+  try {
+    await (await fetch(`${stub.url}/token`)).arrayBuffer();
+    expect(Buffer.from(recorder.added()[0]!.response.base64!, "base64").toString("latin1")).toBe('{"name":"caf\u00e9","access_token":"[redacted]"}');
+  } finally {
+    await stub.close();
+    up.close();
+  }
+});
+
+test("a zip-based reply is stored byte for byte, although its type says xml", async () => {
+  // A zip starts with PK and has NUL bytes; the text in it happens to match a redact pattern.
+  const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]), Buffer.from("secret-123")]);
+  const up = await byteUpstream("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", zip);
+  const recorder = await Recorder.load("svc", path.join(dir, "zip.yaml"), up.url, true, undefined, Redactor.from({ patterns: ["secret-\\d+"] }));
+  const stub = await stubWith(recorder);
+  try {
+    await (await fetch(`${stub.url}/sheet`)).arrayBuffer();
+    expect(Buffer.from(recorder.added()[0]!.response.base64!, "base64")).toEqual(zip);
+  } finally {
+    await stub.close();
+    up.close();
   }
 });

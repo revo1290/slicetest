@@ -14,6 +14,8 @@ export interface Exchange {
   path: string;
   contentType?: string;
   body: string;
+  /** The body sent wasn't UTF-8, so `body` doesn't hold it. */
+  lossy?: boolean;
   status: number;
   responseType?: string;
   response: string;
@@ -130,7 +132,12 @@ export function buildScenario(entries: Entry[], calls: Record<string, RecordedCa
       if (/json/i.test(x.contentType ?? "")) step.json = parse(reqBody, "application/json");
       // Nested and repeated fields survive: `form:` is encoded back the same way on replay.
       else if (/x-www-form-urlencoded/i.test(x.contentType ?? "")) step.form = parseForm(reqBody);
-      else step.body = reqBody;
+      else {
+        step.body = reqBody;
+        // A string body is otherwise sent as text/plain.
+        if (x.contentType && !Object.keys(x.headers ?? {}).some((h) => h.toLowerCase() === "content-type")) step.headers = { ...(step.headers as object), "content-type": x.contentType };
+        if (x.lossy) notes.push(`The body of ${redactor.text(`${x.method} ${x.path}`)} wasn't text (a binary file?), so \`body:\` doesn't hold what was sent: replace it before replaying.`);
+      }
     }
     const expectation: Record<string, unknown> = { status: x.status };
     const json = /json/i.test(x.responseType ?? "") ? parse(x.response, "application/json") : undefined;

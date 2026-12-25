@@ -1,5 +1,5 @@
 import pg from "pg";
-import type { Admin, Driver, Engine, Row, Table, TableShape } from "./driver.js";
+import { holderLine, LockWaitError, type Admin, type Driver, type Engine, type Row, type Table, type TableShape } from "./driver.js";
 import { loadContainers, startWithLogs } from "../../environment/container-runtime.js";
 
 const INT8 = 20;
@@ -106,10 +106,52 @@ export class PostgresDriver implements Driver {
    * (TRUNCATE then waits for that commit, as it would for every table). Emptying an empty table still
    * costs a new file each time: about 0.4 ms a table, most of a reset once there are hundreds.
    */
-  async truncate(tables: Table[]) {
+  async truncate(tables: Table[], waitMs: number) {
     if (tables.length === 0) return;
+    try {
+      // SET LOCAL lasts the implicit transaction of the string it is sent in: no round trip of its own, nothing to restore.
+      await this.#empty(tables, `SET LOCAL lock_timeout = ${Math.ceil(waitMs)}`);
+    } catch (e) {
+      if ((e as { code?: string }).code !== "55P03") throw e;
+      throw new LockWaitError(await this.#holders().catch(() => []), e);
+    }
+  }
+
+  async bounded<T>(waitMs: number, fn: () => Promise<T>) {
+    await this.client.query(`SET lock_timeout = ${Math.ceil(waitMs)}`);
+    try {
+      return await fn();
+    } catch (e) {
+      // A script that opened a transaction of its own has left it aborted.
+      await this.client.query("ROLLBACK").catch(() => {});
+      if ((e as { code?: string }).code !== "55P03") throw e;
+      throw new LockWaitError(await this.#holders().catch(() => []), e);
+    } finally {
+      await this.client.query("RESET lock_timeout");
+    }
+  }
+
+  /** The other connections holding a lock on a table, sequence or materialized view here. */
+  async #holders() {
+    const rows = await this.query<{ tables: string; state: string | null; seconds: number | null; query: string | null }>(
+      `SELECT string_agg(DISTINCT c.relname, ', ' ORDER BY c.relname) AS tables, a.state, a.query,
+              floor(extract(epoch FROM clock_timestamp() - a.xact_start))::int AS seconds
+         FROM pg_locks l
+         JOIN pg_stat_activity a ON a.pid = l.pid
+         JOIN pg_class c ON c.oid = l.relation
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE l.locktype = 'relation' AND l.granted AND l.pid <> pg_backend_pid()
+          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND c.relkind IN ('r', 'p', 'm', 'S') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+        GROUP BY l.pid, a.state, a.query, a.xact_start`,
+    );
+    return rows.map((r) => holderLine(`${r.tables}: ${r.state ?? "active"}${r.seconds === null ? "" : ` for ${r.seconds}s`}`, r.query));
+  }
+
+  async #empty(tables: Table[], limit: string) {
     // One statement per table, not one UNION ALL: Postgres 19 took 350 ms to plan that for 500 tables.
-    const [touched, ...filled] = await this.queryAll([
+    const [, touched, ...filled] = await this.queryAll([
+      limit,
       // Quoted as listTables quotes, not quote_ident(), which leaves plain names bare.
       `SELECT '"' || replace(n.nspname, '"', '""') || '"."' || replace(t.relname, '"', '""') || '"' AS quoted
          FROM pg_class s
@@ -131,7 +173,7 @@ export class PostgresDriver implements Driver {
     ]);
     const quoted = new Set(touched!.map((r) => String(r.quoted)));
     const dirty = tables.filter((t, i) => filled[i]!.length > 0 || quoted.has(t.quoted));
-    if (dirty.length > 0) await this.client.query(`TRUNCATE ${dirty.map((t) => t.quoted).join(", ")} RESTART IDENTITY CASCADE`);
+    if (dirty.length > 0) await this.client.query(`${limit}; TRUNCATE ${dirty.map((t) => t.quoted).join(", ")} RESTART IDENTITY CASCADE`);
   }
 
   async insert(table: string, row: Row) {

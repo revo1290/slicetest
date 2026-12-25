@@ -353,13 +353,16 @@ expect.extend({
     if (!(received instanceof Db)) throw new TypeError("slicetest: expected the db handle, e.g. expect(db)");
     const n = await received.count(table, where);
     const pass = count === undefined ? n > 0 : n === count;
-    const sample = pass ? [] : await received.rows(table, {}, { limit: MAX_SHOWN });
+    // Not `pass ? [] :`: under .not the assertion fails when it passes, and said the table was empty.
+    // Under .not, the rows that matched are what's wrong; otherwise any rows show what is there instead.
+    const matched = !!this.isNot && n > 0 && Object.keys(where).length > 0;
+    const sample = pass === !!this.isNot ? await received.rows(table, matched ? where : {}, { limit: MAX_SHOWN }) : [];
     const want = count === undefined ? "a row" : `${count} row(s)`;
     return {
       pass,
       message: () =>
         `expected ${table} ${this.isNot ? "not " : ""}to have ${want} matching ${this.utils.stringify(where)}, found ${n}\n` +
-        (sample.length ? `First rows in ${table}:\n${sample.map((r) => `  ${JSON.stringify(activeRedactor().row(table, r))}`).join("\n")}` : `${table} is empty`),
+        (sample.length ? `${matched ? "Matching" : "First"} rows in ${table}:\n${sample.map((r) => `  ${JSON.stringify(activeRedactor().row(table, r))}`).join("\n")}` : `${table} is empty`),
     };
   },
 });

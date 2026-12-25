@@ -43,7 +43,12 @@ export async function runSession(ctx: ScenarioContext, session: RecordSession) {
       return;
     }
     const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
+    try {
+      for await (const c of req) chunks.push(c as Buffer);
+    } catch {
+      // The client gave up mid-request (a reload during an upload): nothing to record.
+      return;
+    }
     const body = Buffer.concat(chunks);
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) {
@@ -74,6 +79,7 @@ export async function runSession(ctx: ScenarioContext, session: RecordSession) {
         path: requestTarget,
         contentType: req.headers["content-type"],
         body: body.toString("utf8"),
+        ...(Buffer.from(body.toString("utf8")).equals(body) ? {} : { lossy: true }),
         status: upstream.status,
         responseType: upstream.headers.get("content-type") ?? undefined,
         response: payload.toString("utf8"),
