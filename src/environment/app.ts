@@ -82,13 +82,16 @@ export class App {
    * `service.<name>` for a service (its port is then `{{service.<name>.port}}`).
    */
   static async start(opts: ProcessOptions, root: string, vars: Record<string, string>, key = "app", fixedPort?: number): Promise<App> {
-    // A free port can be taken by someone else before the app binds it (another worker, another
-    // program). When that is why the app died, try again on a fresh port.
+    // A port can be taken by someone else before the app binds it (another worker, another
+    // program). When that is why the app died, try again.
     for (let attempt = 1; ; attempt++) {
       try {
         return await App.#start(opts, root, vars, key, fixedPort);
       } catch (e) {
-        if (fixedPort !== undefined || attempt >= PORT_ATTEMPTS || !(e instanceof PortInUse)) throw e;
+        const attempts = fixedPort === undefined ? PORT_ATTEMPTS : FIXED_PORT_WAITS_MS.length + 1;
+        if (attempt >= attempts || !(e instanceof PortInUse)) throw e;
+        // Not a fresh port for a fixed one: others hold its URL. Wait for whoever took it to let go.
+        if (fixedPort !== undefined) await sleep(FIXED_PORT_WAITS_MS[attempt - 1]!);
       }
     }
   }
@@ -372,6 +375,7 @@ function mapValues<T, U>(obj: Record<string, T>, fn: (v: T) => U) {
 }
 
 const PORT_ATTEMPTS = 3;
+const FIXED_PORT_WAITS_MS = [100, 200, 400, 800, 1600];
 /** How Node, Python, Go, Ruby, the JVM and others report a port that is taken. */
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use|Address in use|BindException/i;
 
