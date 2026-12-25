@@ -1,6 +1,6 @@
 # The same check over HTTP and in a browser
 
-What a [browser scenario](../../docs/browser.md) costs next to an HTTP one, on one small app, with the raw numbers kept. **This page gives no verdict.** It is one machine and one app with a page that has one form; it shows what can be measured and what the data looks like. Raw data: [`results/`](results/).
+What a [browser scenario](../../docs/browser.md) costs next to an HTTP one, on one small app, with the raw numbers kept. These are measurements on one machine and one app with a page that has one form, so don't generalise from them. Raw data: [`results/`](results/).
 
 ## What is compared
 
@@ -47,7 +47,7 @@ Wall-clock milliseconds, median (min – max). n is small and the machine is one
 
 A run includes Vitest's start, the app's and the frontend's start and the teardown; a scenario's time is Vitest's duration of the test, which includes slicetest's reset before it and its checks after it.
 
-What the numbers say, and no more:
+From these numbers:
 
 - After the first, a browser scenario took about six times as long as the HTTP one (162 against 27 ms, medians). How that splits between the frontend, rendering, Playwright's waiting and the new browser context per scenario wasn't measured.
 - The first browser scenario of a file took about 0.6 s, of which most is starting Chromium (it starts once per file, or once per worker with `app.scope: worker`).

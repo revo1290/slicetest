@@ -35,7 +35,7 @@ npx slicetest --repeats 5     # run every scenario five more times, each after a
 npx slicetest --mutate        # which bugs in the app would no scenario notice? (below)
 npx slicetest --mutate --min-score 90   # and fail when they notice less than 90% of them
 npx slicetest --report out/report   # also write an HTML report of the run to out/report/index.html
-npx slicetest --bail 1        # stop after the first failed scenario,, for a fast red on CI
+npx slicetest --bail 1        # stop after the first failed scenario, to fail early on CI
 npx slicetest --timeout 30000 # how long a scenario may run, 5000 ms by default; `timeout:` in the config sets it for every run, and a scenario's own `timeout` still wins
 npx slicetest --version       # the installed version; an unknown option names the nearest one
 ```
@@ -56,9 +56,9 @@ When the rebuild fails, every scenario fails with the build's output until the n
 
 After every run, slicetest remembers which scenarios failed (in `node_modules/.cache/slicetest/last-failed.json`) and ends a failing run with `Run only those again with: npx slicetest --failed`. `--failed` runs only those, with the same filters as `-t`: a scenario that passes leaves the list, one that wasn't run keeps its place, and when the app couldn't start, every scenario of that file counts as failed. It can't be combined with `-t` or file filters; `--tag`, `--retry` and `--watch` work with it.
 
-## Would the scenarios notice a bug? `npx slicetest --mutate`
+## Finding missing checks: `npx slicetest --mutate`
 
-A scenario that sends a request and checks only the status passes whatever the app stores. `--mutate` looks for such gaps. Every scenario that passes is run again, each time with one bug in what the app does, and the run ends with the bugs that no scenario noticed:
+A scenario that sends a request and checks only the status passes whatever the app stores. `--mutate` looks for gaps like this. Every scenario that passes is run again, each time with one bug in what the app does, and the run ends with the bugs that no scenario noticed:
 
 ```
 slicetest: the scenarios notice 1 of 13 bugs (7%). They all still pass when the app does this:
@@ -105,15 +105,15 @@ npx slicetest gen --uncovered     # only the documented responses the last run d
 
 writes `scenarios/<resource>.gen.scenario.yaml` with one scenario per documented response. Requests are built from the spec's examples and schemas. A path that needs an id gets a step that creates the resource first through the collection's `POST` and captures its id. A 404 on a made-up id and a 400/422 on an empty body are runnable as is; other responses are generated as `skip: true` scenarios marked TODO, so the skipped list in the test output is what's left to cover. Existing files are kept unless you pass `--force`.
 
-Operations that the spec protects with a bearer token (`http: bearer`, `oauth2` or `openIdConnect` security) get `auth:` on their requests, with the scopes the spec requires in the token's `scope` claim, and their 401 responses become runnable scenarios that send no token. With [`auth`](api.md#auth-a-real-openid-issuer-tokens-with-any-claims) in the config, the generated scenarios run against the app's real token checks.
+Operations that the spec protects with a bearer token (`http: bearer`, `oauth2` or `openIdConnect` security) get `auth:` on their requests, with the scopes the spec requires in the token's `scope` claim, and their 401 responses become runnable scenarios that send no token. With [`auth`](api.md#auth-an-openid-issuer-and-test-tokens) in the config, the generated scenarios run against the app's real token checks.
 
 The generated expectations come from the spec, so a mistake in the spec is copied into them; review the scenarios before committing them, as you would code (see [tests written by an AI agent](guarantees.md#tests-written-by-an-ai-agent)).
 
-`--uncovered` reads the coverage the last run left in `node_modules/.cache/slicetest/`, which closes the loop: run, look at the ✗ in the coverage table, `gen --uncovered`, fill in the TODOs.
+`--uncovered` reads the coverage the last run left in `node_modules/.cache/slicetest/`. So you can run the suite, look for ✗ in the coverage table, run `gen --uncovered` and fill in the TODOs.
 
 ## Record a scenario by using the app: `npx slicetest record`
 
-The fastest way to a first scenario is to do the thing once. `record` starts the database, the stubs and the app exactly as a test run would, plus a proxy in front of the app:
+`record` writes a scenario from one pass through the app. It starts the database, the stubs and the app exactly as a test run would, plus a proxy in front of the app:
 
 ```
 $ npx slicetest record
@@ -194,7 +194,7 @@ One session runs per project; its address is in `node_modules/.cache/slicetest/s
 
 Nothing to configure. When `GITHUB_ACTIONS` is set, a failing YAML step is annotated on its own line of the `.scenario.yaml` file in the pull request (Vitest already does this for TypeScript tests), and the job summary gets a table of the failed steps and the OpenAPI coverage table, with ✅ / ❌ per documented response. A coverage below `minCoverage` is annotated on the spec file.
 
-## Is everything in place? `npx slicetest doctor`
+## Checking the setup: `npx slicetest doctor`
 
 Checks what a run needs before it starts, instead of failing with a timeout halfway: the Vitest a run would get (older than 4, or one that doesn't load, fails; one outside the tested range warns), the config, the container runtime or the installed PostgreSQL a run would start, with its version against `db.image` and the user it runs as under root (or the database server at `db.url` / `SLICETEST_DATABASE_URL`, with the password hidden), the migrations, seed and working directories, the `atlas` CLI, `mysql2` for MySQL, `mssql` and an accepted license for SQL Server, the programs the app and services start, the OpenAPI files and missing recordings, Playwright and its browser when `browser` is set, whether each image is there or can be pulled, and, for a project with `hosts`, `offline`, recordings or `network`, the upstream proxy and the CAs it found ([Corporate networks](corporate-network.md#checking-it-npx-slicetest-doctor)). Each problem says what to do, and the exit code is 1 when something must be fixed, so it also works as the first step of a CI job.
 

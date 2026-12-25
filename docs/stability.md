@@ -31,7 +31,7 @@ Each of these outputs starts with `"schemaVersion": 1`. A tool should check it b
 | `0` | The suite passed or the command completed successfully, for example `--help` or `--version`. |
 | `1` | A scenario or coverage check failed, or the command could not proceed, for example because an option is unknown or a required config or argument is missing. For the invalid invocations covered by `cli-exit-dist.mjs`, the diagnostic goes to stderr and stdout stays empty. |
 
-## What is not
+## What is not public
 
 - Anything under `dist/` that is not reached through the three entry points. Import from the package, not from `slicetest/dist/...`.
 - The wording of messages, the layout of reports, diagrams and timelines, and the order of lines in them. A message that says what to fix keeps saying so; its text may be improved.
@@ -57,7 +57,7 @@ For a config key this is built in. A renamed key is listed in `RENAMED_KEYS` (`s
 
 ## Adding to the public surface
 
-A new export, type, config key, step kind, CLI flag or MCP tool (or a new argument of one) makes `public-api.test.ts` fail until it is added to the list there. That is the reminder to also update the schema, the README and the changelog. A removal fails the same test with a message pointing here.
+A new export, type, config key, step kind, CLI flag or MCP tool (or a new argument of one) makes `public-api.test.ts` fail until it is added to the list there. Update the schema, the README and the changelog along with that list. A removal fails the same test with a message pointing here.
 
 ### Changing a shape
 
@@ -67,12 +67,12 @@ A new export, type, config key, step kind, CLI flag or MCP tool (or a new argume
 UPDATE_API=1 npx vitest run --project repository public-api-shape
 ```
 
-## What the guard does not catch
+## What the tests don't catch
 
 Names and shapes are pinned; behavior is not. These are not caught:
 
 - A behavior change behind an unchanged name or shape: what a step does, what a matcher accepts, what a default value is. Only the changelog, and review of it, covers that.
-- The type of something a declaration leaves implicit, such as a function typed `any`, or a type that lives in a dependency (`vitest`, `mysql2`): the guard stops at the package's own declarations.
+- The type of something a declaration leaves implicit, such as a function typed `any`, or a type that lives in a dependency (`vitest`, `mysql2`): the tests stop at the package's own declarations.
 - The runtime-set placeholders `app.*`, `stub.*`, `mail.*`, `auth.*`, `service.*` and `container.*`; the integration fixtures use them, and a rename fails those fixtures, but no list names them.
 - The flags a `slicetest <subcommand>` other than `session` takes: they are listed in `--help`, and only `session`'s are pinned.
 - The value types inside a JSON output where the schema leaves them open: a row's columns, a response's `json`, a gRPC reply's messages. Those are what the app and the database returned.
@@ -83,6 +83,6 @@ Names and shapes are pinned; behavior is not. These are not caught:
 2. Run `npx slicetest doctor`.
 3. Run your suite and review any snapshot diffs before updating the snapshots.
 
-## When something does break
+## Reporting a break
 
 Open a [bug report](https://github.com/revo1290/slicetest/issues/new/choose) with the version you came from and the one you went to. A change that broke a project without a changelog entry is treated as a bug, fixed in a patch version, and the missing entry is added.

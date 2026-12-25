@@ -48,7 +48,7 @@ Database names are unique per run, so several projects or CI jobs can share one 
 |---|---|
 | Database rows (and the seed is re-applied), stubs, recordings, mail, the auth issuer, cookies and request history, containers that have a `reset` command | The app and `services` processes, so **anything the app holds in memory (caches, singletons, timers) and any background work in flight**; containers without `reset`; files, other stores and processes the app uses |
 
-So "the database is reset" does not mean every scenario starts from an identical app: an app that caches a query result serves it after the table was emptied, and a write scheduled by one scenario can land in the next. Three settings deal with that, on `app` and on each of `services`:
+Resetting the database therefore doesn't put the app back in the same state: an app that caches a query result serves it after the table was emptied, and a write scheduled by one scenario can land in the next. Three settings deal with that, on `app` and on each of `services`:
 
 ```yaml
 app:
@@ -90,7 +90,7 @@ For a call no route answered, slicetest names the route it came closest to and t
 
 ## Secrets in output: `redact`
 
-Output travels: into CI logs, pull request annotations, a coding agent's context, a committed file. Credentials in it are shown as `[redacted]` in the failure output and assertion messages, the GitHub Actions annotations and summary, `trace()`, sequence diagrams, `session` and MCP reports, and recordings. A name in brackets counts too: `user[password]` is hidden as `password` is. Scenarios still compare the real values; when two hidden values differ, the diff says `[redacted: actual]` and `[redacted: expected]`.
+Output can end up in CI logs, pull request annotations, a coding agent's context or a committed file, so credentials are shown as `[redacted]` in the failure output and assertion messages, the GitHub Actions annotations and summary, `trace()`, sequence diagrams, `session` and MCP reports, and recordings. A name in brackets counts too: `user[password]` is hidden as `password` is. Scenarios still compare the real values; when two hidden values differ, the diff says `[redacted: actual]` and `[redacted: expected]`.
 
 Hidden by default: values under credential names (`password`, `token`, `access_token`, `client_secret`, `api_key`, `private_key`, signatures, …) in JSON, forms (multipart too), queries, rows and log lines; the `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key` and `x-auth-token` headers; and, wherever they appear, JWTs, `Bearer` / `Basic` credentials and the password in a URL. Add what only your app knows about:
 
@@ -104,7 +104,7 @@ redact:
 # redact: false                    # show everything
 ```
 
-It works by name and shape, so it is a safety net, not a guarantee: [what it misses](guarantees.md#redaction).
+Redaction matches names and shapes, so it can miss secrets: see [what it misses](guarantees.md#redaction).
 
 ## Configuration reference
 
@@ -130,16 +130,16 @@ It works by name and shape, so it is a safety net, not a guarantee: [what it mis
 | `db.schemas` | `["public"]` (`["dbo"]` on SQL Server) | Schemas whose tables are reset. |
 | `db.keep` | `[]` | Extra tables (`name` or `schema.name`) never truncated. |
 | `db.ignoreChanges` | `[]` | Columns (`updated_at`, `orders.synced_at`) and tables (`sessions.*`) left out of `db.changes()`, `trace()` and the failure output. |
-| `db.factory` | `{ epoch: "2026-01-01" }` | Where `db.make` starts counting the dates it fills in (a required `timestamp` or `date` column without a default). `epoch: now` counts from the moment of the call, so a made `updated_at` comes after a `created_at` the database filled with `DEFAULT now()`; the values then differ from run to run. A date (`"2026-06-01"`, `"2026-06-01T09:00:00Z"`, UTC unless it names a zone) moves the fixed start. See [`db.make()`](api.md#dbmake--rows-from-the-schema-not-from-fixtures). |
+| `db.factory` | `{ epoch: "2026-01-01" }` | Where `db.make` starts counting the dates it fills in (a required `timestamp` or `date` column without a default). `epoch: now` counts from the moment of the call, so a made `updated_at` comes after a `created_at` the database filled with `DEFAULT now()`; the values then differ from run to run. A date (`"2026-06-01"`, `"2026-06-01T09:00:00Z"`, UTC unless it names a zone) moves the fixed start. See [`db.make()`](api.md#dbmake-rows-generated-from-the-schema). |
 | `db.neon` | `false` | For Neon's serverless driver over HTTP: `{{db.url}}` is a Neon-style URL and slicetest answers the driver's queries from the test database ([Neon](frameworks.md#neon-and-vercel-postgres)). |
-| `db.queries` | `false` | Point the app at a proxy that records its SQL (Postgres, MySQL), for [`db.queries()`](api.md#dbqueries--the-sql-the-app-ran-from-any-language). |
+| `db.queries` | `false` | Point the app at a proxy that records its SQL (Postgres, MySQL), for [`db.queries()`](api.md#dbqueries-the-sql-the-app-ran). |
 | `db.url` | `$SLICETEST_DATABASE_URL`, else a container | Use an existing Postgres server (e.g. a CI service container) instead of Testcontainers. |
 | `db.image` | `postgres:19-alpine` / `mysql:9.7` / `mcr.microsoft.com/mssql/server:2025-latest` | |
 | `db.server` | `$SLICETEST_DB_SERVER`, else `auto` | How to start the server when there's no `db.url`: `auto` (a container, else [PostgreSQL installed on the machine](databases.md#without-docker-postgresql-installed-on-the-machine) when no container runtime answers), `container`, or `local` (Postgres only). The variable is ignored by MySQL, SQL Server and SQLite projects. |
 | `db.reuse` | on, unless `CI` is set or `db.url` is given | Keep the container between runs and cache the migrated template. The cache key is the migration files' contents; for `{ command }`, list what it reads in `inputs: ["prisma/migrations"]`, or it migrates every run. Databases left by killed runs are dropped after a day. Remove the container (`docker rm -f` / `podman rm -f`) to start clean; for the installed PostgreSQL, the cluster and its server stay in the temp directory instead (see [Without Docker](databases.md#without-docker-postgresql-installed-on-the-machine)). |
 | `containers` | `{}` | Dependencies as containers: `{ name: { image, port, env?, command?, ready?: { log }, reset? } }`. See [Containers](api.md#containers-redis-search-s3-and-other-dependencies). |
 | `mail` | `false` | Start an SMTP server at `{{mail.host}}` / `{{mail.port}}` and collect the app's mail. See [Mail](api.md#mail-catch-what-the-app-sends). |
-| `auth` | `false` | `true` or `{ audience, claims }`: an OpenID Connect issuer at `{{auth.issuer}}` (JWKS at `{{auth.jwks}}`) whose tokens scenarios mint with `auth.token()`. See [Auth](api.md#auth-a-real-openid-issuer-tokens-with-any-claims). |
+| `auth` | `false` | `true` or `{ audience, claims }`: an OpenID Connect issuer at `{{auth.issuer}}` (JWKS at `{{auth.jwks}}`) whose tokens scenarios mint with `auth.token()`. See [Auth](api.md#auth-an-openid-issuer-and-test-tokens). |
 | `services` | `{}` | Other processes: `{ name: { command, build?, env?, cwd?, ready?, readyTimeout?, restart?, reset?, idle? } }`, each key as on `app` (no `scope`: services share the app's). Without `ready` a service is not waited for. They start before the app, in order, except a service whose `command` or `env` names `{{app.url}}` or `{{app.port}}` (a frontend that forwards to the API): it starts after the app, and the app then keeps its port when it restarts. |
 | `browser` | `{ url: "{{app.url}}", name: "chromium", headless: true }` | The page of [browser scenarios](browser.md) (`slicetest/browser`, needs `playwright`): `url` is where `page.goto("/")` goes (`"{{service.web}}"` for a frontend among `services`), `name` is `chromium`, `firefox` or `webkit`, `headless: false` shows the window (`SLICETEST_HEADED=1` for one run), and `screenshots` is where a failed scenario's screenshot goes (default `node_modules/.cache/slicetest/screenshots`; `false` for none). |
 | `redact` | built-in credential names | `{ keys?, headers?, columns?, patterns?, defaults? }`: what is hidden from output, reports, recordings and saved scenarios besides the built-in names, headers and token shapes; `false` shows everything. See [Secrets in output](#secrets-in-output-redact). |

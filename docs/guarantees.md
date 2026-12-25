@@ -16,7 +16,7 @@ With `openapi: openapi.yaml`, every response the app gives to `http` during a sc
 
 ## OpenAPI: the services you stub
 
-With `stubs: [{ name, openapi }]`, the app's calls to the stub and the stub's replies are checked against the provider's spec. What this gives is narrower than a stub that can't lie: **a reply you wrote can't contradict what the spec documents**.
+With `stubs: [{ name, openapi }]`, the app's calls to the stub and the stub's replies are checked against the provider's spec. The guarantee is limited: **a reply you wrote can't contradict what the spec documents**.
 
 | Catches | Can't catch |
 |---|---|
@@ -54,7 +54,7 @@ A recorded stub replays what the real service answered **at the time of recordin
 
 A gRPC stub with an `upstream` records the same way: a call is identified by its method and request message (with the same redaction), and the status, its message, the reply messages and response metadata other than transport headers are kept. A reply the real service sends that its `.proto` doesn't allow stops the recording with the problems listed.
 
-To keep recordings honest, re-record on a schedule (delete the entries, run once with `SLICETEST_RECORD`) and review the diff, or check the real service with a separate contract test. slicetest doesn't do either on its own.
+To notice changes in the real service, re-record on a schedule (delete the entries, run once with `SLICETEST_RECORD`) and review the diff, or check the real service with a separate contract test. slicetest doesn't do either on its own.
 
 ## Redaction
 
@@ -129,13 +129,13 @@ Thresholds are checked against the ratio before rounding, including 0% when an A
 
 ## `--mutate`
 
-[`npx slicetest --mutate`](cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate) measures the scenarios, not the app: of the bugs it can simulate at the app's boundaries, how many make at least one scenario fail.
+[`npx slicetest --mutate`](cli.md#finding-missing-checks-npx-slicetest---mutate) measures the scenarios, not the app: of the bugs it can simulate at the app's boundaries, how many make at least one scenario fail.
 
 | Catches | Can't catch |
 |---|---|
 | A response field, a row, a column or a stub call that the scenarios produce and nothing checks. | An expected value that is wrong. A scenario that insists on the wrong price scores as well as one that insists on the right one. |
 | An outbound call made twice where the scenario only checks that it was made. | Behaviour no scenario triggers: an input, a branch or an endpoint nobody sends a request to isn't in the total. [OpenAPI coverage](#openapi-coverage) shows endpoints without one. |
-| A check that looks strict and isn't (`toHaveRow` without the column that matters). | Bugs of other kinds: races, slow queries, extra rows in a table nobody looks at, a missing permission check, headers, and the boundaries it [doesn't try](cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate). |
+| A check that looks strict and isn't (`toHaveRow` without the column that matters). | Bugs of other kinds: races, slow queries, extra rows in a table nobody looks at, a missing permission check, headers, and the boundaries it [doesn't try](cli.md#finding-missing-checks-npx-slicetest---mutate). |
 
 100% therefore means that every value the scenarios made the app produce, of the kinds it tries, is checked by one of them. It doesn't mean that the app is right or that the scenarios are complete. Not every unchecked field deserves a check, either: pinning a value nobody depends on makes a suite brittle, so read the list before setting `--min-score` at 100.
 

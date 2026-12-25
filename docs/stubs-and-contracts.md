@@ -2,11 +2,11 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-How stubs for the services your app calls are checked against the provider's OpenAPI spec, generated from it, made to fail on purpose, and extended to GraphQL and gRPC; how calls to hosts written into the code are caught; and how a real service is recorded once and replayed. The basic `stub(name)` API is in [TypeScript API](api.md#stubname--fake-the-services-the-app-calls).
+How stubs for the services your app calls are checked against the provider's OpenAPI spec, generated from it, made to fail on purpose, and extended to GraphQL and gRPC; how calls to hosts written into the code are caught; and how a real service is recorded once and replayed. The basic `stub(name)` API is in [TypeScript API](api.md#stubname-the-services-the-app-calls).
 
-## OpenAPI contracts — for your app and for the services you stub
+## OpenAPI contracts for your app and for stubs
 
-Point slicetest at OpenAPI 3.0 / 3.1 files and every scenario doubles as a contract test, with no extra assertions:
+Point slicetest at OpenAPI 3.0 / 3.1 files and every scenario also checks its traffic against them, with no extra assertions:
 
 ```ts
 slicetest({
@@ -55,7 +55,7 @@ slicetest: OpenAPI coverage (openapi.yaml): 8/9 documented responses (89%)
   operations: 4 with a covered response, 0 with none yet. The full list: `openapi: { report: full }`, the HTML report (--report) or the GitHub job summary
 ```
 
-That is all the terminal gets by default: on an API with hundreds of documented responses a line per operation pushes the failures of the run off the screen. The list, one line per operation with a ✓ or ✗ for each documented status, is in the HTML report (`--report <dir>`, then `npx slicetest show-report`) and in the GitHub job summary, and `openapi: { spec: "openapi.yaml", report: full }` prints it at the end of the run too:
+The terminal shows only this summary by default, because on an API with hundreds of documented responses a line per operation pushes the failures of the run off the screen. The list, one line per operation with a ✓ or ✗ for each documented status, is in the HTML report (`--report <dir>`, then `npx slicetest show-report`) and in the GitHub job summary, and `openapi: { spec: "openapi.yaml", report: full }` prints it at the end of the run too:
 
 ```
 slicetest: OpenAPI coverage (openapi.yaml): 8/9 documented responses (89%)
@@ -105,7 +105,7 @@ expect(await http.graphql(REPORT_BUG, { title: "Bug" })).toHaveGraphQLData({ rep
 
 In YAML, a stub step takes `graphql: CreateIssue` instead of `on`, `when: { variables }`, and `reply: { data, errors }`; a request takes `graphql: { query, variables }` instead of `json` and fails on `errors` unless `expect.json` names them; a received step takes `graphql:` instead of `call`.
 
-### Chaos: faults the app must survive
+### Fault injection: `chaos()`
 
 `chaos()` makes a stub misbehave for the rest of the scenario, to test retries, timeouts and fallbacks against the app's real HTTP client:
 
@@ -185,7 +185,7 @@ The app is then started with `HTTPS_PROXY` / `HTTP_PROXY` pointing at slicetest 
 
 `*.connpass.com` covers every subdomain (one stub for `findy.connpass.com`, `mercari.connpass.com`, …); the stub sees the `Host` header, so a reply can depend on it (`{{call.headers.host}}`, or `call.headers.host` in a reply function).
 
-With `offline: true`, the app can only reach localhost and the stubs' hosts. A call anywhere else is refused and fails the scenario with the host's name, so a forgotten stub can't quietly reach a real service, and the first run tells you which hosts to add:
+With `offline: true`, the app can only reach localhost and the stubs' hosts. A call anywhere else is refused and fails the scenario with the host's name, so a forgotten stub can't reach a real service unnoticed, and the first run tells you which hosts to add:
 
 ```
 slicetest: offline: the app tried to reach api.lu.ma, which no stub answers. Add it to a stub's `hosts` (or remove `offline`).

@@ -12,7 +12,7 @@ What touches the network in a run:
 | Your editor fetching the JSON Schema of `*.scenario.yaml` | nothing: it's a file in `node_modules` | [Schema](#editor-completion-offline) |
 | The app's calls to the URL of a stub (`{{stub.name}}`), the database, `{{service.*}}` | localhost only | none |
 
-Without `hosts`, `offline`, `db.neon` or a recording, slicetest makes no outbound connection for the app: it reaches its stubs through the URLs in `app.env`, and the app's own calls to real services are its own business, under its own proxy settings.
+Without `hosts`, `offline`, `db.neon` or a recording, slicetest makes no outbound connection for the app: it reaches its stubs through the URLs in `app.env`, and the app's own calls to real services don't go through slicetest; they follow the app's proxy settings.
 
 ## The upstream proxy
 
