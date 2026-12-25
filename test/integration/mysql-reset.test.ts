@@ -1,5 +1,8 @@
 // What a reset between scenarios leaves behind on a real MySQL. CI also runs this against MariaDB through
 // SLICETEST_DATABASE_URL (mysql://…). The macOS and Windows jobs have no container runtime and no MySQL: skipped there.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Db } from "../../src/database/db.js";
 import { mysqlEngine } from "../../src/database/drivers/mysql.js";
@@ -87,6 +90,32 @@ describe.skipIf(noServer)("MySQL reset", () => {
     } finally {
       clearScenarioDeadline();
       await app.close();
+    }
+  }, 20_000);
+
+  test("a seed that waits for a row the app holds fails the reset too", async () => {
+    await db.query("INSERT INTO settings VALUES ('kept', 'row')");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-reset-seed-"));
+    await writeFile(path.join(dir, "seed.sql"), "UPDATE settings SET value = 'seeded' WHERE `key` = 'kept';");
+    const seeded = await Db.connect(await mysqlEngine.driver(url), url, { schemas: ["public"], keep: ["settings"], seedFiles: [path.join(dir, "seed.sql")] });
+    const app = await mysqlEngine.driver(url);
+    try {
+      await app.exec("START TRANSACTION; UPDATE settings SET value = 'uncommitted' WHERE `key` = 'kept'");
+      setScenarioDeadline(Date.now(), 4000);
+      const message = await seeded.reset().then(() => "reset", (e: Error) => e.message);
+      expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+      expect(message).toMatch(/a transaction open for \d+s/);
+      expect(message).not.toContain("uncommitted");
+      await app.exec("ROLLBACK");
+      clearScenarioDeadline();
+      await seeded.reset();
+      expect((await seeded.rows("settings")).map((r) => r.value)).toEqual(["seeded"]);
+    } finally {
+      clearScenarioDeadline();
+      await app.close();
+      await seeded.close();
+      await db.query("DELETE FROM settings");
+      await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);
 

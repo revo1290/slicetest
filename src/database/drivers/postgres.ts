@@ -117,7 +117,21 @@ export class PostgresDriver implements Driver {
     }
   }
 
-  /** The other connections holding a lock on a table here. */
+  async bounded<T>(waitMs: number, fn: () => Promise<T>) {
+    await this.client.query(`SET lock_timeout = ${Math.ceil(waitMs)}`);
+    try {
+      return await fn();
+    } catch (e) {
+      // A script that opened a transaction of its own has left it aborted.
+      await this.client.query("ROLLBACK").catch(() => {});
+      if ((e as { code?: string }).code !== "55P03") throw e;
+      throw new LockWaitError(await this.#holders().catch(() => []), e);
+    } finally {
+      await this.client.query("RESET lock_timeout");
+    }
+  }
+
+  /** The other connections holding a lock on a table, sequence or materialized view here. */
   async #holders() {
     const rows = await this.query<{ tables: string; state: string | null; seconds: number | null; query: string | null }>(
       `SELECT string_agg(DISTINCT c.relname, ', ' ORDER BY c.relname) AS tables, a.state, a.query,
@@ -128,7 +142,7 @@ export class PostgresDriver implements Driver {
          JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE l.locktype = 'relation' AND l.granted AND l.pid <> pg_backend_pid()
           AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-          AND c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND c.relkind IN ('r', 'p', 'm', 'S') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
         GROUP BY l.pid, a.state, a.query, a.xact_start`,
     );
     return rows.map((r) => holderLine(`${r.tables}: ${r.state ?? "active"}${r.seconds === null ? "" : ` for ${r.seconds}s`}`, r.query));

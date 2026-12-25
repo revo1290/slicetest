@@ -158,17 +158,30 @@ export class MysqlDriver implements Driver {
    */
   async truncate(tables: Table[], waitMs: number) {
     if (tables.length === 0) return;
+    await this.bounded(waitMs, async () => {
+      try {
+        await this.#empty(tables);
+      } catch (e) {
+        // A TRUNCATE that failed left them off for the scenario's own queries.
+        await this.conn.query("SET FOREIGN_KEY_CHECKS = 1");
+        throw e;
+      }
+    });
+  }
+
+  async bounded<T>(waitMs: number, fn: () => Promise<T>) {
     // Whole seconds, rounded down, to give up before the scenario does. The server's own wait is a year.
     const seconds = Math.max(1, Math.floor(waitMs / 1000));
     await this.conn.query(`SET SESSION lock_wait_timeout = ${seconds}, innodb_lock_wait_timeout = ${seconds}`);
     try {
-      await this.#empty(tables);
+      return await fn();
     } catch (e) {
+      // A script that opened a transaction of its own still holds it.
+      await this.conn.query("ROLLBACK").catch(() => {});
       if ((e as { errno?: number }).errno !== 1205) throw e;
       throw new LockWaitError(await this.#holders().catch(() => []), e);
     } finally {
-      // Foreign key checks too: a TRUNCATE that failed left them off for the scenario's own queries.
-      await this.conn.query("SET SESSION lock_wait_timeout = DEFAULT, innodb_lock_wait_timeout = DEFAULT, FOREIGN_KEY_CHECKS = 1");
+      await this.conn.query("SET SESSION lock_wait_timeout = DEFAULT, innodb_lock_wait_timeout = DEFAULT");
     }
   }
 
@@ -182,7 +195,7 @@ export class MysqlDriver implements Driver {
          LEFT JOIN performance_schema.events_statements_current s ON s.THREAD_ID = h.THREAD_ID
         WHERE p.DB = DATABASE() AND p.ID <> CONNECTION_ID()`,
     );
-    return rows.map((r) => holderLine(`a transaction open for ${r.seconds}s`, r.statement));
+    return rows.map((r) => holderLine(`a transaction open for ${r.seconds}s`, r.statement, { doubleQuoted: true }));
   }
 
   async #empty(tables: Table[]) {

@@ -1,3 +1,5 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -166,4 +168,67 @@ test("a write transaction left open fails the reset by name, and slicetest's con
       await app.close();
     }
   });
+});
+
+test("a full-text index over a kept table still finds its rows after a reset, and a contentless FTS4 one is emptied", async () => {
+  const { url, stop } = await sqliteEngine.startContainer("", false);
+  const admin = await sqliteEngine.admin(url);
+  try {
+    await admin.create("a");
+    const driver = await sqliteEngine.driver(admin.urlFor("a"));
+    await driver.exec(`
+      CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT);
+      CREATE VIRTUAL TABLE external USING fts5(body, content='docs', content_rowid='id');
+      CREATE VIRTUAL TABLE bare USING fts4(content="", body);
+      INSERT INTO docs VALUES (1, 'hello');
+      INSERT INTO external (rowid, body) VALUES (1, 'hello');
+    `);
+    const db = await Db.connect(driver, admin.urlFor("a"), { schemas: ["public"], keep: ["docs"] });
+    try {
+      const found = async (table: string, word: string) => (await db.query(`SELECT rowid FROM ${table} WHERE ${table} MATCH ?1`, [word])).length;
+      await db.query("INSERT INTO bare (docid, body) VALUES (1, 'gone')");
+      await db.reset();
+      expect([await found("external", "hello"), await found("bare", "gone")]).toEqual([1, 0]);
+      await db.query("INSERT INTO bare (docid, body) VALUES (1, 'again')");
+      expect(await found("bare", "again")).toBe(1);
+    } finally {
+      await db.close();
+    }
+  } finally {
+    await admin.close();
+    await stop();
+  }
+});
+
+test("a seed that waits for the app's write transaction fails the reset too", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-reset-seed-"));
+  await writeFile(path.join(dir, "seed.sql"), "INSERT INTO items (body) VALUES ('seeded');");
+  const { url, stop } = await sqliteEngine.startContainer("", false);
+  const admin = await sqliteEngine.admin(url);
+  try {
+    await admin.create("a");
+    const driver = await sqliteEngine.driver(admin.urlFor("a"));
+    await driver.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT)");
+    // Kept, so there is nothing to empty and the seed is what meets the lock.
+    const db = await Db.connect(driver, admin.urlFor("a"), { schemas: ["public"], keep: ["items"], seedFiles: [path.join(dir, "seed.sql")] });
+    const app = await sqliteEngine.driver(admin.urlFor("a"));
+    try {
+      await app.exec("BEGIN IMMEDIATE; INSERT INTO items (body) VALUES ('uncommitted')");
+      setScenarioDeadline(Date.now(), 1000);
+      await expect(db.reset()).rejects.toThrow("slicetest: couldn't reset the database: another connection still holds a lock");
+      expect(await db.query("PRAGMA busy_timeout")).toEqual([{ timeout: 5000 }]);
+      await app.exec("ROLLBACK");
+      clearScenarioDeadline();
+      await db.reset();
+      expect(await db.count("items")).toBe(1);
+    } finally {
+      clearScenarioDeadline();
+      await app.close();
+      await db.close();
+    }
+  } finally {
+    await admin.close();
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

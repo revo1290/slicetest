@@ -12,3 +12,11 @@ test("a failing toHaveRow shows the rows that are there, also under .not", async
   await expect(expect(holding([])).toHaveRow("users")).rejects.toThrow("found 0\nusers is empty");
   await expect(expect(holding([])).not.toHaveRow("users", {}, 0)).rejects.toThrow("found 0\nusers is empty");
 });
+
+test("a failing .not.toHaveRow shows the rows that matched, not whichever come first", async () => {
+  const db = Object.assign(Object.create(Db.prototype), {
+    count: async () => 1,
+    rows: async (_: string, where: object) => (Object.keys(where).length ? [{ id: 9, name: "bob" }] : [{ id: 1, name: "ada" }]),
+  }) as Db;
+  await expect(expect(db).not.toHaveRow("users", { name: "bob" })).rejects.toThrow('Matching rows in users:\n  {"id":9,"name":"bob"}');
+});

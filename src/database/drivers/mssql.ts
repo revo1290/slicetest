@@ -198,10 +198,16 @@ export class MssqlDriver implements Driver {
    */
   async truncate(tables: Table[], waitMs: number) {
     if (tables.length === 0) return;
+    await this.bounded(waitMs, () => this.#empty(tables));
+  }
+
+  async bounded<T>(waitMs: number, fn: () => Promise<T>) {
     await this.pool.request().batch(`SET LOCK_TIMEOUT ${Math.ceil(waitMs)}`);
     try {
-      await this.#empty(tables);
+      return await fn();
     } catch (e) {
+      // A script that opened a transaction of its own still holds it.
+      await this.pool.request().batch("IF @@TRANCOUNT > 0 ROLLBACK").catch(() => {});
       if ((e as { number?: number }).number !== 1222) throw e;
       throw new LockWaitError(await this.#holders().catch(() => []), e);
     } finally {

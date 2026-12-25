@@ -7,6 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { Redactor } from "../../src/reporting/redact.js";
 import { mergeRecordings, readRecordings, Recorder } from "../../src/stubs/recording.js";
 import { Stub } from "../../src/stubs/stub.js";
 import { fixtures, repoRoot } from "../support/paths.js";
@@ -327,6 +328,34 @@ test("a multipart form replays although each request draws a new boundary, and i
     } finally {
       await replay.close();
     }
+  } finally {
+    await stub.close();
+    up.close();
+  }
+});
+
+test.each(["application/octet-stream", "application/yaml", ""])("credentials in a reply that isn't UTF-8 are hidden whatever it is labelled (%j)", async (type) => {
+  const up = await byteUpstream(type, Buffer.from('{"name":"caf\u00e9","access_token":"tok_live_secret"}', "latin1"));
+  const recorder = await Recorder.load("svc", path.join(dir, "unlabelled.yaml"), up.url, true);
+  const stub = await stubWith(recorder);
+  try {
+    await (await fetch(`${stub.url}/token`)).arrayBuffer();
+    expect(Buffer.from(recorder.added()[0]!.response.base64!, "base64").toString("latin1")).toBe('{"name":"caf\u00e9","access_token":"[redacted]"}');
+  } finally {
+    await stub.close();
+    up.close();
+  }
+});
+
+test("a zip-based reply is stored byte for byte, although its type says xml", async () => {
+  // A zip starts with PK and has NUL bytes; the text in it happens to match a redact pattern.
+  const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]), Buffer.from("secret-123")]);
+  const up = await byteUpstream("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", zip);
+  const recorder = await Recorder.load("svc", path.join(dir, "zip.yaml"), up.url, true, undefined, Redactor.from({ patterns: ["secret-\\d+"] }));
+  const stub = await stubWith(recorder);
+  try {
+    await (await fetch(`${stub.url}/sheet`)).arrayBuffer();
+    expect(Buffer.from(recorder.added()[0]!.response.base64!, "base64")).toEqual(zip);
   } finally {
     await stub.close();
     up.close();

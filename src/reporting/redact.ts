@@ -26,8 +26,11 @@ export const REDACTED = "[redacted]";
 export const SECRET =
   /^(api[-_]?key|apikey|key|(access|refresh|id|auth|session|csrf|api)[-_]?token|token|client[-_]?secret|app[-_]?secret|secret|((old|new|current)[-_]?)?password([-_]?(confirmation|hash|digest))?|passwd|appid|private[-_]?key|signature|sig|x-amz-(signature|credential|security-token))$/i;
 
+/** `user[password]` names its field by what is in the brackets too. */
+const parts = (name: string) => [name, ...name.split(/[[\]]+/).filter(Boolean)];
+
 /** In bodies and rows, a bare `key` is usually data (a KV store's key, a record's key) that tells things apart. */
-export const bodySecret = (k: string) => SECRET.test(k) && k.toLowerCase() !== "key";
+export const bodySecret = (name: string) => parts(name).some((k) => SECRET.test(k) && k.toLowerCase() !== "key");
 
 const HEADERS = ["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token"];
 
@@ -43,6 +46,12 @@ const FORM_BODY = /^[^\s=&]+=[^\s&]*(&[^\s=&]+=[^\s&]*)*$/;
 const QUERY_PAIR = /([?&])([\w.%[\]-]+)=([^&#\s"'`]*)/g;
 /** `name: value`, `"name":"value"`, `name = 'value'`, also inside a JSON string (`\"name\":\"value\"`). */
 const PAIR = /(\\?["'])?(?<![\w-])([A-Za-z_][\w-]*)\1([ \t]*(?:=>|===?|[:=])[ \t]*)(?:(\\?["'`])((?:(?!\4)(?:\\.|[^\\\n]))*)(\4|(?=\n|$))|([^\s"'`,&;(){}[\]<>\\]+)(?![^\s"'`,&;(){}[\]<>\\])(?!\())/g;
+/** A line break, as it is or escaped inside a quoted string, with what a diff puts before a line. */
+const NL = String.raw`(?:\r?\n(?:[-+] )?[ \t]*|\\r\\n|\\n)`;
+const REST = String.raw`(?:(?!\\[rn])[^\r\n])*`;
+/** A multipart part's headers and value, wherever they are quoted: in a diff, a message or a list of calls. */
+const PART = new RegExp(String.raw`(Content-Disposition:(?:(?!\\[rn])[^\r\n])*?\bname=\\?"?([^"\\\r\n;]*)${REST}(?:${NL}Content-[\w-]+:${REST})*${NL}${NL})((?:(?!${NL}--|…)[\s\S])+)`, "gi");
+
 /** The boundary of a body that is a multipart form: its first line, which closes it with `--` after it. */
 function boundaryOf(body: string) {
   const boundary = /^--([^\r\n]+)\r\n/.exec(body)?.[1];
@@ -106,8 +115,7 @@ export class Redactor {
 
   /** A JSON, form or column name whose value is a credential. */
   key(name: string) {
-    const k = name.toLowerCase();
-    return this.#keys.has(k) || this.#headers.has(k) || (this.defaults && bodySecret(name));
+    return parts(name.toLowerCase()).some((k) => this.#keys.has(k) || this.#headers.has(k)) || (this.defaults && bodySecret(name));
   }
 
   /** A query parameter: as `key()`, and by default a bare `key` too. */
@@ -132,6 +140,7 @@ export class Redactor {
     let out = s;
     for (const p of this.#patterns) out = out.replace(p, REDACTED);
     if (this.defaults) for (const [shape, to] of SHAPES) out = out.replace(shape, to);
+    out = out.replace(PART, (m, head: string, name: string, v: string) => (this.key(name) && !v.startsWith("[redacted") ? `${head}${REDACTED}` : m));
     return out.replace(QUERY_PAIR, (m, sep: string, name: string, v: string) => (v && this.param(safeDecode(name)) ? `${sep}${name}=${REDACTED}` : m));
   }
 

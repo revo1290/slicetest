@@ -90,7 +90,7 @@ For a call no route answered, slicetest names the route it came closest to and t
 
 ## Secrets in output: `redact`
 
-Output travels: into CI logs, pull request annotations, a coding agent's context, a committed file. Credentials in it are shown as `[redacted]` in the failure output and assertion messages, the GitHub Actions annotations and summary, `trace()`, sequence diagrams, `session` and MCP reports, and recordings. Scenarios still compare the real values; when two hidden values differ, the diff says `[redacted: actual]` and `[redacted: expected]`.
+Output travels: into CI logs, pull request annotations, a coding agent's context, a committed file. Credentials in it are shown as `[redacted]` in the failure output and assertion messages, the GitHub Actions annotations and summary, `trace()`, sequence diagrams, `session` and MCP reports, and recordings. A name in brackets counts too: `user[password]` is hidden as `password` is. Scenarios still compare the real values; when two hidden values differ, the diff says `[redacted: actual]` and `[redacted: expected]`.
 
 Hidden by default: values under credential names (`password`, `token`, `access_token`, `client_secret`, `api_key`, `private_key`, signatures, …) in JSON, forms (multipart too), queries, rows and log lines; the `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key` and `x-auth-token` headers; and, wherever they appear, JWTs, `Bearer` / `Basic` credentials and the password in a URL. Add what only your app knows about:
 

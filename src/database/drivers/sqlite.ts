@@ -93,10 +93,14 @@ const READ_ONLY_MODULE = /^CREATE VIRTUAL TABLE[\s\S]*?\bUSING\s+(fts5vocab|fts4
 
 /** How to empty a virtual table. One that indexes another table's content, or none, has no rows of its own to DELETE. */
 function emptyVirtual(table: string, sql: string) {
-  const external = /\bcontent\s*=/i.test(sql);
-  if (external && /\bUSING\s+fts5\b/i.test(sql)) return `INSERT INTO ${table}(${table}) VALUES ('delete-all')`;
-  if (external && /\bUSING\s+fts[34]\b/i.test(sql)) return `INSERT INTO ${table}(${table}) VALUES ('rebuild')`;
-  return `DELETE FROM ${table}`;
+  const content = /\bcontent\s*=\s*(''|""|[^\s,)]+)/i.exec(sql)?.[1];
+  const fts5 = /\bUSING\s+fts5\b/i.test(sql);
+  if (content === undefined || !(fts5 || /\bUSING\s+fts[34]\b/i.test(sql))) return `DELETE FROM ${table}`;
+  const contentless = content === "''" || content === '""';
+  // Contentless FTS3 and FTS4 take neither command.
+  if (contentless && !fts5) return `DROP TABLE ${table}; ${sql}`;
+  // Not delete-all for an index over another table: a kept table's rows would no longer be found.
+  return `INSERT INTO ${table}(${table}) VALUES ('${contentless ? "delete-all" : "rebuild"}')`;
 }
 
 export class SqliteDriver implements Driver {
@@ -180,10 +184,16 @@ export class SqliteDriver implements Driver {
    */
   async truncate(tables: Table[], waitMs: number) {
     if (tables.length === 0) return;
+    await this.bounded(waitMs, () => this.#empty(tables));
+  }
+
+  async bounded<T>(waitMs: number, fn: () => Promise<T>) {
     this.db.exec(`PRAGMA busy_timeout = ${Math.min(BUSY_TIMEOUT, Math.ceil(waitMs))}`);
     try {
-      await this.#empty(tables);
+      return await fn();
     } catch (e) {
+      // A script that opened a transaction of its own still holds it.
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
       // SQLITE_BUSY and its extended codes. SQLite doesn't say who holds the lock.
       if (((e as { errcode?: number }).errcode! & 0xff) !== 5) throw e;
       throw new LockWaitError([], e);

@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { resolveOptions } from "../../src/config/config.js";
 import { REDACTED, Redactor } from "../../src/reporting/redact.js";
+import { redactRequest } from "../../src/stubs/recording.js";
 
 // Built here: a literal token in the file trips secret scanners.
 const part = (text: string) => Buffer.from(text).toString("base64url");
@@ -157,4 +158,33 @@ test("a multipart body's secret fields are redacted by name, the others are left
   expect(out).toBe(multipart("----x1").replace("hunter2", REDACTED));
   expect(Redactor.from({ keys: ["user"] }).body(multipart("----x1"))).not.toContain("ada");
   expect(Redactor.from(false).body(multipart("----x1"))).toContain("hunter2");
+});
+
+test("a multipart body keeps its secrets hidden in assertion output, not only where it is read as a body", () => {
+  const r = Redactor.from(undefined);
+  const body = multipart("----x1");
+  const actual = { calls: [{ body }], body };
+  const error = Object.assign(new Error(`expected ${JSON.stringify(body)} to contain 'nobody'`), { actual, expected: "nobody" });
+  r.error(error);
+  expect([error.message, error.stack, JSON.stringify(error.actual)].join()).not.toContain("hunter2");
+  expect(JSON.stringify(error.actual)).toContain("ada");
+  // Cut short by the runner, printed with real line breaks, and with a diff's marks before each line.
+  expect(r.text(`expected '${JSON.stringify(body.slice(0, body.indexOf("hunter2") + 4)).slice(1, -1)}…' to be 1`)).not.toContain("hunt");
+  expect(r.text(body.replaceAll("\r", ""))).not.toContain("hunter2");
+  expect(r.text(body.split("\r\n").map((l) => `- ${l}`).join("\n"))).not.toContain("hunter2");
+});
+
+test("a field named with brackets is a secret by any of its parts", () => {
+  const r = Redactor.from(undefined);
+  const form = multipart("----x1").replace('name="password"', 'name="user[password]"');
+  expect(r.body(form)).not.toContain("hunter2");
+  expect(r.body("user%5Bpassword%5D=hunter2&user%5Bname%5D=ada")).toBe(`user%5Bpassword%5D=${REDACTED}&user%5Bname%5D=ada`);
+  expect(r.value({ "password[]": "hunter2", "metadata[key]": "plan" })).toEqual({ "password[]": REDACTED, "metadata[key]": "plan" });
+  expect(Redactor.from({ keys: ["ssn"] }).value({ "person[ssn]": "123" })).toEqual({ "person[ssn]": REDACTED });
+  expect(redactRequest({ method: "POST", path: "/s", query: { "auth[token]": "t0ps3cret" }, body: "user%5Bpassword%5D=hunter2" }, Redactor.from(false))).toEqual({
+    method: "POST",
+    path: "/s",
+    query: { "auth[token]": REDACTED },
+    body: `user%5Bpassword%5D=${REDACTED}`,
+  });
 });

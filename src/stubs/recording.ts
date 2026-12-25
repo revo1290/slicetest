@@ -196,7 +196,7 @@ const FORM_BODY = /^[^\s=&]+=[^\s&]*(&[^\s=&]+=[^\s&]*)*$/;
  * they are compared. The built-in names apply even with `redact: false`: files already hold them redacted.
  */
 export function redactRequest(r: Recording["request"], redactor = Redactor.from(undefined)): Recording["request"] {
-  const param = (k: string) => SECRET.test(k) || redactor.param(k);
+  const param = (k: string) => SECRET.test(k) || namedSecret(k) || redactor.param(k);
   const field = (k: string) => namedSecret(k) || redactor.key(k);
   const json = (v: unknown): unknown => {
     if (typeof v === "string") return redactor.string(v);
@@ -220,12 +220,14 @@ export function redactRequest(r: Recording["request"], redactor = Redactor.from(
   return out;
 }
 
-const TEXT_TYPE = /text|json|xml|javascript|urlencoded|csv/i;
+// By what it is not: a label can be missing or `application/octet-stream` on a reply that is all credentials.
+const BINARY_TYPE = /^(image\/(?!svg)|audio\/|video\/|font\/)|pdf|zip|officedocument|protobuf|wasm/i;
 
 /** Credentials in a text reply kept as bytes: found through latin1, which maps each byte to one character and back. */
 function redactBytes(base64: string, type: string | undefined, redactor: Redactor) {
-  if (!TEXT_TYPE.test(type ?? "")) return base64;
-  return Buffer.from(redactor.body(Buffer.from(base64, "base64").toString("latin1")), "latin1").toString("base64");
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.includes(0) || BINARY_TYPE.test(type ?? "")) return base64;
+  return Buffer.from(redactor.body(bytes.toString("latin1")), "latin1").toString("base64");
 }
 
 /**

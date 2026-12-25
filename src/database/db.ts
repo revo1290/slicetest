@@ -261,27 +261,30 @@ export class Db {
   async reset() {
     // Listed again each time: a table the app or a scenario created since the last reset must be emptied too.
     this.#tables = await this.#listTables();
-    await this.#truncate(this.#tables);
+    const tables = this.#tables;
+    await this.#unblocked((wait) => this.#driver.truncate(tables, wait));
     this.#factory.reset();
     this.#start = undefined;
     this.#checkpoint = undefined;
-    if (this.#seeds.length) {
-      for (const seed of this.#seeds) {
-        if (typeof seed === "string") await this.#driver.exec(seed);
-        else for (const [table, rows] of seed) for (const row of rows) await this.#insertRow(table, row);
-      }
-      this.#start = await this.#snapshot();
+    if (this.#seeds.length) await this.#unblocked((wait) => this.#driver.bounded(wait, () => this.#seed()));
+  }
+
+  async #seed() {
+    for (const seed of this.#seeds) {
+      if (typeof seed === "string") await this.#driver.exec(seed);
+      else for (const [table, rows] of seed) for (const row of rows) await this.#insertRow(table, row);
     }
+    this.#start = await this.#snapshot();
   }
 
   /** Without a limit, a transaction the app left open held the reset, and every scenario after it, for ever. */
-  async #truncate(tables: Table[]) {
+  async #unblocked(run: (waitMs: number) => Promise<void>) {
     const { ms, note } = waitBudget(LOCK_WAIT_MS);
     const wait = Math.max(100, ms);
     const started = performance.now();
     this.#blocked = false;
     try {
-      await this.#driver.truncate(tables, wait);
+      await run(wait);
     } catch (e) {
       if (!(e instanceof LockWaitError)) throw e;
       this.#blocked = true;
