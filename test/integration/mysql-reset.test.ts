@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { Db } from "../../src/database/db.js";
+import { Db, rowEditor } from "../../src/database/db.js";
 import { mysqlEngine } from "../../src/database/drivers/mysql.js";
 import type { Driver } from "../../src/database/drivers/driver.js";
 import { clearScenarioDeadline, setScenarioDeadline } from "../../src/environment/deadline.js";
@@ -30,6 +30,7 @@ describe.skipIf(noServer)("MySQL reset", () => {
     await driver.exec(`
     CREATE TABLE users (id BIGINT AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE posts (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT, FOREIGN KEY (user_id) REFERENCES users(id));
+    CREATE TABLE receipts (id BIGINT AUTO_INCREMENT PRIMARY KEY, qty INT NOT NULL, total INT GENERATED ALWAYS AS (qty * 2) STORED, doc JSON, at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3));
     CREATE TABLE settings (\`key\` VARCHAR(50) PRIMARY KEY, value TEXT);
     CREATE TABLE ${name}_billing.invoices (id BIGINT AUTO_INCREMENT PRIMARY KEY, total INT);
   `);
@@ -147,5 +148,23 @@ describe.skipIf(noServer)("MySQL reset", () => {
     } finally {
       await app.close();
     }
+  });
+
+  test("--mutate puts a deleted row back as it was, with its id, JSON and computed columns", async () => {
+    const [stored] = await db.insert("receipts", { qty: 2, doc: JSON.stringify([{ sku: "a" }, "b"]) });
+    const editor = rowEditor(db)!;
+    await editor.remove("receipts", stored!);
+    expect(await db.count("receipts")).toBe(0);
+    await editor.add("receipts", stored!);
+    expect(await db.rows("receipts")).toEqual([stored]);
+    await editor.set("receipts", stored!, { qty: 3, doc: stored!.doc });
+    expect(await db.rows("receipts")).toEqual([{ ...stored, qty: 3, total: 6 }]);
+    // A JSON string is read back as a bare one, which isn't JSON any more.
+    const [text] = await db.insert("receipts", { qty: 1, doc: JSON.stringify("b") });
+    await editor.remove("receipts", text!);
+    await editor.add("receipts", text!);
+    expect(await db.rows("receipts", { id: text!.id })).toEqual([text]);
+    await expect(editor.set("receipts", { ...stored, id: 99 }, { qty: 4 })).rejects.toThrow("no row");
+    await db.reset();
   });
 });

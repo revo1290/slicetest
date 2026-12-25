@@ -173,7 +173,8 @@ interface Driver {
     listTables(schemas: string[], keep: string[]): Promise<Table[]>;
     truncate(tables: Table[], waitMs: number): Promise<void>;
     bounded<T>(waitMs: number, fn: () => Promise<T>): Promise<T>;
-    insert(table: string, row: Row): Promise<Row[]>;
+    insert(table: string, row: Row, ownId?: boolean): Promise<Row[]>;
+    writable(table: string): Promise<WritableColumn[]>;
     syncSequences?(table: string, columns?: string[]): Promise<void>;
     describe(table: string): Promise<TableShape>;
     close(): Promise<void>;
@@ -203,6 +204,12 @@ interface TableShape {
     columns: Column[];
     foreignKeys: ForeignKey[];
     checks: string[];
+}
+
+// database/drivers/driver: WritableColumn
+interface WritableColumn {
+    name: string;
+    json: boolean;
 }
 
 // database/query-log: Engine

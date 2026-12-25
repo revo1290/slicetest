@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-`npx slicetest` runs YAML scenarios without a Vitest config, and its subcommands help write and debug them: `--watch` and `--failed`, `gen` from an OpenAPI spec, `record` by using the app, `session` to try a change against the running app, and `doctor` to check a machine before a run. `init` is covered in [Getting started](getting-started.md), `import` in [Stubs, contracts and protocols](stubs-and-contracts.md#from-a-har-file-npx-slicetest-import) and `mcp` in [Using a coding agent](coding-agents.md).
+`npx slicetest` runs YAML scenarios without a Vitest config, and its subcommands help write and debug them: `--watch` and `--failed`, `--mutate` to check the scenarios themselves, `gen` from an OpenAPI spec, `record` by using the app, `session` to try a change against the running app, and `doctor` to check a machine before a run. `init` is covered in [Getting started](getting-started.md), `import` in [Stubs, contracts and protocols](stubs-and-contracts.md#from-a-har-file-npx-slicetest-import) and `mcp` in [Using a coding agent](coding-agents.md).
 
 ## Without any JavaScript: `npx slicetest`
 
@@ -32,6 +32,8 @@ npx slicetest --shuffle       # scenarios in a random order (the seed is printed
 npx slicetest --shuffle --seed 1791208846  # that order again
 npx slicetest --retry 2       # run a failing scenario up to twice more (each attempt after a fresh reset)
 npx slicetest --repeats 5     # run every scenario five more times, each after a fresh reset, and fail if any run fails: finds the flaky one that --retry would hide
+npx slicetest --mutate        # which bugs in the app would no scenario notice? (below)
+npx slicetest --mutate --min-score 90   # and fail when they notice less than 90% of them
 npx slicetest --report out/report   # also write an HTML report of the run to out/report/index.html
 npx slicetest --bail 1        # stop after the first failed scenario,, for a fast red on CI
 npx slicetest --timeout 30000 # how long a scenario may run, 5000 ms by default; `timeout:` in the config sets it for every run, and a scenario's own `timeout` still wins
@@ -53,6 +55,46 @@ slicetest: app/handlers.py changed; restarting the app and rerunning
 When the rebuild fails, every scenario fails with the build's output until the next change fixes it, rather than running against the previous build. A change to the migrations (`db.migrate`'s `sql`, `atlas` directory or `inputs`) or to the config file can't be applied by a rerun, because the template database is migrated once per run; slicetest says so, and the next `npx slicetest --watch` picks it up.
 
 After every run, slicetest remembers which scenarios failed (in `node_modules/.cache/slicetest/last-failed.json`) and ends a failing run with `Run only those again with: npx slicetest --failed`. `--failed` runs only those, with the same filters as `-t`: a scenario that passes leaves the list, one that wasn't run keeps its place, and when the app couldn't start, every scenario of that file counts as failed. It can't be combined with `-t` or file filters; `--tag`, `--retry` and `--watch` work with it.
+
+## Would the scenarios notice a bug? `npx slicetest --mutate`
+
+A scenario that sends a request and checks only the status passes whatever the app stores. `--mutate` looks for such gaps. Every scenario that passes is run again, each time with one bug in what the app does, and the run ends with the bugs that no scenario noticed:
+
+```
+slicetest: the scenarios notice 1 of 13 bugs (7%). They all still pass when the app does this:
+
+POST /orders → 201
+  ✗ leaves id, item, createdAt out of the response
+    check  expect: { json: { id: 1, item: tea, createdAt: { $type: string } } }
+  ✗ doesn't store the new lines row
+  ✗ stores another note in lines
+    check  - { db: lines, where: { note: first of tea }, expect: { count: 1 } }
+  …
+```
+
+`check` is a line for the scenario it was tried in, YAML or TypeScript, with the values of the run. Those are what the app did, not what it should do: compare them with the requirement before pasting one.
+
+With Vitest, set `SLICETEST_MUTATE=1` (and `SLICETEST_MIN_SCORE=90`) for `npx vitest run`. The app isn't changed or rebuilt, so its language doesn't matter. The bugs are made at its boundaries:
+
+| Where | The app … |
+|---|---|
+| A response | answers 500 instead of its 2xx or 3xx, or 200 instead of an error; leaves a JSON field out or gives it another value; leaves out the last entry of a list; sends an empty body |
+| The rows a request wrote | doesn't store a new row; stores another value in a column; leaves an updated column as it was; doesn't delete the row |
+| A call to a stub | never makes it, makes it twice, or sends another value in a field of its JSON body, form or GraphQL variables |
+
+- A bug is counted once for the whole run, by endpoint (`POST /orders`, `GET /orders/:id`), status and place, and one scenario that notices it is enough.
+- A scenario first runs again with nothing changed. Response fields that differ between the two runs (a time, a random token) are only expected to be there. A scenario that fails this second run is listed under `Not tried:` with the reason, as is one that calls real hosts.
+- A bug the database refuses (a foreign key, a unique index) isn't counted.
+- After a run with a bug failed, the scenario runs once more unchanged. If that fails too, the app's memory may be the reason (what the interrupted run left there, a rate limit the reruns used up): the app is restarted and the bug tried again, and only a failure on the fresh app counts. A scenario that no longer passes after a restart either is listed under `Not tried:`.
+- What a scenario registers with `onTestFinished` runs after each of its runs, and `expect.assertions()` counts each run on its own. A scenario with a failed `expect.soft` isn't judged.
+- At most 300 bugs are tried per scenario; the report says when there were more.
+- The scenario runs many times, so side effects outside what slicetest resets (files, a cache of your own) happen many times too.
+
+**What it costs.** One or two reruns of the scenario per bug. A bug noticed by an earlier scenario isn't tried again. `polls.scenario.yaml` in the examples took 2.1 s without and 3.8 s with it ([measurement](../examples/mutate-check/README.md)). A scenario that waits (`within`, `vi.waitFor`) takes longer, since a check that waits for something the bug took away waits until its time is up. Narrow it with the usual filters: `npx slicetest orders -t refund --mutate`.
+
+**On CI.** Bugs that go unnoticed don't fail the run on their own. `--min-score <n>` does when less than n% are noticed, or when no bug could be tried; a run filtered by file, `-t`, `--tag` or a shard is exempt, as it is from `minCoverage`. On GitHub Actions the job summary gets the list as a table.
+
+**Not combined with** `--watch`, `--update`, `--repeats` or recording. **Not tried**: gRPC (the app's own and stubs), mail, what a browser page receives, response headers and cookies, rows written by a GET, after the response arrived or by overlapping requests, and tables without a primary key. What a score does and doesn't say is in [guarantees](guarantees.md#--mutate).
 
 ## Scenarios from your OpenAPI spec: `npx slicetest gen`
 

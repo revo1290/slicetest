@@ -3,7 +3,7 @@ import os from "node:os";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { Db } from "../../src/database/db.js";
+import { Db, rowEditor } from "../../src/database/db.js";
 import { sqliteEngine, sqlitePath } from "../../src/database/drivers/sqlite.js";
 import { clearScenarioDeadline, setScenarioDeadline } from "../../src/environment/deadline.js";
 
@@ -231,4 +231,18 @@ test("a seed that waits for the app's write transaction fails the reset too", as
     await stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("--mutate puts a deleted row back as it was, with its id, JSON and computed columns", async () => {
+  await database("CREATE TABLE receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, qty INTEGER NOT NULL, total INTEGER GENERATED ALWAYS AS (qty * 2) STORED, doc TEXT)", async (db) => {
+    const [stored] = await db.insert("receipts", { qty: 2, doc: JSON.stringify([{ sku: "a" }, "b"]) });
+    const editor = rowEditor(db)!;
+    await editor.remove("receipts", stored!);
+    expect(await db.count("receipts")).toBe(0);
+    await editor.add("receipts", stored!);
+    expect(await db.rows("receipts")).toEqual([stored]);
+    await editor.set("receipts", stored!, { qty: 3, doc: stored!.doc });
+    expect(await db.rows("receipts")).toEqual([{ ...stored, qty: 3, total: 6 }]);
+    await expect(editor.set("receipts", { ...stored, id: 99 }, { qty: 4 })).rejects.toThrow("no row");
+  });
 });

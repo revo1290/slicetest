@@ -12,14 +12,15 @@ import { markOf, since, type RuntimeMark } from "./session-snapshot.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
 import { blockedHint } from "./startup.js";
 import { ResetBlockedError, type Db } from "../database/db.js";
-import { HttpClient, type HttpResponse } from "../protocols/http.js";
+import { mutating, Probe } from "../mutation/probe.js";
+import { HttpClient, probeRequests, type HttpResponse } from "../protocols/http.js";
 import type { Interceptor } from "../network/intercept.js";
 import type { Mailbox } from "../stubs/mail.js";
 import type { NeonEndpoint } from "../database/neon.js";
 import type { QueryLog } from "../database/query-log.js";
 import { Redactor, setActiveRedactor } from "../reporting/redact.js";
 import type { Recorder } from "../stubs/recording.js";
-import type { Stub } from "../stubs/stub.js";
+import { probeCalls, type Stub } from "../stubs/stub.js";
 import { GrpcClient } from "../protocols/grpc-client.js";
 import { buildTrace, mask, redactTrace, type MaskOptions, type Trace } from "../reporting/trace.js";
 
@@ -69,6 +70,9 @@ export class Runtime implements ScenarioView {
   #report: ScenarioReport;
   #extensions = new Map<symbol, RuntimeExtension>();
 
+  /** Only with `--mutate`. */
+  readonly probe?: Probe;
+
   app: App;
   readonly services: Map<string, App>;
   readonly db: Db;
@@ -92,6 +96,10 @@ export class Runtime implements ScenarioView {
     this.#checks = new StubChecks(stubs, specs, recorders);
     this.#report = new ScenarioReport(this, opts.root);
     setActiveRedactor(this.redactor);
+    if (mutating()) {
+      const probe = (this.probe = new Probe(this));
+      for (const stub of stubs.values()) probeCalls(stub, (call) => probe.call(stub.name, call));
+    }
     this.#http = this.#client();
     if (specs.grpcApp) {
       this.#grpc = new GrpcClient(this.#grpcAddress(), specs.grpcApp);
@@ -100,7 +108,7 @@ export class Runtime implements ScenarioView {
         this.#grpc.call = (method, ...args) => this.reportStep(() => `gRPC ${method}`, undefined, () => call(method, ...args));
       }
       this.#grpc.onResponse((res) => {
-        this.coverage.grpcCovered.add(`${res.method} ${res.status}`);
+        if (!this.probe?.rerunning) this.coverage.grpcCovered.add(`${res.method} ${res.status}`);
         for (const p of res.problems) this.#contract.push(`gRPC ${res.method}: ${p}`);
       });
     }
@@ -113,6 +121,8 @@ export class Runtime implements ScenarioView {
 
   #client() {
     const http = new HttpClient(this.app.url, this.opts.http);
+    const { probe } = this;
+    if (probe) probeRequests(http, (method, path) => probe.request(method, path));
     if (process.env.SLICETEST_REPORT) {
       const request = http.request.bind(http);
       http.request = (method, url, ...args) => this.reportStep(() => `${method.toUpperCase()} ${url}`, undefined, () => request(method, url, ...args));
@@ -125,7 +135,7 @@ export class Runtime implements ScenarioView {
         try {
           const path = res.url.split("?")[0]!;
           const key = spec.responseKey(res.method, path, res.status);
-          if (key) this.coverage.covered.add(key);
+          if (key && !this.probe?.rerunning) this.coverage.covered.add(key);
           this.#contract.push(...spec.checkResponse(res.method, path, message(res)));
         } catch (e) {
           this.#contract.push(`${res.method} ${res.url}: couldn't check against ${spec.file}: ${(e as Error).message}`);
@@ -430,7 +440,7 @@ export class Runtime implements ScenarioView {
   }
 
   reportStep<T>(label: () => string, line: number | undefined, run: () => Promise<T>): Promise<T> {
-    return this.#report.step(label, line, run);
+    return this.probe?.rerunning ? run() : this.#report.step(label, line, run);
   }
 
   /** After a scenario: its record goes to the `SLICETEST_REPORT` directory, for the HTML report. */

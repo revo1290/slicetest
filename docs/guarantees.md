@@ -127,6 +127,22 @@ Thresholds are checked against the ratio before rounding, including 0% when an A
 | A call to a stub that no registered route (or recording, or `autoReply`) answers: the scenario fails with the closest route and why it differed. | A call the app should have made and didn't, unless a route is registered and `strictStubs` is on (or `toHaveReceived` is asserted). |
 | With `strictStubs`, a registered route the app never called. | Calls to hosts no stub covers, unless `offline: true` refuses them. A client that ignores proxy settings goes around `hosts` and `offline`. |
 
+## `--mutate`
+
+[`npx slicetest --mutate`](cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate) measures the scenarios, not the app: of the bugs it can simulate at the app's boundaries, how many make at least one scenario fail.
+
+| Catches | Can't catch |
+|---|---|
+| A response field, a row, a column or a stub call that the scenarios produce and nothing checks. | An expected value that is wrong. A scenario that insists on the wrong price scores as well as one that insists on the right one. |
+| An outbound call made twice where the scenario only checks that it was made. | Behaviour no scenario triggers: an input, a branch or an endpoint nobody sends a request to isn't in the total. [OpenAPI coverage](#openapi-coverage) shows endpoints without one. |
+| A check that looks strict and isn't (`toHaveRow` without the column that matters). | Bugs of other kinds: races, slow queries, extra rows in a table nobody looks at, a missing permission check, headers, and the boundaries it [doesn't try](cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate). |
+
+100% therefore means that every value the scenarios made the app produce, of the kinds it tries, is checked by one of them. It doesn't mean that the app is right or that the scenarios are complete. Not every unchecked field deserves a check, either: pinning a value nobody depends on makes a suite brittle, so read the list before setting `--min-score` at 100.
+
+A simulated value is one wrong value among many (another number, text with a suffix). A schema check can notice that one because it falls outside an `enum` or a format, where a wrong value inside it would pass.
+
+In [a measurement on the example app](../examples/mutate-check/README.md), 20 real bugs in its source got the same verdict as their simulated counterparts from two suites (40 of 40). That is one small app and bugs of the kinds it simulates.
+
 ## `slicetest session` reports
 
 A request's report is a record of what happened while that request ran, not a verdict: nothing in it passes or fails.
@@ -145,4 +161,5 @@ An agent that misreads a requirement tends to misread it in the code and in the 
 
 - Review the expected values against the acceptance criteria, not against the app's output.
 - Treat snapshot updates (`-u`) and `gen` / `record` / `session save` output as code changes to be reviewed.
+- Run them with [`--mutate`](#--mutate). It shows what a generated scenario exercises and doesn't check, which is hard to see in a review.
 - Prefer assertions on what the requirement states (`db.changes()` with the exact rows, `toHaveReceived` with the exact payload) over `toMatchSnapshot` alone.

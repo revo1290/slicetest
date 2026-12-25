@@ -35,6 +35,34 @@ npx slicetest --watch       # then edit the app or a scenario, and it runs again
 
 The database runs in Docker or Podman, or from PostgreSQL installed on the machine; SQLite needs neither. Next: [Getting started](docs/getting-started.md), and [what `init` detects](#what-slicetest-init-detects).
 
+## Would your tests notice a bug?
+
+A green run says the checks passed, not that there are enough of them. `--mutate` finds out: it runs each passing scenario again with one bug at a time in what the app answers, stores and sends, and lists the bugs that no scenario notices. The scenario at the top of this page looks thorough. This is what it lets through, run against the [Node example](examples/node-api/server.mjs) with its Slack text in English:
+
+```sh
+npx slicetest --mutate
+```
+
+```
+slicetest: the scenarios notice 5 of 9 bugs (55%). They all still pass when the app does this:
+
+POST /polls → 201
+  ✗ leaves id out of the response
+    check  expect(res.json).toMatchObject({ id: 2 });
+  ✗ stores another option_a, option_b in polls
+    check  await expect(db).toHaveRow("polls", { option_a: "Dogs", option_b: "Cats" }, 1);
+  tried in polls.scenario.ts (creating a poll stores it and notifies Slack)
+
+slack: POST /hook
+  ✗ makes the call twice
+    check  expect(stub("slack")).toHaveReceivedTimes(1, "POST", "/hook");
+  tried in polls.scenario.ts (creating a poll stores it and notifies Slack)
+```
+
+A second Slack message on every poll would have passed. Each finding comes with the check that catches it, where one fits on a line, ready to paste.
+
+Mutation testing usually changes the source code, so it needs a tool per language and a rebuild per mutant. This changes what crosses the app's boundaries instead, so it works for an app in any language, with the app left running. That run took 2 seconds; the example suite takes 2.1 s without `--mutate` and 3.8 s with it. To see whether the verdicts hold, 20 real bugs were written into the example app's source and run against two suites: [all 40 verdicts agreed](examples/mutate-check/README.md), on one small app. It can't tell whether an expected value is right, or find a bug for an input no scenario sends ([what a score means](docs/guarantees.md#--mutate)). [How it works, and `--min-score` for CI](docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate).
+
 ## Why, and when not to use it
 
 A browser test against a running system is the closest check to what users do, and the one teams stop running: it needs a backend, a database with known rows and the third-party services the app calls, every test has to start from the same state, a failure has to be traced through logs and tables, and each test is slow. Most of that cost is the environment, not the browser. slicetest takes the environment on (starting the app, a database per worker, stubs for services you don't own, the reset between scenarios, and failure output with the response, the rows that changed, the stub calls and the app's output) and offers two ways to drive the app on it:
@@ -81,6 +109,7 @@ The database is reset between scenarios with `TRUNCATE ... RESTART IDENTITY CASC
 ## What it bundles
 
 - **One scenario, three boundaries.** Assert on the HTTP response, the rows in the real database and the calls to third-party APIs in the same test, in any language the app is written in.
+- **Tests for the tests.** `npx slicetest --mutate` puts one bug at a time into the app's answers, rows and outbound calls and lists those no scenario notices, with the checks to add. [Details](docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate).
 - **Browser scenarios on the same environment.** `import { scenario } from "slicetest/browser"` adds a Playwright `page`: drive the app or its frontend (one of `services`, given `{{app.url}}`), then check the rows and the stub calls behind the page. Each scenario gets a fresh browser context; a failure prints the page's address, its requests and console errors, and saves a screenshot. [Browser scenarios](docs/browser.md)
 - **`db.changes()`**: a diff of every row the scenario inserted, updated or deleted. `toEqual` on it catches writes you didn't expect.
 - **Stubs checked against the provider's spec.** Give a stub the provider's OpenAPI spec, and a canned reply that contradicts what the spec documents (a status or body the real service doesn't list) fails the test. The spec has to be right and complete for this to mean much. The run also lists which of the provider's operations the app depends on, flagging deprecated ones.
@@ -167,7 +196,7 @@ Everything is also available as data, for teams that don't write JavaScript. Fil
 | [Browser scenarios](docs/browser.md) | `slicetest/browser`: a Playwright `page` on the same database and stubs, a frontend among `services`, what a failure prints |
 | [Stubs, contracts and protocols](docs/stubs-and-contracts.md) | OpenAPI contracts, `autoReply`, SSE, GraphQL, chaos, gRPC, `hosts`, recording and HAR import |
 | [YAML scenarios](docs/yaml-scenarios.md) | Scenarios as data, `define` and `use` |
-| [Command line](docs/cli.md) | `npx slicetest`, `--watch`, `--failed`, `gen`, `record`, `session`, GitHub Actions, `doctor` |
+| [Command line](docs/cli.md) | `npx slicetest`, `--watch`, `--failed`, `--mutate`, `gen`, `record`, `session`, GitHub Actions, `doctor` |
 | [Databases and platforms](docs/databases.md) | Without Docker, MySQL and MariaDB, SQL Server, SQLite, Windows |
 | [Frameworks and hosted services](docs/frameworks.md) | Neon and Vercel Postgres, Clerk, Spring Boot, Next.js |
 | [Using a coding agent](docs/coding-agents.md) | The `session` loop, the skill, the MCP server |
@@ -186,7 +215,7 @@ node dist/cli.js --config examples/slicetest.python.config.yaml   # the YAML sce
 npm run test:stacks # `slicetest init` to a passing run on real Django, Rails, Laravel, FastAPI, Go, … projects (needs their toolchains; name the ones you have: `npm run test:stacks -- django-stock go`)
 ```
 
-Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/browser-vs-api](examples/browser-vs-api/README.md) (the same check as an HTTP and as a browser scenario), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow, with scheduled regression checks on Linux and Windows).
+Measurements, each with its raw data and its limits: [examples/comparison](examples/comparison/README.md) (the same checks with JUnit + Testcontainers + WireMock), [examples/browser-vs-api](examples/browser-vs-api/README.md) (the same check as an HTTP and as a browser scenario), [examples/agent-loop](examples/agent-loop/README.md) (the `session` loop), [examples/mutate-check](examples/mutate-check/README.md) (the verdicts of `--mutate` against real bugs) and [examples/scale](examples/scale/README.md) (resets and runs as the schema and the suite grow, with scheduled regression checks on Linux and Windows).
 
 ## Using a coding agent
 
@@ -196,6 +225,7 @@ An agent that changes a backend can check the change the way it would check a we
 2. `session request POST /polls --json '…'` and read the whole report: the response, the rows written, the stub calls, the SQL, the app's output. A stray row in another table, a service called twice or `×20` on one query shape shows there before any test is written.
 3. Fix the code and send the request again: the session restarts the app on its own when the source changes.
 4. `session save <name>`, review the expectations against the requirement, and run `npx slicetest <name>`.
+5. `npx slicetest <name> --mutate` and add the checks it says are missing.
 
 The skill, the MCP server and what the server allows its caller: [Using a coding agent](docs/coding-agents.md).
 

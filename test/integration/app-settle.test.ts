@@ -8,9 +8,9 @@ import { App } from "../../src/environment/app.js";
 const SCRIPT = `
 const server = require("node:http").createServer((req, res) => {
   if (req.url === "/die") {
-    res.end("dying");
+    // Not after the answer: a loaded runner then found the port open for longer than settle() looks.
     server.close();
-    server.closeAllConnections();
+    res.end("dying", () => server.closeAllConnections());
     setTimeout(() => process.exit(9), 1000);
     return;
   }

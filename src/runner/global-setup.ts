@@ -10,6 +10,9 @@ import { appSpecFile, coverageCacheFile, formatCoverage, formatUsage, OpenApiSpe
 import { ProtoSchema } from "../protocols/grpc.js";
 import { formatGrpcCoverage, formatGrpcUsage } from "../protocols/grpc-report.js";
 import { machineNetwork, needsNetwork } from "../network/network.js";
+import { readChecks } from "../mutation/check.js";
+import { mutating } from "../mutation/probe.js";
+import { belowScore, formatMutation, minScore, summarize } from "../mutation/report.js";
 import { mergeRecordings, type Recording } from "../stubs/recording.js";
 import { Redactor } from "../reporting/redact.js";
 import { clearRecords, writeReport, type ReportCoverage, type ScenarioRecord } from "../reporting/report.js";
@@ -21,6 +24,17 @@ import { updateLastFailed } from "./last-failed.js";
 /** Runs once per vitest run: start the database server, migrate a template database, hand its location to the workers. */
 export default async function setup(project: TestProject) {
   const opts = project.getProvidedContext().slicetestOptions;
+  project.provide("slicetestMutation", null);
+  if (mutating()) {
+    try {
+      minScore();
+      const recorded = Object.entries(opts.recordings).find(([, r]) => r.record);
+      if (recorded) throw new Error(`slicetest: --mutate runs every scenario many times, and stub "${recorded[0]}" is recording from the real service. Record first, then mutate without SLICETEST_RECORD`);
+      if (project.vitest.config.watch) throw new Error("slicetest: --mutate doesn't go with --watch; run it once the scenarios pass");
+    } catch (e) {
+      return failSetup(project, opts, e);
+    }
+  }
   // Checked once here, so a bad proxy URL or network.ca fails the run up front and warnings print once, not per worker.
   if (needsNetwork(opts)) {
     try {
@@ -54,6 +68,9 @@ export default async function setup(project: TestProject) {
   const grpcCoverageDir = opts.grpc.app ? await mkdtemp(path.join(os.tmpdir(), "slicetest-grpc-coverage-")) : undefined;
   // The first worker whose app wrote rows while starting says so here; the others stay quiet.
   const startupDir = opts.db.none ? undefined : await mkdtemp(path.join(os.tmpdir(), "slicetest-startup-"));
+  // Workers leave what `--mutate` found on each scenario here; it is put together when the run ends.
+  const mutationDir = mutating() ? await mkdtemp(path.join(os.tmpdir(), "slicetest-mutation-")) : undefined;
+  if (mutationDir) project.provide("slicetestMutation", { dir: mutationDir, timeout: project.config.testTimeout });
   // Workers add a record per scenario here (SLICETEST_REPORT); the page is rendered from them when the run ends.
   const reportDir = process.env.SLICETEST_REPORT ? path.resolve(opts.root, process.env.SLICETEST_REPORT) : undefined;
   if (reportDir) await clearRecords(reportDir);
@@ -70,6 +87,7 @@ export default async function setup(project: TestProject) {
         if (coverageDir) coverage = await reportCoverage(opts, coverageDir, partial);
         if (grpcCoverageDir) await reportGrpcCoverage(opts, grpcCoverageDir, partial);
       }
+      if (mutationDir) await reportMutation(mutationDir, opts, await partialRun(project));
       if (startupDir) await rm(startupDir, { recursive: true, force: true });
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
@@ -236,6 +254,23 @@ async function reportGrpcCoverage(opts: ResolvedOptions, dir: string, partial?: 
   } catch (e) {
     if (!partial && minCoverage) failCoverage("gRPC", `couldn't check grpc.minCoverage (${minCoverage}%): ${(e as Error).message}`, file);
     else console.error(`slicetest: couldn't report gRPC coverage: ${(e as Error).message}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** What `--mutate` found. Bugs nothing noticed fail the run only below SLICETEST_MIN_SCORE. */
+async function reportMutation(dir: string, opts: ResolvedOptions, partial?: string) {
+  try {
+    const summary = summarize(await readChecks(dir));
+    const { text, markdown } = formatMutation(summary, opts.root);
+    console.log(`\n${text}${partial ? `(partial run: ${partial}; scenarios left out may notice more, and --min-score is checked on full runs)\n` : ""}`);
+    await appendSummary(markdown);
+    const short = partial ? undefined : belowScore(summary, minScore());
+    if (short) {
+      console.error(`slicetest: ${short}\n`);
+      process.exitCode = 1;
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

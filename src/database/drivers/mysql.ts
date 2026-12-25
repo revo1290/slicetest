@@ -234,6 +234,23 @@ export class MysqlDriver implements Driver {
     return this.query(`SELECT * FROM ${this.ident(table)} WHERE ${conds.join(" AND ")}`, Object.values(where));
   }
 
+  async writable(table: string) {
+    const [schema, name] = table.includes(".") ? table.split(".", 2) : [null, table];
+    // Not EXTRA: it says DEFAULT_GENERATED for a default that is an expression.
+    const columns = await this.query<{ name: string; type: string }>(
+      `SELECT COLUMN_NAME AS name, DATA_TYPE AS type FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? AND COALESCE(GENERATION_EXPRESSION, '') = ''`,
+      [schema, name],
+    );
+    // Not the type alone: MariaDB's JSON is a LONGTEXT with this check, and mysql2 parses it all the same.
+    const [{ version }] = (await this.query<{ version: string }>("SELECT VERSION() AS version")) as [{ version: string }];
+    const checks = isMariaDb(version)
+      ? await this.query<{ clause: string }>("SELECT CHECK_CLAUSE AS clause FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ?", [schema, name])
+      : [];
+    const valid = new Set(checks.map((c) => c.clause.toLowerCase()));
+    return columns.map((c) => ({ name: c.name, json: c.type === "json" || valid.has(`json_valid(${this.column(c.name)})`.toLowerCase()) }));
+  }
+
   async describe(table: string): Promise<TableShape> {
     const [schema, name] = table.includes(".") ? table.split(".", 2) : [null, table];
     const columns = await this.query<{ name: string; type: string; nullable: string; dflt: unknown; extra: string; max: number | null }>(

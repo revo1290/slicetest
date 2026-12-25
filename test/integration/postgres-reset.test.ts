@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { Db } from "../../src/database/db.js";
+import { Db, rowEditor } from "../../src/database/db.js";
 import { findPostgres, startLocalPostgres } from "../../src/database/drivers/local-postgres.js";
 import { postgres } from "../../src/database/drivers/postgres.js";
 import { clearScenarioDeadline, setScenarioDeadline } from "../../src/environment/deadline.js";
@@ -36,6 +36,7 @@ beforeAll(async () => {
     CREATE TABLE users (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE posts (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), title TEXT);
     CREATE TABLE tags (id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, label TEXT);
+    CREATE TABLE receipts (id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, qty INT NOT NULL, total INT GENERATED ALWAYS AS (qty * 2) STORED, doc JSONB, tags TEXT[] NOT NULL DEFAULT '{a,b}', at TIMESTAMPTZ NOT NULL DEFAULT '2026-01-02T03:04:05Z');
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE untouched (id BIGSERIAL PRIMARY KEY);
     CREATE TABLE events (id BIGSERIAL, at DATE NOT NULL, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
@@ -103,6 +104,19 @@ test("a write the app hasn't committed when the scenario ends is waited for, the
   } finally {
     await app.close();
   }
+});
+
+test("--mutate puts a deleted row back as it was, with its id, JSON and computed columns", async () => {
+  const [stored] = await db.insert("receipts", { qty: 2, doc: JSON.stringify([{ sku: "a" }, "b"]) });
+  const editor = rowEditor(db)!;
+  await editor.remove("receipts", stored!);
+  expect(await db.count("receipts")).toBe(0);
+  await editor.add("receipts", stored!);
+  expect(await db.rows("receipts")).toEqual([stored]);
+  await editor.set("receipts", stored!, { qty: 3, doc: stored!.doc });
+  expect(await db.rows("receipts")).toEqual([{ ...stored, qty: 3, total: 6 }]);
+  await expect(editor.set("receipts", { ...stored, id: 99 }, { qty: 4 })).rejects.toThrow("no row");
+  await db.reset();
 });
 
 test("a transaction left open fails the reset by what holds the lock, instead of waiting for it for ever", async () => {

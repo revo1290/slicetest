@@ -288,6 +288,16 @@ export class MssqlDriver implements Driver {
     }
   }
 
+  async writable(table: string) {
+    // Not TYPE_ID('rowversion'): SQL Server knows that type as timestamp only, and answers NULL.
+    const columns = await this.query<{ name: string }>(
+      `SELECT name FROM sys.columns
+        WHERE object_id = OBJECT_ID(@p1) AND is_computed = 0 AND generated_always_type = 0 AND system_type_id <> TYPE_ID('timestamp')`,
+      [this.ident(table)],
+    );
+    return columns.map((c) => ({ name: c.name, json: false }));
+  }
+
   /** OUTPUT INSERTED.* returns the stored row; a table with triggers refuses it, and is read back by its key. */
   async insert(table: string, row: Row) {
     const cols = Object.keys(row);

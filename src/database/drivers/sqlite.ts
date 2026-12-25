@@ -243,6 +243,11 @@ export class SqliteDriver implements Driver {
     return this.query(sql, Object.values(row));
   }
 
+  async writable(table: string) {
+    const columns = await this.query<{ name: string }>("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden = 0", [table]);
+    return columns.map((c) => ({ name: c.name, json: false }));
+  }
+
   async describe(table: string): Promise<TableShape> {
     const [master] = await this.query<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1", [table]);
     if (!master) throw new Error(`slicetest: there is no table "${table}"`);
