@@ -43,6 +43,32 @@ const FORM_BODY = /^[^\s=&]+=[^\s&]*(&[^\s=&]+=[^\s&]*)*$/;
 const QUERY_PAIR = /([?&])([\w.%[\]-]+)=([^&#\s"'`]*)/g;
 /** `name: value`, `"name":"value"`, `name = 'value'`, also inside a JSON string (`\"name\":\"value\"`). */
 const PAIR = /(\\?["'])?(?<![\w-])([A-Za-z_][\w-]*)\1([ \t]*(?:=>|===?|[:=])[ \t]*)(?:(\\?["'`])((?:(?!\4)(?:\\.|[^\\\n]))*)(\4|(?=\n|$))|([^\s"'`,&;(){}[\]<>\\]+)(?![^\s"'`,&;(){}[\]<>\\])(?!\())/g;
+/** The boundary of a body that is a multipart form: its first line, which closes it with `--` after it. */
+function boundaryOf(body: string) {
+  const boundary = /^--([^\r\n]+)\r\n/.exec(body)?.[1];
+  return boundary && body.includes(`\r\n--${boundary}--`) ? boundary : undefined;
+}
+
+/** A multipart form under a fixed boundary: clients draw a new one for every request. Other bodies as they are. */
+export function oneBoundary(body: string) {
+  const boundary = boundaryOf(body);
+  return boundary ? body.split(`--${boundary}`).join("--boundary") : body;
+}
+
+/** A multipart form with the values of the fields `secret` names hidden, its other parts through `other`; undefined for another body. */
+export function redactMultipart(body: string, secret: (name: string) => boolean, other: (part: string) => string) {
+  const boundary = boundaryOf(body);
+  if (!boundary) return undefined;
+  return body
+    .split(`--${boundary}`)
+    .map((part) => {
+      const head = part.indexOf("\r\n\r\n");
+      const name = head < 0 ? undefined : /\bname="?([^";\r\n]*)/i.exec(part.slice(0, head))?.[1];
+      return name !== undefined && secret(name) ? `${part.slice(0, head)}\r\n\r\n${REDACTED}\r\n` : other(part);
+    })
+    .join(`--${boundary}`);
+}
+
 /** Bare words after `name:` that aren't values: literals, SQL placeholders, and the words of a mismatch. */
 const NOT_A_VALUE = /^(null|undefined|true|false|nothing|expected|\$\d+|\?|:\w+|%s)$/;
 /** A mismatch slicetest explains: `json.password: expected "a", got "b"`. */
@@ -174,7 +200,7 @@ export class Redactor {
     return this.string(s);
   }
 
-  /** A request or response body as text: JSON and forms by their names, anything else as free text. */
+  /** A request or response body as text: JSON and forms (multipart too) by their names, anything else as free text. */
   body(text: string): string {
     if (!this.enabled || !text) return text;
     const json = parse(text);
@@ -193,7 +219,7 @@ export class Redactor {
         })
         .join("&");
     }
-    return this.text(text);
+    return redactMultipart(text, (name) => this.key(name), (part) => this.text(part)) ?? this.text(text);
   }
 
   /** An expectation to write into a scenario: a hidden value is expected by its type, which a replay can meet. */

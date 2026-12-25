@@ -119,6 +119,18 @@ describe("after a scenario that failed", () => {
   });
 });
 
+describe("a transaction the app left open", () => {
+  test("fails the scenario whose reset it blocks, saying so, and the app is restarted for the one after", async () => {
+    const held = await run("isolation", { env: { ISOLATION_FILES: "held-lock" } });
+    passed(held, "the app leaves a transaction open");
+    const blocked = held.tests.get("the next scenario can't be reset")!;
+    expect(blocked.status, held.output).toBe("failed");
+    expect(blocked.message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+    expect(blocked.message).toContain("The app and its services are restarted before the next scenario");
+    passed(held, "the one after it has a new app and an empty database");
+  }, 60_000);
+});
+
 describe("app.idle edge cases", () => {
   test("with its default timeout, the idle message still appears before Vitest's own 5 s test timeout, and the next scenario is clean", () => {
     const first = idleDefault.tests.get("starts work that outlives the scenario")!;

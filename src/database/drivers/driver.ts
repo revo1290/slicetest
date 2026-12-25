@@ -44,6 +44,23 @@ export interface TableShape {
   checks: string[];
 }
 
+/** A reset's wait for another connection's lock ran out. */
+export class LockWaitError extends Error {
+  /** `holders`: the connections that may hold it, one line each, as far as the server says. */
+  constructor(
+    readonly holders: string[],
+    cause: unknown,
+  ) {
+    super("lock wait timed out", { cause });
+  }
+}
+
+/** One line about a connection holding a lock, its statement cut short. */
+export function holderLine(what: string, statement: unknown) {
+  const sql = String(statement ?? "").replace(/\s+/g, " ").trim();
+  return sql ? `${what}, last statement: ${sql.length > 200 ? `${sql.slice(0, 197)}...` : sql}` : what;
+}
+
 export interface Driver {
   query<T extends Row = Row>(sql: string, params?: unknown[]): Promise<T[]>;
   /** Run one statement, never more, in a transaction that can't write. */
@@ -64,8 +81,11 @@ export interface Driver {
   inList(column: string, values: unknown[], params: unknown[]): string;
   /** Data tables to reset, minus `keep` (bare or `schema.table`) and engine-owned tables. */
   listTables(schemas: string[], keep: string[]): Promise<Table[]>;
-  /** Empty `tables` and restart their id sequences, without dropping the app's connections. */
-  truncate(tables: Table[]): Promise<void>;
+  /**
+   * Empty `tables` and restart their id sequences, without dropping the app's connections. Waits at most about
+   * `waitMs` for a lock another connection holds, then throws a `LockWaitError`.
+   */
+  truncate(tables: Table[], waitMs: number): Promise<void>;
   /** Insert one row and return it as stored (defaults and generated ids filled in). */
   insert(table: string, row: Row): Promise<Row[]>;
   /**

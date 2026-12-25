@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Db } from "../../src/database/db.js";
 import { mysqlEngine } from "../../src/database/drivers/mysql.js";
 import type { Driver } from "../../src/database/drivers/driver.js";
+import { clearScenarioDeadline, setScenarioDeadline } from "../../src/environment/deadline.js";
 
 const given = process.env.SLICETEST_DATABASE_URL && /^mysql:/.test(process.env.SLICETEST_DATABASE_URL) ? process.env.SLICETEST_DATABASE_URL : undefined;
 let server: { url: string; stop: () => Promise<unknown> } | undefined;
@@ -62,6 +63,32 @@ describe.skipIf(noServer)("MySQL reset", () => {
     expect(await db.query("SELECT id FROM users")).toEqual([{ id: 1 }]);
     await db.reset();
   });
+
+  test.each([
+    // A metadata lock, which MySQL waits a year for, and a row lock, which it waits 50 s for.
+    ["read", "SELECT * FROM users"],
+    ["wrote", "INSERT INTO users (name) VALUES ('uncommitted')"],
+  ])("a transaction left open that %s fails the reset, instead of waiting for it", async (_, statement) => {
+    await db.reset();
+    await db.query("INSERT INTO users (name) VALUES ('held')");
+    const app = await mysqlEngine.driver(url);
+    try {
+      await app.exec(`START TRANSACTION; ${statement}`);
+      setScenarioDeadline(Date.now(), 4000);
+      const message = await db.reset().then(() => "reset", (e: Error) => e.message);
+      expect(message).toContain("slicetest: couldn't reset the database: another connection still holds a lock");
+      expect(message).toMatch(/a transaction open for \d+s/);
+      // TRUNCATE runs with foreign key checks off; a failure must not leave them off for the scenario's own queries.
+      expect(await db.query("SELECT @@foreign_key_checks AS fk")).toEqual([{ fk: 1 }]);
+      await app.exec("ROLLBACK");
+      clearScenarioDeadline();
+      await db.reset();
+      expect(await db.count("users")).toBe(0);
+    } finally {
+      clearScenarioDeadline();
+      await app.close();
+    }
+  }, 20_000);
 
   test("a write the app hasn't committed when the scenario ends is waited for, then emptied", async () => {
     const app = await mysqlEngine.driver(url);

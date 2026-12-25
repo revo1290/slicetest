@@ -19,6 +19,10 @@ http
       await fetch("https://api.elsewhere.invalid/v1/ping").catch(() => {});
       return res.writeHead(200).end("done");
     }
+    if (req.url === "/hang") {
+      console.log("diag: waiting on a provider that never answers");
+      return;
+    }
     res.writeHead(200).end("ok");
   })
   .listen(Number(process.env.PORT), "127.0.0.1", () => console.log("fixture ready"));

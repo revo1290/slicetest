@@ -148,3 +148,13 @@ test("a large log is redacted in linear time", () => {
   for (const c of chunks) r.text(c);
   expect(performance.now() - started).toBeLessThan(2_000);
 });
+
+const multipart = (boundary: string) =>
+  [`--${boundary}`, 'Content-Disposition: form-data; name="password"', "", "hunter2", `--${boundary}`, 'Content-Disposition: form-data; name="user"', "", "ada", `--${boundary}--`, ""].join("\r\n");
+
+test("a multipart body's secret fields are redacted by name, the others are left alone", () => {
+  const out = Redactor.from(undefined).body(multipart("----x1"));
+  expect(out).toBe(multipart("----x1").replace("hunter2", REDACTED));
+  expect(Redactor.from({ keys: ["user"] }).body(multipart("----x1"))).not.toContain("ada");
+  expect(Redactor.from(false).body(multipart("----x1"))).toContain("hunter2");
+});

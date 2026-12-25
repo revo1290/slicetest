@@ -76,9 +76,10 @@ function define<C extends ScenarioContext>(register: Register, extension?: Conte
         });
         const started = Date.now();
         try {
-          await runtime.beforeScenario();
+          // Before the reset: its wait for a lock ends with the scenario's timeout.
           setScenarioDeadline(started, task.timeout);
           try {
+            await runtime.beforeScenario();
             if (!extension) {
               await body(runtime.context() as C);
             } else {

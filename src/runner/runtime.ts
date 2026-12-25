@@ -11,7 +11,7 @@ import type { ScenarioView } from "./scenario-view.js";
 import { markOf, since, type RuntimeMark } from "./session-snapshot.js";
 import { StubChecks, type Specs } from "./stub-checks.js";
 import { blockedHint } from "./startup.js";
-import type { Db } from "../database/db.js";
+import { ResetBlockedError, type Db } from "../database/db.js";
 import { HttpClient, type HttpResponse } from "../protocols/http.js";
 import type { Interceptor } from "../network/intercept.js";
 import type { Mailbox } from "../stubs/mail.js";
@@ -252,6 +252,8 @@ export class Runtime implements ScenarioView {
   // timed out mid-wait, leaves its processes flagged and the next scenario restarts them.
   #busy = new Set<App>();
   #queue: Promise<unknown> = Promise.resolve();
+  /** A reset found a lock held: starting every process again ends the transaction that holds it. */
+  #blocked = false;
 
   /** Not concurrent: a scenario Vitest timed out leaves its beforeScenario() running, and a second would race it for `this.app`. */
   #serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -306,23 +308,26 @@ export class Runtime implements ScenarioView {
     }
     // Stop before the reset, start after. Not start-then-reset: the old process could still write into the
     // fresh database, and the new one would boot against stale rows.
-    const restartService = (name: string, service: App) => service.exited || this.#busy.has(service) || this.opts.services[name]!.restart === "scenario";
+    const restartService = (name: string, service: App) => this.#blocked || service.exited || this.#busy.has(service) || this.opts.services[name]!.restart === "scenario";
     const services = [...this.services].filter(([name, service]) => restartService(name, service));
-    const restartApp = !!this.app.exited || this.#busy.has(this.app) || this.opts.app.restart === "scenario";
+    const restartApp = this.#blocked || !!this.app.exited || this.#busy.has(this.app) || this.opts.app.restart === "scenario";
     await this.#stop(restartApp, services);
     this.#busy.clear();
+    this.#blocked = false;
     this.#contract = [];
-    await this.db.reset();
-    for (const stub of this.stubs.values()) stub.reset();
-    for (const recorder of this.recorders.values()) recorder.reset();
-    this.mailbox?.reset();
-    this.issuer?.reset();
-    this.queryLog?.reset();
-    this.interceptor?.passedThrough.clear();
-    this.interceptor?.blocked.clear();
-    this.interceptor?.failures.clear();
+    try {
+      await this.db.reset();
+    } catch (e) {
+      if (e instanceof ResetBlockedError) {
+        this.#blocked = true;
+        e.message += "\nThe app and its services are restarted before the next scenario.";
+        // Or the previous scenario's calls would be printed as this one's.
+        this.#forget();
+      }
+      throw e;
+    }
+    this.#forget();
     await Promise.all([...this.containers.values()].map((c) => c.reset()));
-    this.http.reset();
     await this.#startServices(services.filter(([name]) => !this.#afterApp(name)));
     if (restartApp) {
       this.app = await App.start(this.opts.app, this.opts.root, this.vars, "app", this.#appPort());
@@ -339,6 +344,19 @@ export class Runtime implements ScenarioView {
     }
     for (const { proc } of this.#hooked("idle")) this.#busy.add(proc);
     for (const ext of this.#extensions.values()) await ext.beforeScenario?.();
+  }
+
+  /** What the previous scenario left in slicetest's own memory: stubs, mail, requests and the rest. */
+  #forget() {
+    for (const stub of this.stubs.values()) stub.reset();
+    for (const recorder of this.recorders.values()) recorder.reset();
+    this.mailbox?.reset();
+    this.issuer?.reset();
+    this.queryLog?.reset();
+    this.interceptor?.passedThrough.clear();
+    this.interceptor?.blocked.clear();
+    this.interceptor?.failures.clear();
+    this.http.reset();
   }
 
   /** Last started first: the services that name the app, the app (if `app`), then the other services. */

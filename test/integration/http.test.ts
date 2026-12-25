@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { HttpClient } from "../../src/protocols/http.js";
+import { HttpClient, pendingRequests } from "../../src/protocols/http.js";
 import "../../src/assertions/matchers.js";
 
 let server: http.Server;
@@ -280,4 +280,30 @@ test("requests keeps every request of the scenario for trace() and diagrams; his
   expect(client.requests[0]!.url).toBe("/n/0");
   client.reset();
   expect(client.requests).toHaveLength(0);
+});
+
+test("a request still waiting is listed as pending, and one that is answered after reset() belongs to no scenario", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const slow = http.createServer(async (_req, res) => {
+    await held;
+    res.writeHead(200, { "set-cookie": "late=1; Path=/" }).end("late");
+  });
+  await new Promise<void>((r) => slow.listen(0, "127.0.0.1", r));
+  try {
+    const client = new HttpClient(`http://127.0.0.1:${(slow.address() as AddressInfo).port}`);
+    const seen: number[] = [];
+    client.onResponse((res) => seen.push(res.status));
+    const request = client.get("/slow?page=2");
+    expect(pendingRequests(client)).toEqual([{ method: "GET", url: "/slow?page=2", waitedMs: expect.any(Number) }]);
+    // The scenario ends (it timed out, say), the next one starts, and only then does the app answer.
+    client.reset();
+    expect(pendingRequests(client)).toEqual([]);
+    release();
+    expect((await request).text).toBe("late");
+    expect({ history: client.history, requests: client.requests, cookies: [...client.cookies], seen }).toEqual({ history: [], requests: [], cookies: [], seen: [] });
+  } finally {
+    slow.closeAllConnections();
+    slow.close();
+  }
 });

@@ -236,7 +236,12 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
     const reply = (status: number, value: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     if (req.headers.authorization !== `Bearer ${setup.token}`) return reply(401, { error: "slicetest session: wrong or missing token" });
     const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
+    try {
+      for await (const c of req) chunks.push(c as Buffer);
+    } catch {
+      // The caller gave up mid-request.
+      return;
+    }
     const action = (req.url ?? "/").slice(1);
     if (action === "stop") {
       reply(200, { stopping: true });

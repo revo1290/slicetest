@@ -353,7 +353,8 @@ expect.extend({
     if (!(received instanceof Db)) throw new TypeError("slicetest: expected the db handle, e.g. expect(db)");
     const n = await received.count(table, where);
     const pass = count === undefined ? n > 0 : n === count;
-    const sample = pass ? [] : await received.rows(table, {}, { limit: MAX_SHOWN });
+    // Not `pass ? [] :`: under .not the assertion fails when it passes, and said the table was empty.
+    const sample = pass === !!this.isNot ? await received.rows(table, {}, { limit: MAX_SHOWN }) : [];
     const want = count === undefined ? "a row" : `${count} row(s)`;
     return {
       pass,

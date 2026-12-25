@@ -82,6 +82,18 @@ class Session {
   /** Every request of the scenario, for trace() and diagrams; `history` keeps only the last few for failure output. */
   requests: HttpResponse[] = [];
   listeners: ((res: HttpResponse) => void)[] = [];
+  /** Requests sent and not yet answered. */
+  pending = new Set<{ method: string; url: string; started: number }>();
+  /** Counts `reset()`s: an answer to a request from before the last one belongs to no scenario. */
+  generation = 0;
+}
+
+const sessions = new WeakMap<HttpClient, Session>();
+
+/** Requests still waiting for their answer, oldest first. Not a method: it is for the failure output. */
+export function pendingRequests(client: HttpClient) {
+  const now = performance.now();
+  return [...(sessions.get(client)?.pending ?? [])].map(({ method, url, started }) => ({ method, url, waitedMs: Math.round(now - started) }));
 }
 
 const HISTORY = 20;
@@ -103,6 +115,7 @@ export class HttpClient {
     session = new Session(),
   ) {
     this.#session = session;
+    sessions.set(this, session);
   }
 
   /** A client that adds `opts` (e.g. an auth header) to every request, sharing this one's cookies. */
@@ -218,7 +231,8 @@ export class HttpClient {
       } else url.searchParams.set(k, String(v));
     }
 
-    let res = await this.#send(method, url, body, opts);
+    const { generation } = this.#session;
+    let res = await this.#send(method, url, body, opts, generation);
     for (let hops = 0; opts.follow && REDIRECTS.has(res.status) && hops < 20; hops++) {
       const location = res.headers.get("location");
       if (!location) break;
@@ -232,12 +246,22 @@ export class HttpClient {
         body = undefined;
       }
       url = next;
-      res = await this.#send(method, url, body, { ...opts, headers: withoutContentType(opts.headers, body) });
+      res = await this.#send(method, url, body, { ...opts, headers: withoutContentType(opts.headers, body) }, generation);
     }
     return res;
   }
 
-  async #send(method: string, url: URL, body: unknown, opts: RequestOptions): Promise<HttpResponse> {
+  async #send(method: string, url: URL, body: unknown, opts: RequestOptions, generation: number): Promise<HttpResponse> {
+    const waiting = { method, url: url.pathname + url.search, started: performance.now() };
+    this.#session.pending.add(waiting);
+    try {
+      return await this.#exchange(method, url, body, opts, generation);
+    } finally {
+      this.#session.pending.delete(waiting);
+    }
+  }
+
+  async #exchange(method: string, url: URL, body: unknown, opts: RequestOptions, generation: number): Promise<HttpResponse> {
     const headers = new Headers(opts.headers);
     const stub = url.origin === new URL(this.baseUrl).origin ? undefined : lookupHost(this.#session.external, url.hostname);
     // The app's cookies stay with the app; the stub is reached at its own address.
@@ -272,10 +296,11 @@ export class HttpClient {
       const failed: HttpResponse = { method, url: url.pathname + url.search, status: 0, headers: new Headers(), text: `${e}${cause ? ` (${cause})` : ""}`, json: undefined, durationMs: Math.round(performance.now() - started) };
       timeline.set(failed, { start: started, end: performance.now() });
       sent.set(failed, request);
-      this.#record(failed);
+      this.#record(failed, generation);
       throw new Error(`slicetest: ${method} ${failed.url}: ${requestFailure(e, cause, opts.timeout)}`, { cause: e });
     }
-    if (!stub) for (const cookie of res.headers.getSetCookie()) this.#storeCookie(cookie, url.pathname);
+    // A cookie from the previous scenario's late answer would log the next one in.
+    if (!stub && generation === this.#session.generation) for (const cookie of res.headers.getSetCookie()) this.#storeCookie(cookie, url.pathname);
     let text: string;
     try {
       text = await res.text();
@@ -285,7 +310,7 @@ export class HttpClient {
       const failed: HttpResponse = { method, url: stub ? url.href : url.pathname + url.search, status: res.status, headers: res.headers, text: "", json: undefined, durationMs: Math.round(performance.now() - started) };
       timeline.set(failed, { start: started, end: performance.now() });
       sent.set(failed, request);
-      this.#record(failed);
+      this.#record(failed, generation);
       const why =
         (e as Error).name === "TimeoutError"
           ? `answered ${res.status}${type ? ` (${type})` : ""} but the body didn't finish within ${opts.timeout}ms (http timeout)${/event-stream/i.test(type ?? "") ? "; the event stream has to end for its events to be checked" : ""}`
@@ -308,9 +333,9 @@ export class HttpClient {
     };
     timeline.set(out, { start: started, end: performance.now() });
     sent.set(out, request);
-    this.#record(out);
+    const current = this.#record(out, generation);
     // Listeners (contract checks, coverage) are about the app's responses only.
-    if (!stub) for (const listener of this.#session.listeners) listener(out);
+    if (!stub && current) for (const listener of this.#session.listeners) listener(out);
     return out;
   }
 
@@ -319,10 +344,13 @@ export class HttpClient {
     this.#session.listeners.push(fn);
   }
 
-  #record(res: HttpResponse) {
+  /** Keep `res` as this scenario's; false when the scenario it was sent in is over. */
+  #record(res: HttpResponse, generation: number) {
+    if (generation !== this.#session.generation) return false;
     this.#session.requests.push(res);
     this.#session.history.push(res);
     if (this.#session.history.length > HISTORY) this.#session.history.shift();
+    return true;
   }
 
   /** Let redirects to `host` continue to the stub at `stubUrl`, as they would to the real host in a browser. */
@@ -368,6 +396,8 @@ export class HttpClient {
     this.clearCookies();
     this.#session.history = [];
     this.#session.requests = [];
+    this.#session.pending.clear();
+    this.#session.generation++;
   }
 
   /** Cookies whose Path covers `requestPath`, longest Path first as browsers send them (RFC 6265 5.4). */

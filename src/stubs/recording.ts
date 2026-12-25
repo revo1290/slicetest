@@ -4,7 +4,8 @@ import tls from "node:tls";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 import { send, Upstream } from "../network/network.js";
-import { bodySecret as namedSecret, REDACTED, Redactor, SECRET } from "../reporting/redact.js";
+import { bodySecret as namedSecret, oneBoundary, REDACTED, Redactor, redactMultipart, SECRET } from "../reporting/redact.js";
+import { sentBytes } from "./http-wire.js";
 import type { GrpcAnswer, RecordedCall, StubResponse } from "./stub.js";
 import { GrpcClient } from "../protocols/grpc-client.js";
 import type { GrpcMethod, ProtoSchema } from "../protocols/grpc.js";
@@ -19,7 +20,8 @@ export interface Recording {
   /** A parameter sent more than once (`?ids=1&ids=2`) is a list of its values, in order. */
   request: { method: string; path: string; query?: Record<string, string | string[]>; json?: unknown; body?: string };
   /** `grpc`: what a gRPC service answered (`status` is then 200, as HTTP/2 carries every gRPC answer). */
-  response: { status: number; headers?: Record<string, string>; json?: unknown; body?: string; grpc?: GrpcRecording };
+  /** `base64`: a reply that isn't UTF-8 text (an image, a PDF, Shift_JIS), byte for byte. */
+  response: { status: number; headers?: Record<string, string>; json?: unknown; body?: string; base64?: string; grpc?: GrpcRecording };
 }
 
 /** A gRPC answer in a recordings file: the status, its message, and the reply messages as JSON. */
@@ -149,18 +151,17 @@ export class Recorder {
     }
     let res: Awaited<ReturnType<typeof send>>;
     try {
-      res = await send(url, { method: call.method, headers, body: ["GET", "HEAD"].includes(call.method) ? undefined : call.body }, this.network.upstream, this.network.roots);
+      // The bytes the app sent, not `call.body`: that is their text, which a file upload or a gzip body doesn't survive.
+      res = await send(url, { method: call.method, headers, body: ["GET", "HEAD"].includes(call.method) ? undefined : (sentBytes.get(call) ?? call.body) }, this.network.upstream, this.network.roots);
     } catch (e) {
       throw new Error(`slicetest: recording stub ${this.name}: ${call.method} ${url} failed: ${(e as Error).message}`);
     }
     const text = res.body.toString("utf8");
     const kept = Object.fromEntries(KEPT_HEADERS.flatMap((h) => (res.headers.has(h) ? [[h, res.headers.get(h)!]] : [])));
+    const reply = { status: res.status, ...(Object.keys(kept).length ? { headers: kept } : {}) };
+    if (!Buffer.from(text, "utf8").equals(res.body)) return { ...reply, base64: res.body.toString("base64") };
     const json = parse(text);
-    return {
-      status: res.status,
-      ...(Object.keys(kept).length ? { headers: kept } : {}),
-      ...(json !== undefined ? { json } : text ? { body: text } : {}),
-    };
+    return { ...reply, ...(json !== undefined ? { json } : text ? { body: text } : {}) };
   }
 }
 
@@ -211,8 +212,20 @@ export function redactRequest(r: Recording["request"], redactor = Redactor.from(
     if ([...form].some(([k, v]) => field(k) || redactor.string(v) !== v)) {
       out.body = [...form].map(([k, v]) => `${encodeURIComponent(k)}=${field(k) ? REDACTED : encodeURIComponent(redactor.string(v)).replace(/%5Bredacted%5D/g, REDACTED)}`).join("&");
     }
-  } else if (r.body) out.body = redactor.string(r.body);
+  } else if (r.body) {
+    // One boundary, in the file and in what it is compared with: a new one each request never matched.
+    const body = oneBoundary(r.body);
+    out.body = redactMultipart(body, field, (part) => redactor.string(part)) ?? redactor.string(body);
+  }
   return out;
+}
+
+const TEXT_TYPE = /text|json|xml|javascript|urlencoded|csv/i;
+
+/** Credentials in a text reply kept as bytes: found through latin1, which maps each byte to one character and back. */
+function redactBytes(base64: string, type: string | undefined, redactor: Redactor) {
+  if (!TEXT_TYPE.test(type ?? "")) return base64;
+  return Buffer.from(redactor.body(Buffer.from(base64, "base64").toString("latin1")), "latin1").toString("base64");
 }
 
 /**
@@ -220,7 +233,7 @@ export function redactRequest(r: Recording["request"], redactor = Redactor.from(
  * the replay still gets the types it expects.
  */
 export function redactRecording(e: Recording, redactor: Redactor): Recording {
-  const { headers, json, body, grpc, status } = e.response;
+  const { headers, json, body, base64, grpc, status } = e.response;
   return {
     request: redactRequest(e.request, redactor),
     response: {
@@ -228,6 +241,7 @@ export function redactRecording(e: Recording, redactor: Redactor): Recording {
       ...(headers ? { headers: redactor.headers(headers) } : {}),
       ...(json !== undefined ? { json: redactor.recorded(json) } : {}),
       ...(body !== undefined ? { body: redactor.body(body) } : {}),
+      ...(base64 !== undefined ? { base64: redactBytes(base64, headers?.["content-type"], redactor) } : {}),
       ...(grpc
         ? {
             grpc: {
@@ -262,7 +276,8 @@ function toGrpcAnswer(e: Recording, method: GrpcMethod): GrpcAnswer {
 }
 
 function toResponse(e: Recording): StubResponse {
-  const { status, headers, json, body } = e.response;
+  const { status, headers, json, body, base64 } = e.response;
+  if (base64 !== undefined) return { status, headers, body: Buffer.from(base64, "base64") };
   // A string is sent as it is; a JSON string reply (`"ok"`) needs its quotes back.
   if (typeof json === "string") return { status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(json) };
   return { status, headers, body: json !== undefined ? json : (body ?? "") };

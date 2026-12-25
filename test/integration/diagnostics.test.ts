@@ -4,6 +4,7 @@ import { runFailingFixture } from "../support/run-fixture.js";
 let output = "";
 let work = "";
 let unanswered = "";
+let hung = "";
 
 beforeAll(async () => {
   output = await runFailingFixture("diagnostics");
@@ -11,6 +12,8 @@ beforeAll(async () => {
   const second = output.indexOf("--- slicetest ---", first + 1);
   work = output.slice(first, second);
   unanswered = output.slice(second, output.indexOf("-----------------", second));
+  const third = output.indexOf("--- slicetest ---", second + 1);
+  hung = output.slice(third, output.indexOf("-----------------", third));
 }, 120_000);
 
 test("a scenario that fails lists what it did in order: stub replies that threw, requests, stub calls, database changes", () => {
@@ -55,4 +58,9 @@ test("a request nobody answered says the app exited and shows what it printed be
 test("a scenario that did not crash has no exit line and no earlier-output section", () => {
   expect(work).not.toContain("the app exited");
   expect(work).not.toContain("app output before this scenario");
+});
+
+test("a scenario that timed out names the request still waiting for an answer", () => {
+  expect(hung).toMatch(/requests to the app:\n {2}GET \/hang → no answer yet \(\d+ms\)/);
+  expect(hung).toContain("app output during this scenario:\ndiag: waiting on a provider that never answers");
 });

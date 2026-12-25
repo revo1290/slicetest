@@ -22,9 +22,18 @@ async function read(root: string): Promise<Record<string, string[]>> {
   }
 }
 
-/** Passed scenarios leave the list and failed ones join it; one that didn't run (skipped, filtered) keeps its entry. */
+/**
+ * Passed scenarios leave the list and failed ones join it; one that didn't run (skipped, filtered) keeps its entry.
+ * `results` holds every scenario of each file it names, so an entry it lacks was renamed or deleted.
+ */
 export async function updateLastFailed(root: string, results: ScenarioResult[]) {
   const failed = await read(root);
+  for (const file of new Set(results.map((r) => r.file))) {
+    const held = new Set(results.filter((r) => r.file === file).map((r) => r.name));
+    const names = failed[file]?.filter((n) => held.has(n));
+    if (names?.length) failed[file] = names;
+    else delete failed[file];
+  }
   for (const { file, name, state } of results) {
     if (state !== "passed" && state !== "failed") continue;
     const names = new Set(failed[file] ?? []);

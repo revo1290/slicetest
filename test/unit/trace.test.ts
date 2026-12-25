@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import { mask } from "../../src/index.js";
+import { buildTrace } from "../../src/reporting/trace.js";
+import type { Stub } from "../../src/stubs/stub.js";
 
 test("mask replaces dates and UUIDs at any depth, and leaves everything else alone", () => {
   const value = {
@@ -33,4 +35,12 @@ test("mask also hides chosen keys and patterns", () => {
     empty: { token: null },
     key: "[masked]",
   });
+});
+
+test("a trace shows a multipart body under one boundary, so that a snapshot of it holds from run to run", () => {
+  const body = (boundary: string) => [`--${boundary}`, 'Content-Disposition: form-data; name="purpose"', "", "avatar", `--${boundary}--`, ""].join("\r\n");
+  const stub = (boundary: string) => ({ name: "files", calls: () => [{ method: "POST", path: "/files", query: new URLSearchParams(), body: body(boundary), matched: true }] }) as unknown as Stub;
+  const trace = (boundary: string) => buildTrace([], [stub(boundary)], {}).stubs.files![0]!.body;
+  expect(trace("----formdata-undici-0123")).toBe(body("boundary"));
+  expect(trace("9f8e7d")).toBe(body("boundary"));
 });
