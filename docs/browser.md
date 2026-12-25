@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-`slicetest/browser` adds a [Playwright](https://playwright.dev/docs/api/class-page) `page` to a scenario. A browser test gets the same per-worker database, reset, stubs and failure output as an HTTP scenario, so you don't set up a backend, test data and third-party services separately for it.
+`slicetest/browser` adds a [Playwright](https://playwright.dev/docs/api/class-page) `page` to a scenario. A browser test gets the same per-worker database, reset, stubs and failure output as an HTTP scenario, so browser tests need no separate environment.
 
 ```ts
 import { expect } from "vitest";

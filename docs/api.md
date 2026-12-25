@@ -365,7 +365,7 @@ sequenceDiagram
   Note over app,db: polls +1
 ```
 
-- **Committed diagrams.** `npx slicetest --diagrams docs/flows` (or `SLICETEST_DIAGRAMS=docs/flows` with Vitest) writes one Markdown page per scenario file, with a diagram for each scenario. If you commit them, a pull request that changes the app's requests, stub calls, mail or table writes shows a diff in the diagram.
+- **Committed diagrams.** `npx slicetest --diagrams docs/flows` (or `SLICETEST_DIAGRAMS=docs/flows` with Vitest) writes one Markdown page per scenario file, with a diagram for each scenario. If you commit them, a pull request that changes the requests, the stub calls, the mail or the database writes shows up as a diff in the diagram.
 - **Failures on GitHub Actions.** A failing scenario's diagram goes to the job summary, collapsed under its name, next to the error.
 
 ## HTML report of a run: `--trace` and `--report`

@@ -14,7 +14,7 @@ The checks come from outside the app, so an agent can't pass them by mocking the
 
 [`examples/agent-loop`](../examples/agent-loop/README.md) runs that loop on a mistaken change (a stray vote and a second Slack call) and measures one check by a session request against one by a run, for the Node, Python and Spring apps, with Docker and without.
 
-**Skill.** [`.claude/skills/slicetest-write-tests`](../.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) the session loop and how to write scenarios. Copy it into your project's `.claude/skills/`. A CLI and a skill cost an agent fewer tokens than an MCP server's tool definitions, so they are the recommended way to use slicetest from an agent.
+**Skill.** [`.claude/skills/slicetest-write-tests`](../.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) the session loop and how to write scenarios. Copy it into your project's `.claude/skills/`. A CLI and a skill cost an agent fewer tokens than an MCP server's tool definitions, so they are the main way to use slicetest from an agent.
 
 **MCP.** `npx slicetest mcp` serves the same commands as MCP tools over stdio: `session_start`, `session_request`, `session_stub`, `session_make`, `session_db`, `session_reset`, `session_save`, `session_status` and `session_stop`. They run the same code as the CLI and return the same text (`format: "json"` for structured data, the same JSON as `--format json`). It needs the MCP SDK, an optional peer dependency:
 
