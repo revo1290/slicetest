@@ -1,6 +1,6 @@
-# The session loop, on a mistaken change, and how long one check takes
+# `slicetest session` on a mistaken change, and the time one check takes
 
-What [`slicetest session`](../../docs/cli.md#try-a-change-against-the-running-app-npx-slicetest-session) is for, run on this repository's example app, with the raw numbers kept. **This page gives no verdict.** It is one machine and one small app; it shows what can be measured and what the data looks like. Raw data: [`results/`](results/).
+What [`slicetest session`](../../docs/cli.md#try-a-change-against-the-running-app-npx-slicetest-session) is for, run on this repository's example app, with the raw numbers kept. These are measurements on one machine and one small app, so don't generalise from them. Raw data: [`results/`](results/).
 
 ## The loop: `demo.mjs`
 
@@ -77,7 +77,7 @@ Wall-clock milliseconds, median (min – max). n is small and the machine is one
 
 Every request answered 201 and every edit was followed by a restart (the script stops otherwise). Of a session request's time, the app's own answer was a few milliseconds (median 4–12 ms by the client's clock, in `requestServerMs`); the rest is the CLI's Node start, the database diff and the report. The Spring maximums (477 and 413 ms) are the first request after the start, where the app itself took 326 and 277 ms.
 
-What the numbers say, and no more:
+From these numbers:
 
 - A check by session request took about the same time on all three apps (medians 128–148 ms), where a run of one scenario took 1.0–1.6 s on Node and Python and 5.3–6.5 s on Spring, whose runs each include `mvn package` and the JVM's start (how the time splits between them wasn't measured).
 - After an edit, the session pays that restart once (`edit + request`): 0.2–0.3 s on Node and Python, about 5 s on Spring, close to a run. The saving on Spring is in the checks between edits (other requests, other inputs), not in the first one after an edit.

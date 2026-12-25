@@ -1,6 +1,6 @@
 # Getting started
 
-From a project with no slicetest in it to a scenario of your own, and the loop you work in after that. The app can be in any language; slicetest itself runs on Node.js (CI uses 24, and a database in a container needs 22.22 or later). [日本語の README](../README.ja.md) covers the same steps.
+From a project with no slicetest in it to a scenario of your own, and the loop you work in after that. The app can be in any language; slicetest itself runs on Node.js 22.22, 24.7 or 26 and later releases of those lines (CI mostly uses 24). [日本語の README](../README.ja.md) covers the same steps.
 
 ## 1. Install
 
@@ -20,7 +20,7 @@ A database in a container needs Docker or Podman; without them, PostgreSQL insta
 npx slicetest init --run
 ```
 
-This does three things, and stops at the first one that needs you:
+This does three things, and stops at the first one that needs your action:
 
 1. **Writes the files.** `slicetest.config.yaml` (how to start the app, the database, migrations, stubs) and `scenarios/smoke.scenario.yaml`. Everything `init` guessed is listed in the output and as comments at the top of the config: check those lines first.
 2. **Checks what a run needs** (`slicetest doctor`): the container runtime, installed PostgreSQL or database server, the migrations, the commands the app starts with, spec files. A `✗` stops here and says what to do, for example:
@@ -88,13 +88,13 @@ npx slicetest todos
 
 When a step fails, the output names the file and line, and a `--- slicetest ---` block shows what happened during that scenario: the requests and responses, calls to stubs no route answered (with the closest route and the first difference), the database changes, and the app's output.
 
-## 4. The loop
+## 4. Rerun while you work
 
 ```sh
 npx slicetest --watch
 ```
 
-Save a scenario and that file runs again. Save a file of the app — in any language — and every scenario runs again, with the app rebuilt (`app.build`) and started fresh:
+Save a scenario and that file runs again. Save a file of the app (in any language) and every scenario runs again, with the app rebuilt (`app.build`) and started fresh:
 
 ```
 slicetest: app/handlers.py changed; restarting the app and rerunning
@@ -130,10 +130,10 @@ jobs:
 
 Add the steps your app needs to start (a Python venv, `bundle install`, a JDK) before `npx slicetest`. Other CI systems read `--reporter junit --output-file reports/slicetest.xml`.
 
-## Where next
+## Next steps
 
-- [Stubs checked against the provider's OpenAPI spec](stubs-and-contracts.md#openapi-contracts--for-your-app-and-for-the-services-you-stub), and [recording a real service](stubs-and-contracts.md#recording-a-real-service) once to replay it offline.
+- [Stubs checked against the provider's OpenAPI spec](stubs-and-contracts.md#openapi-contracts-for-your-app-and-for-stubs), and [recording a real service](stubs-and-contracts.md#recording-a-real-service) once to replay it offline.
 - [`npx slicetest record`](cli.md#record-a-scenario-by-using-the-app-npx-slicetest-record): use the app through a proxy and get a scenario of what happened.
 - [`npx slicetest gen`](cli.md#scenarios-from-your-openapi-spec-npx-slicetest-gen): scenarios for the responses your OpenAPI spec documents.
-- [TypeScript scenarios](configuration.md) with the Vitest plugin, when YAML gets in the way.
+- [TypeScript scenarios](configuration.md) with the Vitest plugin, when you need more than YAML offers.
 - [What each check does and doesn't guarantee](guarantees.md).

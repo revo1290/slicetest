@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-Everything in the [TypeScript API](api.md) is also available as data, for teams that don't write JavaScript. Files named `*.scenario.yaml` are picked up automatically, next to your `.test.ts` files, and run with the same app, database and stubs. To run them without any JavaScript project, see [`npx slicetest`](cli.md#without-any-javascript-npx-slicetest).
+Scenarios can also be written as data, for teams that don't write JavaScript; the steps cover most of the [TypeScript API](api.md). Files named `*.scenario.yaml` are picked up automatically, next to your `.test.ts` files, and run with the same app, database and stubs. To run them without any JavaScript project, see [`npx slicetest`](cli.md#without-any-javascript-npx-slicetest).
 
 ```yaml
 # yaml-language-server: $schema=../node_modules/slicetest/schema/scenario.schema.json
@@ -53,8 +53,8 @@ scenarios:
 | `insert: <table>` | `rows`, `capture` (from `row` / `rows`) |
 | `request` with `auth` | `auth: true` or the claims: sends a bearer token from the `auth` issuer |
 | `request` with `webhook` | `{ provider, secret, event, stale, invalidSignature }`: signs the body like that provider's deliveries |
-| `chaos: <stub>` | `failFirst`, `errorRate`, `statuses`, `networkErrorRate`, `latency`, `seed` — like `stub(name).chaos()` |
-| `make: <table>` | `rows` (a mapping, or a list for several rows), `count`, `capture` (from `row` / `rows`) — like `db.make()` |
+| `chaos: <stub>` | `failFirst`, `errorRate`, `statuses`, `networkErrorRate`, `latency`, `seed`, as in `stub(name).chaos()` |
+| `make: <table>` | `rows` (a mapping, or a list for several rows), `count`, `capture` (from `row` / `rows`), as in `db.make()` |
 | `db: <table>` | `where`, `orderBy`, `expect: { rows, count }`, `capture` |
 | `sql: <query>` | `params`, `expect: { rows, count }`, `capture` |
 | `received: <stub>` | `call: METHOD /path`, `graphql: <operation>` or `grpc: <package.Service/Method>`, `when`, `times` (exact; default at least once) |
@@ -65,7 +65,7 @@ scenarios:
 | `set: { name: value }` | Defines variables for later steps, e.g. `{ orderId: "{{$uuid}}", expires: "{{$now+1d}}" }`. |
 | `mail: { to, from, subject, text, html }` | `times` (exact; default at least one), `within` (ms, default 5000), `capture` from the last match (`subject`, `text`, `links.0`). Waits for mail the app sends. `{}` matches any message. A field takes a string or `{ $regex, $options }`. |
 | `use: <definition>` | `with: { param: value }`. Runs the steps of a `define:` entry. |
-| `snapshot: true` | The scenario's [trace](api.md#snapshot-the-whole-scenario-trace) so far must match its stored snapshot. `mask: [keys]` hides more values. |
+| `snapshot: true` | The scenario's [trace](api.md#scenario-snapshots-trace) so far must match its stored snapshot. `mask: [keys]` hides more values. |
 
 A gRPC scenario, against the config in [gRPC](stubs-and-contracts.md#grpc-stubs-the-apps-own-grpc-api-and-proto-contracts):
 

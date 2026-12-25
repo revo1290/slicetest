@@ -2,11 +2,11 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-What a TypeScript scenario can use: the HTTP client, the database helpers, stubs, matchers, other processes and containers, mail, tokens, webhooks, snapshots and reports. Stubs checked against a provider's spec, GraphQL, gRPC, hard-coded hosts and recordings are in [Stubs, contracts and protocols](stubs-and-contracts.md). The same features are available as YAML steps ([YAML scenarios](yaml-scenarios.md)).
+What a TypeScript scenario can use: the HTTP client, the database helpers, stubs, matchers, other processes and containers, mail, tokens, webhooks, snapshots and reports. Stubs checked against a provider's spec, GraphQL, gRPC, hard-coded hosts and recordings are in [Stubs, contracts and protocols](stubs-and-contracts.md). Most of these are also available as YAML steps ([YAML scenarios](yaml-scenarios.md)).
 
 Every scenario receives `{ http, db, stub, app, service }`. A scenario from `slicetest/browser` also receives a Playwright `page`: see [Browser scenarios](browser.md).
 
-## `http` — talk to the app
+## `http`: requests to the app
 
 ```ts
 const res = await http.post("/polls", { title: "x" });   // objects are sent as JSON
@@ -27,7 +27,7 @@ Requests may only go to the app under test; absolute URLs to other hosts are rej
 
 ### Forms: `http.submit()`
 
-`http.submit(page, opts)` sends a form of a page the app returned, the way a browser with JavaScript off does: every field with its value, the hidden ones included, plus the button that was pressed. So the test doesn't need to know about CSRF tokens (Django, Rails, Laravel) or the action ids and bound arguments of **Next.js server actions** — they are hidden inputs, sent along like a browser sends them.
+`http.submit(page, opts)` sends a form of a page the app returned, the way a browser with JavaScript off does: every field with its value, the hidden ones included, plus the button that was pressed. So the test doesn't need to know about CSRF tokens (Django, Rails, Laravel) or the action ids and bound arguments of **Next.js server actions**. They are hidden inputs, sent along as a browser sends them.
 
 ```ts
 const page = await http.get(`/q/${q.id}`);                    // a Next.js page with <button formAction={vote.bind(null, id, "a")}>
@@ -44,7 +44,7 @@ File inputs take a `File` (`fields: { avatar: new File([bytes], "me.png", { type
 
 `button` matches a submit button's text, `value`, `name` or `id`, and picks its form; its `formaction` / `formmethod` / `formenctype` apply. `fields` replace what the page had and must name existing fields, so a typo fails. A select, radio or checkbox value must be one the page offers (a select option by its value or its label), as a browser can't send anything else; to send what the page doesn't offer, use a plain request with `http.form()`. Line breaks go out as CRLF, as browsers send them. When nothing matches, the error lists the page's forms and their buttons. In YAML, `submit:` uses the page the previous step requested.
 
-## `db` — arrange and inspect the real database
+## `db`: the real database
 
 ```ts
 await db.insert("users", [{ name: "a" }, { name: "b" }]);          // returns the stored rows
@@ -58,7 +58,7 @@ await db.readOnly("SELECT count(*) FROM votes");                   // one statem
 
 In `where`, `null` means `IS NULL` and an array means `IN (...)`.
 
-### `db.make()` — rows from the schema, not from fixtures
+### `db.make()`: rows generated from the schema
 
 Give only the columns the scenario is about. slicetest reads the table's definition and fills in the rest: a value of each required column's type, the first allowed value for enums and `CHECK (status IN (...))`, and a parent row for every required foreign key, made the same way.
 
@@ -72,7 +72,7 @@ Generated values are numbered per scenario (`title-1`, `orders-2@example.test`, 
 
 The generated dates are fixed, not the clock's: a `timestamp` column `make` fills starts at 2026-01-01, while a column the database fills itself (`DEFAULT now()`) gets the time of the insert, which is later. Rows made with `make` and rows the app writes can therefore sort the opposite way to what the order of creation suggests (an `ORDER BY created_at DESC` puts a made row last). Pass the timestamps you sort by (`created_at: new Date()`) to `make` when a scenario depends on that order, or set `db: { factory: { epoch: "now" } }`: the generated dates then count from the moment of each `make` (`+1 s`, `+2 s`, …) and follow what the database wrote. They differ from run to run then, so leave the setting off where a `trace()` snapshot holds a made date. `epoch` also takes a date (`"2026-06-01"`) to move the fixed start. Prisma's `@updatedAt` has no database default, so it is filled by `make` and is the usual case.
 
-### `db.changes()` — assert on everything the app wrote
+### `db.changes()`: everything the app wrote
 
 Instead of guessing which tables to query, ask for the diff. Rows are matched by primary key, so updates show which columns changed:
 
@@ -90,7 +90,7 @@ expect(await db.changes()).toEqual({
 
 `toEqual` fails if the app wrote to a table you didn't list, which catches unexpected side effects. Values the app sets on every write would make that brittle, so leave them out: `db.changes({ ignore: ["updated_at", "orders.synced_at", "sessions.*"] })` drops a column in every table, a column in one table, or a whole table, and an update that only touched ignored columns isn't reported. `db: { ignoreChanges: [...] }` in the config does the same for every `changes()`, YAML `changes` step (which also takes `ignore:`), `trace()` snapshot and failure output. Each entry in `updated` has `key`, `before`, `after` and `changed`. Tables without a primary key report an update as one deleted row plus one inserted row. `bigint` columns (bigserial ids, `count(*)`) come back as numbers when they fit safely.
 
-### `db.queries()` — the SQL the app ran, from any language
+### `db.queries()`: the SQL the app ran
 
 With `db: { queries: true }`, the app's `{{db.url}}` points at a proxy that reads the Postgres or MySQL wire protocol and records every statement the app runs. Nothing changes in the app, and it works the same for an ORM in Node, Python, Ruby, Go or Java. So you can pin down N+1 queries and query counts at the HTTP boundary:
 
@@ -110,7 +110,7 @@ SQL the app ran during this scenario (21 statements, most frequent first):
 
 YAML: `expect: { queries: 3 }` on a `request` step fails if the request ran more than 3 statements (not counting transaction control). Connections that switch to TLS are forwarded but not read. SQLite apps open the file directly, so this isn't available for them.
 
-## `stub(name)` — fake the services the app calls
+## `stub(name)`: the services the app calls
 
 ```ts
 stub("github").on("GET", "/repos/:owner/:repo").reply((call) => ({ body: { name: call.params.repo } }));
@@ -166,7 +166,7 @@ Failure messages list the calls the stub actually received, or the first rows of
 
 ## Services: workers and other processes
 
-Real apps are rarely one process. Declare the others under `services` and slicetest starts them before the app (in order), watches them like the app, and restarts one that crashed — on the same port, so URLs handed to other processes stay valid:
+Real apps are rarely one process. Declare the others under `services` and slicetest starts them before the app (in order), watches them like the app, and restarts one that crashed on the same port, so URLs handed to other processes stay valid:
 
 ```ts
 slicetest({
@@ -212,9 +212,9 @@ slicetest({
 
 `{{container.<name>}}` is `host:port`; `.host` and `.port` are there too. The container is ready when its port accepts connections, or when it prints `ready: { log }`. In a scenario, `container("cache").exec(["redis-cli", "GET", "hits"])` runs a command inside it and returns its stdout.
 
-## Races: many requests at once
+## Concurrent requests
 
-Double bookings, lost updates and duplicate charges only show up when requests overlap. `http.concurrently(n, send)` prepares `n` requests and releases them together, against the real database, and `toHaveStatuses` checks how they were answered:
+`http.concurrently(n, send)` tests what happens when requests overlap (double bookings, lost updates, duplicate charges). It prepares `n` requests and releases them together, against the real database, and `toHaveStatuses` checks how they were answered:
 
 ```ts
 scenario("ten people booking the same seat: one gets it", async ({ http, db }) => {
@@ -237,7 +237,7 @@ slicetest({
 });
 
 scenario("sign-up sends a confirmation link that works", async ({ http, mail }) => {
-  await http.post("/signup", { json: { email: "alice@example.com" } });
+  await http.post("/signup", { email: "alice@example.com" });
   const message = await mail.waitFor({ to: "alice@example.com", subject: "Confirm" });
   expect((await http.get(message.links[0]!)).status).toBe(200);
 });
@@ -245,7 +245,7 @@ scenario("sign-up sends a confirmation link that works", async ({ http, mail }) 
 
 `mail.messages(filter?)`, `mail.last(filter?)` and `mail.waitFor(filter?, { within })` take `{ to, from, subject, text, html }`: addresses match exactly, other strings as substrings, and RegExps test the value. Each message has `from`, `to` (the envelope, so Cc and Bcc too), `subject`, `text`, `html`, `headers`, `links` and `raw`. The mailbox is emptied before each scenario, what was sent shows up in the failure output and in `trace()`, and `{{mail.url}}` is `smtp://host:port` for libraries that take a URL. No container is involved, so it works the same for apps in any language and on Windows.
 
-## Auth: a real OpenID issuer, tokens with any claims
+## Auth: an OpenID issuer and test tokens
 
 Apps that verify JWTs are hard to test from the outside: you either disable verification in tests or copy a production token. With `auth: true`, slicetest runs an OpenID Connect issuer for the app, with a discovery document, a JWKS and RS256 keys made for the run, so the app verifies tokens exactly as it does in production. The scenario mints whatever user it needs.
 
@@ -328,7 +328,7 @@ await expect.poll(() => db.count("jobs", { status: "done" })).toBe(1);
 
 In YAML, add `within: <ms>` to a `db`, `sql`, `received` or `changes` step.
 
-## Snapshot the whole scenario: `trace()`
+## Scenario snapshots: `trace()`
 
 Because every scenario starts from the same database, ids and rows come out the same on every run. `trace()` returns everything the scenario did at the three boundaries: requests to the app with their responses, calls to each stub with the replies' statuses, and the database changes (with `grpc`, also the gRPC calls to the app with their statuses). Snapshot it, and a change in any of them shows up in review:
 
@@ -365,7 +365,7 @@ sequenceDiagram
   Note over app,db: polls +1
 ```
 
-- **Living documentation.** `npx slicetest --diagrams docs/flows` (or `SLICETEST_DIAGRAMS=docs/flows` with Vitest) writes one Markdown page per scenario file, with a diagram for each scenario. Commit them, and a pull request that changes how the app talks to the outside world shows it as a diagram diff.
+- **Committed diagrams.** `npx slicetest --diagrams docs/flows` (or `SLICETEST_DIAGRAMS=docs/flows` with Vitest) writes one Markdown page per scenario file, with a diagram for each scenario. If you commit them, a pull request that changes the app's requests, stub calls, mail or table writes shows a diff in the diagram.
 - **Failures on GitHub Actions.** A failing scenario's diagram goes to the job summary, collapsed under its name, next to the error.
 
 ## HTML report of a run: `--trace` and `--report`

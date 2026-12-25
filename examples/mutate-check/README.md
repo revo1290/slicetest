@@ -1,6 +1,6 @@
-# Does `--mutate` tell the truth?
+# Checking `--mutate` verdicts against real bugs
 
-[`npx slicetest --mutate`](../../docs/cli.md#would-the-scenarios-notice-a-bug-npx-slicetest---mutate) doesn't touch the app's code. It changes what crosses the app's boundaries (an answer, a row, a call) and says which of those changes the scenarios notice. That is only useful if a real bug with the same effect gets the same verdict. This measurement writes 20 real bugs into the source of the [Node example](../node-api/server.mjs), one at a time, runs the scenarios against each, and compares the outcome with what `--mutate` had said about it on the unchanged app. Raw data: [`results/`](results/).
+[`npx slicetest --mutate`](../../docs/cli.md#finding-missing-checks-npx-slicetest---mutate) doesn't touch the app's code. It changes what crosses the app's boundaries (an answer, a row, a call) and says which of those changes the scenarios notice. That is only useful if a real bug with the same effect gets the same verdict. This measurement writes 20 real bugs into the source of the [Node example](../node-api/server.mjs), one at a time, runs the scenarios against each, and compares the outcome with what `--mutate` had said about it on the unchanged app. Raw data: [`results/`](results/).
 
 ## Run it
 

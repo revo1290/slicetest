@@ -1,6 +1,6 @@
 # Large schemas and large suites: what a reset and a run cost
 
-How slicetest's per-scenario cost grows with the number of tables and scenarios, measured on one machine with generated projects, with the raw numbers kept. **This page gives no verdict about real projects.** The schemas and the app are synthetic; they show how the costs scale, not what your suite will take. Raw data: [`results/`](results/).
+How slicetest's per-scenario cost grows with the number of tables and scenarios, measured on one machine with generated projects, with the raw numbers kept. The schemas and the app are synthetic; they show how the costs scale, not what your suite will take. Raw data: [`results/`](results/).
 
 ## The reset between scenarios: `reset.mjs`
 

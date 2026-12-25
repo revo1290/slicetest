@@ -58,17 +58,17 @@ Order of what happens around a scenario:
 6. Run the scenario.
 7. Check that the app and services are alive, wait for `idle`, then check unmatched stub calls, OpenAPI mismatches and the other after-scenario failures.
 
-A process that crashed in the previous scenario goes through steps 2 and 4 like any other restart, so it now boots against the reset database; before, it was restarted ahead of the reset.
+A process that crashed in the previous scenario goes through steps 2 and 4 like any other restart, so it boots against the reset database.
 
 If the app can run only one instance (a fixed port, a lock file), `restart` works but anything outside the process still has to be cleared by you.
 
 ### Waiting for background work inside a scenario
 
-For a job the scenario itself needs to see finished, wait for the effect: `expect.poll(() => db.count("jobs", { status: "done" })).toBe(1)`, `vi.waitFor(...)`, `service("worker").waitForLog(/.../)`, or `within:` in YAML. `idle` is the safety net for work a scenario didn't wait for.
+For a job the scenario itself needs to see finished, wait for the effect: `expect.poll(() => db.count("jobs", { status: "done" })).toBe(1)`, `vi.waitFor(...)`, `service("worker").waitForLog(/.../)`, or `within:` in YAML. `idle` covers the work a scenario didn't wait for.
 
 ## Scenario order
 
-With the reset in place, scenarios in a file give the same result in file order and in a shuffled order: `test/fixtures/isolation/order.scenario.ts` runs four scenarios that each leave rows, a cookie, a stub route and a cached count behind, in file order and with three seeded shuffles (`--sequence.shuffle.tests --sequence.seed=N`). With the default process reuse and an app that caches, the same file fails from the second scenario on, which is the intended signal: that suite depends on order. To check your own suite, run `npx slicetest --shuffle` (Vitest: `--sequence.shuffle`) a few times; each run prints its seed (`Running tests with seed "…"`), and `--shuffle --seed <n>` repeats that order.
+With the reset in place, scenarios in a file give the same result in file order and in a shuffled order: `test/fixtures/isolation/order.scenario.ts` runs four scenarios that each leave rows, a cookie, a stub route and a cached count behind, in file order and with three seeded shuffles (`--sequence.shuffle.tests --sequence.seed=N`). With the default process reuse and an app that caches, the same file fails from the second scenario on, which shows that the suite depends on order. To check your own suite, run `npx slicetest --shuffle` (Vitest: `--sequence.shuffle`) a few times; each run prints its seed (`Running tests with seed "…"`), and `--shuffle --seed <n>` repeats that order.
 
 ## Running in parallel
 

@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-End-to-end tests through a browser are the closest check to what users do, and the most expensive to keep running: each needs a backend, a database with known rows, the third-party services the app calls, and a way to start every test from the same state. slicetest already provides those for its HTTP scenarios. `slicetest/browser` adds a [Playwright](https://playwright.dev/docs/api/class-page) `page` to the same scenario, so a browser test gets the same per-worker database, reset, stubs and failure output.
+`slicetest/browser` adds a [Playwright](https://playwright.dev/docs/api/class-page) `page` to a scenario. A browser test gets the same per-worker database, reset, stubs and failure output as an HTTP scenario, so you don't set up a backend, test data and third-party services separately for it.
 
 ```ts
 import { expect } from "vitest";

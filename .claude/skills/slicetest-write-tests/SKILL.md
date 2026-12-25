@@ -107,4 +107,4 @@ npx vitest run                   # TypeScript scenarios via the Vitest plugin
 
 Once a new scenario passes, run it with `--mutate` (`SLICETEST_MUTATE=1` with Vitest). It lists the bugs in the app that would still pass, with a check for each. Add those the requirement cares about, with the requirement's value rather than the suggested one, and leave out fields nobody depends on.
 
-When a scenario fails, read the `--- slicetest ---` block: it lists the requests, unmatched stub calls (with the closest route), stub routes never called, database changes and the app's output during that scenario. `await diagram()` gives the same story as a Mermaid sequence diagram. Fix the cause in the app or the scenario; don't loosen assertions to make it pass.
+When a scenario fails, read the `--- slicetest ---` block: it lists the requests, unmatched stub calls (with the closest route), stub routes never called, database changes and the app's output during that scenario. `await diagram()` shows the scenario as a Mermaid sequence diagram. Fix the cause in the app or the scenario; don't loosen assertions to make it pass.

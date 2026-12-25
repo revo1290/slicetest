@@ -2,10 +2,10 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-An agent that changes a backend can check the change the way it would check a web page in a browser: run it and look at what happened. The loop is [`npx slicetest session`](cli.md#try-a-change-against-the-running-app-npx-slicetest-session):
+A coding agent that changes a backend can run the change and read what happened. The loop is [`npx slicetest session`](cli.md#try-a-change-against-the-running-app-npx-slicetest-session):
 
 1. `session start` once; the app, database and stubs keep running (no Docker needed where PostgreSQL is installed).
-2. `session request POST /polls --json '…'` and read the whole report: the response, the rows written, the stub calls, the SQL, the app's output. A stray row in another table, a service called twice or `×20` on one query shape shows there before any test is written.
+2. `session request POST /polls --json '…'` and read the whole report: the response, the rows written, the stub calls, the SQL, the app's output. A stray row in another table, a service called twice or `×20` on one query shape is visible there before any test is written.
 3. Fix the code and send the request again: the session restarts the app on its own when the source changes.
 4. `session save <name>`, review the expectations against the requirement, and run `npx slicetest <name>`.
 5. `npx slicetest <name> --mutate` lists the bugs the new scenario wouldn't notice, each with the check to add. Take the expected values from the requirement, not from the suggestion.
@@ -14,7 +14,7 @@ The checks come from outside the app, so an agent can't pass them by mocking the
 
 [`examples/agent-loop`](../examples/agent-loop/README.md) runs that loop on a mistaken change (a stray vote and a second Slack call) and measures one check by a session request against one by a run, for the Node, Python and Spring apps, with Docker and without.
 
-**Skill.** [`.claude/skills/slicetest-write-tests`](../.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) the session loop and how to write scenarios. Copy it into your project's `.claude/skills/`. A CLI and a skill cost an agent fewer tokens than an MCP server's tool definitions, so this is the main way in.
+**Skill.** [`.claude/skills/slicetest-write-tests`](../.claude/skills/slicetest-write-tests/SKILL.md) teaches Claude Code (or any agent that reads skills) the session loop and how to write scenarios. Copy it into your project's `.claude/skills/`. A CLI and a skill cost an agent fewer tokens than an MCP server's tool definitions, so they are the recommended way to use slicetest from an agent.
 
 **MCP.** `npx slicetest mcp` serves the same commands as MCP tools over stdio: `session_start`, `session_request`, `session_stub`, `session_make`, `session_db`, `session_reset`, `session_save`, `session_status` and `session_stop`. They run the same code as the CLI and return the same text (`format: "json"` for structured data, the same JSON as `--format json`). It needs the MCP SDK, an optional peer dependency:
 

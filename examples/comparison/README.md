@@ -1,6 +1,6 @@
 # slicetest against JUnit + Testcontainers + WireMock
 
-The same checks on the same app, written both ways, with the numbers and the failure output kept. **This page gives no verdict.** It is one machine, one small app and two test suites written by the same author (the maintainer's tooling, not a Spring specialist's), so it shows what can be measured and what the raw data looks like, not which approach is better. Raw data: [`results/`](results/).
+The same checks on the same app, written both ways, with the numbers and the failure output kept. It is one machine, one small app and two test suites written by the same author (the maintainer's tooling, not a Spring specialist's), so it doesn't show which approach is better. Raw data: [`results/`](results/).
 
 ## What is compared
 
