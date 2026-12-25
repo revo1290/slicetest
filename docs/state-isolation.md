@@ -53,7 +53,7 @@ Order of what happens around a scenario:
 1. If the previous scenario failed or timed out before its `idle` check, ask each such process once whether it is idle; those that aren't are restarted in step 2.
 2. Stop the processes that are to restart, last started first: services that name `{{app.url}}`, the app, then the other services in reverse order.
 3. Reset the database and seed, stubs, recordings, mail, the auth issuer, the query log, intercepted-host bookkeeping, containers with `reset`, and the `http` and `grpc` clients.
-4. Start the stopped processes: services in order, on their old ports, then the app, then the services that name `{{app.url}}`. While such a service exists the app keeps its port too, so the URL that service was given stays valid.
+4. Start the stopped processes: services in order, on their old ports, then the app, then the services that name `{{app.url}}`. While such a service exists the app keeps its port too, so the URL that service was given stays valid. If something else has taken one of those ports meanwhile, slicetest starts the process on it again for a few seconds before failing.
 5. Call each `reset` endpoint.
 6. Run the scenario.
 7. Check that the app and services are alive, wait for `idle`, then check unmatched stub calls, OpenAPI mismatches and the other after-scenario failures.
