@@ -268,3 +268,40 @@ test("a very long name is judged in linear time", () => {
   for (const name of [`a${"1".repeat(200_000)}a`, `a${"_a".repeat(100_000)}`, `a${"aB".repeat(100_000)}`]) r.text(`${name}=x`);
   expect(performance.now() - started).toBeLessThan(2_000);
 });
+
+// Reading on for a value with spaces must not take later pairs out of sight.
+test("a pair later on the line is still hidden, whatever stands before its name", () => {
+  const r = Redactor.from(undefined);
+  expect(r.text("command: java -Dspring.datasource.password=hunter2 -jar app.jar")).toBe(`command: java -Dspring.datasource.password=${REDACTED} -jar app.jar`);
+  for (const before of ["mode=dev ", "mode: dev ", "password: a ", "DB_PASSWORD=a ", "run password=a "]) {
+    for (const prefix of ["#", "@", "%", "$", "/", "x/", "a+", ".", "|", "-D."]) {
+      for (const sep of ["=", ": ", " => ", " = "]) {
+        const line = `${before}${prefix}token${sep}S3CRET`;
+        expect(r.text(line), line).not.toContain("S3CRET");
+      }
+      for (const line of [`${before}${prefix}token="two S3CRET"`, `${before}${prefix}token: 'S3CRET'`]) expect(r.text(line), line).not.toContain("S3CRET");
+    }
+  }
+});
+
+test("many spaced values on one long line are redacted in linear time", () => {
+  const r = Redactor.from(undefined);
+  const chunks = [`mode=x ${"/a=1 ".repeat(50_000)}`, `password: a ${"/password: a ".repeat(30_000)}`, `password: a ${"#password => a ".repeat(30_000)}`];
+  const started = performance.now();
+  for (const c of chunks) r.text(c);
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+// A query value runs to the next space, so hiding a longer name's took what came after it, name and all.
+test("hiding more in a query or a URL never uncovers what follows it", () => {
+  const r = Redactor.from(undefined);
+  for (const line of [
+    "GET /a?db_password=1\\npassword: hunter2",
+    "GET /a?json.token==(\\nsecond:(token => hunter2",
+    "Cookie: expected Bearer |args: hunter2?x_token=a,, got b",
+    "GET /a?x_token=1?a[Cookie: hunter2",
+    "redis://:a@h1,password=p@hunter2",
+  ]) {
+    expect(r.text(line), line).not.toContain("hunter2");
+  }
+});
