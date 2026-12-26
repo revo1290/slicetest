@@ -1,8 +1,15 @@
 import pg from "pg";
-import { holderLine, LockWaitError, type Admin, type Driver, type Engine, type Row, type Table, type TableShape } from "./driver.js";
+import { holderLine, LockWaitError, type Admin, type Driver, type Engine, type Row, type Scope, type Table, type TableShape } from "./driver.js";
 import { loadContainers, startWithLogs } from "../../environment/container-runtime.js";
 
 const INT8 = 20;
+
+/** Starts the comment on a worker database that says what its sequences held after the migrations. */
+const SEQUENCES = "slicetest sequences: ";
+
+/** Whether any sequence is nobody's column: `RESTART IDENTITY` reaches all the others. */
+const UNOWNED = `SELECT 1 FROM pg_sequence q WHERE NOT EXISTS (
+  SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = q.seqrelid AND d.deptype IN ('a', 'i', 'e')) LIMIT 1`;
 
 /** int8 columns (bigserial ids, count(*)) come back as numbers when they fit, instead of strings. */
 const types = {
@@ -101,16 +108,60 @@ export class PostgresDriver implements Driver {
     }));
   }
 
+  // Not kept in memory: a worker's database serves several test files, and only the first finds it as migrated.
+  async rememberSequences() {
+    await this.client.query(`DO $slicetest$
+      DECLARE s record; value bigint; called boolean; saved jsonb := '[]';
+      BEGIN
+        IF (SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()) IS NOT NULL THEN RETURN; END IF;
+        FOR s IN SELECT n.nspname, c.relname, c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE c.relkind = 'S' AND c.relpersistence <> 't' LOOP
+          IF has_sequence_privilege(s.oid, 'SELECT') THEN
+            EXECUTE format('SELECT last_value, is_called FROM %I.%I', s.nspname, s.relname) INTO value, called;
+            saved := saved || jsonb_build_object('schema', s.nspname, 'name', s.relname, 'value', value, 'called', called);
+          END IF;
+        END LOOP;
+        EXECUTE format('COMMENT ON DATABASE %I IS %L', current_database(), '${SEQUENCES}' || saved::text);
+      END $slicetest$`);
+  }
+
+  /**
+   * Sets back the sequences no column owns, which `RESTART IDENTITY` leaves: to what the migrations left, or
+   * to their start when made since. Not one a table outside `emptied` takes a default from: its rows stay.
+   */
+  #rewind(emptied: Table[], { schemas, keep }: Scope) {
+    const list = (values: string[]) => `ARRAY[${values.map((v) => this.client.escapeLiteral(v)).join(", ")}]::text[]`;
+    const comment = "(SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database())";
+    return `SELECT setval(s.oid, COALESCE(saved.value, q.seqstart), COALESCE(saved.called, false))
+      FROM pg_sequence q
+      JOIN pg_class s ON s.oid = q.seqrelid
+      JOIN pg_namespace n ON n.oid = s.relnamespace
+      LEFT JOIN jsonb_to_recordset(CASE WHEN starts_with(${comment}, '${SEQUENCES}') THEN substr(${comment}, ${SEQUENCES.length + 1})::jsonb ELSE '[]' END)
+        AS saved(schema text, name text, value bigint, called boolean) ON saved.schema = n.nspname AND saved.name = s.relname
+     WHERE starts_with(${comment}, '${SEQUENCES}')
+       AND n.nspname = ANY(${list(schemas)})
+       AND NOT (s.relname = ANY(${list(keep)}) OR n.nspname || '.' || s.relname = ANY(${list(keep)}))
+       AND CASE WHEN s.relkind <> 'S' THEN false ELSE has_sequence_privilege(s.oid, 'UPDATE') END
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = s.oid AND d.deptype IN ('a', 'i', 'e'))
+       AND NOT EXISTS (
+         SELECT 1 FROM pg_depend d
+           JOIN pg_attrdef a ON a.oid = d.objid
+           JOIN pg_class t ON t.oid = COALESCE(pg_partition_root(a.adrelid), a.adrelid)
+           JOIN pg_namespace tn ON tn.oid = t.relnamespace
+          WHERE d.classid = 'pg_attrdef'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = s.oid
+            AND NOT ('"' || replace(tn.nspname, '"', '""') || '"."' || replace(t.relname, '"', '""') || '"' = ANY(${list(emptied.map((t) => t.quoted))})))`;
+  }
+
   /**
    * Only tables that hold rows, own a sequence that was used, or are being written by another session
    * (TRUNCATE then waits for that commit, as it would for every table). Emptying an empty table still
    * costs a new file each time: about 0.4 ms a table, most of a reset once there are hundreds.
    */
-  async truncate(tables: Table[], waitMs: number) {
+  async truncate(tables: Table[], waitMs: number, scope?: Scope) {
     if (tables.length === 0) return;
     try {
       // SET LOCAL lasts the implicit transaction of the string it is sent in: no round trip of its own, nothing to restore.
-      await this.#empty(tables, `SET LOCAL lock_timeout = ${Math.ceil(waitMs)}`);
+      await this.#empty(tables, `SET LOCAL lock_timeout = ${Math.ceil(waitMs)}`, scope);
     } catch (e) {
       if ((e as { code?: string }).code !== "55P03") throw e;
       throw new LockWaitError(await this.#holders().catch(() => []), e);
@@ -148,10 +199,11 @@ export class PostgresDriver implements Driver {
     return rows.map((r) => holderLine(`${r.tables}: ${r.state ?? "active"}${r.seconds === null ? "" : ` for ${r.seconds}s`}`, r.query));
   }
 
-  async #empty(tables: Table[], limit: string) {
+  async #empty(tables: Table[], limit: string, scope?: Scope) {
     // One statement per table, not one UNION ALL: Postgres 19 took 350 ms to plan that for 500 tables.
-    const [, touched, ...filled] = await this.queryAll([
+    const [, unowned, touched, ...filled] = await this.queryAll([
       limit,
+      UNOWNED,
       // Quoted as listTables quotes, not quote_ident(), which leaves plain names bare.
       `SELECT '"' || replace(n.nspname, '"', '""') || '"."' || replace(t.relname, '"', '""') || '"' AS quoted
          FROM pg_class s
@@ -171,6 +223,8 @@ export class PostgresDriver implements Driver {
           AND l.mode IN ('RowExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')`,
       ...tables.map((t) => `SELECT 1 FROM ${t.quoted} LIMIT 1`),
     ]);
+    // Asked first: planning the rewind alone costs about 2 ms of every reset, in schemas with nothing to rewind.
+    if (scope && unowned!.length > 0) await this.client.query(`${limit}; ${this.#rewind(tables, scope)}`);
     const quoted = new Set(touched!.map((r) => String(r.quoted)));
     const dirty = tables.filter((t, i) => filled[i]!.length > 0 || quoted.has(t.quoted));
     if (dirty.length > 0) await this.client.query(`${limit}; TRUNCATE ${dirty.map((t) => t.quoted).join(", ")} RESTART IDENTITY CASCADE`);

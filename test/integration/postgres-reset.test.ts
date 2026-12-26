@@ -143,22 +143,76 @@ test("a transaction left open fails the reset by what holds the lock, instead of
   }
 }, 20_000);
 
+/** A database of its own, migrated by `ddl`, to connect to as the test files of one worker do: one after the other. */
+async function withMigrated(ddl: string, fn: (connect: (keep?: string[]) => Promise<Db>) => Promise<void>) {
+  const own = `${name}_own`;
+  await driver.exec(`DROP DATABASE IF EXISTS ${own}`);
+  await driver.exec(`CREATE DATABASE ${own}`);
+  const u = new URL(url);
+  u.pathname = `/${own}`;
+  const migrate = await postgres.driver(u.toString());
+  await migrate.exec(ddl);
+  await migrate.close();
+  const open: Db[] = [];
+  try {
+    await fn(async (keep = []) => {
+      const connected = await Db.connect(await postgres.driver(u.toString()), u.toString(), { schemas: ["public"], keep });
+      open.push(connected);
+      return connected;
+    });
+  } finally {
+    for (const d of open) await d.close();
+    await driver.exec(`DROP DATABASE ${own} WITH (FORCE)`);
+  }
+}
+
+test("a sequence no column owns is set back to what the migrations left it at, also for a later connection", async () => {
+  const ddl = `CREATE SEQUENCE order_no; CREATE SEQUENCE invoice_no; SELECT setval('invoice_no', 1000);
+    CREATE TABLE orders (no INT NOT NULL DEFAULT nextval('order_no'), invoice INT NOT NULL DEFAULT nextval('invoice_no'))`;
+  await withMigrated(ddl, async (connect) => {
+    const take = async (d: Db) => (await d.query("INSERT INTO orders DEFAULT VALUES RETURNING no, invoice"))[0];
+    const first = await connect();
+    for (let scenario = 0; scenario < 3; scenario++) {
+      await first.reset();
+      expect(await take(first)).toEqual({ no: 1, invoice: 1001 });
+    }
+    // The next test file's: the values are no longer what the migrations left.
+    const second = await connect();
+    await second.reset();
+    expect(await take(second)).toEqual({ no: 1, invoice: 1001 });
+  });
+});
+
+test("a sequence a kept table takes its default from, and one db.keep names, are not set back", async () => {
+  const ddl = `CREATE SEQUENCE ref_no; CREATE TABLE refs (id INT PRIMARY KEY DEFAULT nextval('ref_no'));
+    CREATE SEQUENCE audit_no; CREATE SCHEMA other; CREATE SEQUENCE other.n`;
+  await withMigrated(ddl, async (connect) => {
+    const d = await connect(["refs", "audit_no"]);
+    const take = async () => (await d.query("INSERT INTO refs DEFAULT VALUES RETURNING id, nextval('audit_no')::int AS audit, nextval('other.n')::int AS other"))[0];
+    await d.reset();
+    expect(await take()).toEqual({ id: 1, audit: 1, other: 1 });
+    await d.reset();
+    // Rewound, the kept table's next insert would take an id it holds; `other` isn't in db.schemas.
+    expect(await take()).toEqual({ id: 2, audit: 2, other: 2 });
+  });
+});
+
 // Pins what docs/state-isolation.md says of them.
-test("a materialized view and a sequence no column owns are left as they are, and db.seed can set both back", async () => {
-  await driver.exec(`CREATE MATERIALIZED VIEW names AS SELECT name FROM users; CREATE SEQUENCE ticket;`);
+test("a materialized view is left as it is, and db.seed can set it back; a sequence made during the run starts over", async () => {
+  await driver.exec(`CREATE MATERIALIZED VIEW names AS SELECT name FROM users; CREATE SEQUENCE ticket START 5;`);
   const names = async () => (await db.query("SELECT name FROM names")).map((r) => r.name);
   const ticket = async () => (await db.query<{ n: number }>("SELECT nextval('ticket') AS n"))[0]!.n;
   await db.query("INSERT INTO users (name) VALUES ('ada'); REFRESH MATERIALIZED VIEW names");
-  expect(await ticket()).toBe(1);
+  expect([await ticket(), await ticket()]).toEqual([5, 6]);
   await db.reset();
-  expect([await names(), await ticket()]).toEqual([["ada"], 2]);
+  expect([await names(), await ticket()]).toEqual([["ada"], 5]);
 
   const dir = await mkdtemp(path.join(os.tmpdir(), "slicetest-reset-seed-"));
-  await writeFile(path.join(dir, "seed.sql"), "REFRESH MATERIALIZED VIEW names; ALTER SEQUENCE ticket RESTART;");
+  await writeFile(path.join(dir, "seed.sql"), "REFRESH MATERIALIZED VIEW names; ALTER SEQUENCE ticket RESTART WITH 100;");
   const seeded = await Db.connect(await postgres.driver(url), url, { schemas: ["public", "billing"], keep: [], seedFiles: [path.join(dir, "seed.sql")] });
   try {
     await seeded.reset();
-    expect([await names(), await ticket()]).toEqual([[], 1]);
+    expect([await names(), await ticket()]).toEqual([[], 100]);
   } finally {
     await seeded.close();
     await driver.exec("DROP MATERIALIZED VIEW names; DROP SEQUENCE ticket");
