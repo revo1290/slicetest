@@ -31,6 +31,10 @@ try {
     const opened = spawnSync(process.execPath, [cli, "show-report", outputDir], { cwd, encoding: "utf8", timeout: 30_000 });
     if (opened.status !== 0 || !opened.stdout.includes(path.join(cwd, outputDir, "index.html"))) throw new Error(`show-report could not open a Windows path with spaces: ${opened.stderr}`);
   }
+  const ci = spawnSync(process.execPath, [cli, "--config", external, "--code-quality", "ci/quality.json", "--reporter", "junit", "--output-file", "ci/junit.xml"], { cwd, encoding: "utf8", timeout: 120_000 });
+  const [issue] = JSON.parse(await readFile(path.join(cwd, "ci/quality.json"), "utf8"));
+  if (ci.status !== 1 || !issue?.location.path.endsWith(".scenario.yaml") || !(issue.location.lines.begin > 1)) throw new Error(`--code-quality doesn't point at the failed step: ${JSON.stringify(issue)}\n${ci.stderr}`);
+  if (!/<testcase [^>]*file="[^"]+\.scenario\.yaml"/.test(await readFile(path.join(cwd, "ci/junit.xml"), "utf8"))) throw new Error("--reporter junit doesn't name the scenario's file");
   const missing = spawnSync(process.execPath, [cli, "show-report", "missing"], { cwd, encoding: "utf8" });
   if (missing.status !== 1 || !missing.stderr.includes("no report at")) throw new Error("show-report did not explain the missing file");
   console.log("--report: the page is written next to where the command ran, and lists the example's scenarios");

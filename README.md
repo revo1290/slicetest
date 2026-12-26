@@ -133,6 +133,7 @@ A Django project whose settings name their own database gets a `slicetest_settin
 - **`slicetest session`.** `npx slicetest session` keeps the app, database and stubs running; each `session request` reports the response, the rows written, the stub calls, the SQL and the app's output for that request alone, and `session save` turns the requests into a scenario.
 - **`slicetest record`.** `npx slicetest record` puts a proxy in front of the app: click through a flow, press Enter, and get a replayable YAML scenario with the stubs' answers, the responses, captured ids and the database changes. Send requests to the printed proxy URL.
 - **GitHub Actions.** On GitHub Actions, failing YAML steps are annotated in the pull request on the line that failed, and the job summary shows the OpenAPI coverage table and a sequence diagram of each failed scenario.
+- **GitLab CI and Azure Pipelines.** `--code-quality` writes a report that puts failures on their lines in a GitLab merge request, and on Azure Pipelines they are logged with file and line. [Setup](docs/cli.md#on-gitlab-ci).
 - **Sequence diagrams.** `--diagrams docs/flows` writes a Mermaid sequence diagram of every scenario (app, stubs, mail, database), regenerated from what happened on each run.
 - **HTML report.** `--report out/report` writes one HTML file: every scenario with its calls to the app and the stubs in time order, the bodies, the rows it changed and, for a failure, the message and the output slicetest printed. [Details](docs/api.md#html-report-of-a-run---trace-and---report).
 - **Concurrent requests.** `http.concurrently(10, ...)` and `toHaveStatuses({ 201: 1, 409: 9 })` turn "what if two people click at once" into a test against the real database.
@@ -210,7 +211,7 @@ Scenarios can also be written as data, for teams that don't write JavaScript. Fi
 | [Browser scenarios](docs/browser.md) | `slicetest/browser`: a Playwright `page` on the same database and stubs, a frontend among `services`, what a failure prints |
 | [Stubs, contracts and protocols](docs/stubs-and-contracts.md) | OpenAPI contracts, `autoReply`, SSE, GraphQL, chaos, gRPC, `hosts`, recording and HAR import |
 | [YAML scenarios](docs/yaml-scenarios.md) | Scenarios as data, `define` and `use` |
-| [Command line](docs/cli.md) | `npx slicetest`, `--watch`, `--failed`, `--mutate`, `gen`, `record`, `session`, GitHub Actions, `doctor` |
+| [Command line](docs/cli.md) | `npx slicetest`, `--watch`, `--failed`, `--mutate`, `gen`, `record`, `session`, GitHub Actions, GitLab CI, Azure Pipelines, `doctor` |
 | [Databases and platforms](docs/databases.md) | Without Docker, MySQL and MariaDB, SQL Server, SQLite, Windows |
 | [Frameworks and hosted services](docs/frameworks.md) | Neon and Vercel Postgres, Clerk, Spring Boot, Next.js |
 | [Using a coding agent](docs/coding-agents.md) | The `session` loop, the skill, the MCP server |

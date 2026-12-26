@@ -70,6 +70,8 @@ Options:
                        one Markdown page per scenario file
       --report <dir>   Write an HTML report to <dir>/index.html: every scenario's calls to the
                        app and the stubs in time order, with bodies and database changes
+      --code-quality <file> Write the failures as a GitLab Code Quality report, which
+                       shows them in the merge request
       --trace <mode>   on, off, or retain-on-failure (default off). Uses slicetest-report/
                        unless --report sets a different directory
   -v, --version        Show the version

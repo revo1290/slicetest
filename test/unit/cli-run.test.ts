@@ -9,7 +9,8 @@ test("run flags become Vitest options, with the output file taken from where the
   expect(runOptions({}, cwd)).toEqual({});
   expect(runOptions({ update: true, reporter: ["junit", "default"], "output-file": "out/junit.xml", shard: "2/3" }, cwd)).toEqual({
     update: true,
-    reporters: ["junit", "default"],
+    // GitLab shows a failed test's file only from this attribute, which Vitest leaves out by default.
+    reporters: [["junit", { addFileAttribute: true }], "default"],
     outputFile: path.join(cwd, "out/junit.xml"),
     shard: "2/3",
   });
