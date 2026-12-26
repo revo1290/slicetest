@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { holderLine, LockWaitError, type Admin, type Driver, type Engine, type Row, type Table, type TableShape } from "./driver.js";
 import { loadContainers, startWithLogs } from "../../environment/container-runtime.js";
@@ -17,29 +18,98 @@ const types = {
   },
 };
 
+async function open(url: string) {
+  const client = new pg.Client({ connectionString: url, types });
+  // Without a listener, a dropped connection would crash the worker; the next query reports it instead.
+  client.on("error", () => {});
+  try {
+    await client.connect();
+  } catch (e) {
+    await client.end().catch(() => {});
+    throw e;
+  }
+  return client;
+}
+
+/** What the roles made for `database`'s read-only statements start with. */
+const readerRoles = (database: string) => `${database.slice(0, 40)}_ro_`;
+
 export class PostgresDriver implements Driver {
-  private constructor(private readonly client: pg.Client) {}
+  private constructor(
+    private readonly client: pg.Client,
+    private readonly url: string,
+  ) {}
 
   static async connect(url: string) {
-    const client = new pg.Client({ connectionString: url, types });
-    // Without a listener, a dropped connection would crash the worker; the next query reports it instead.
-    client.on("error", () => {});
-    await client.connect();
-    return new PostgresDriver(client);
+    return new PostgresDriver(await open(url), url);
   }
 
   async query<T extends Row = Row>(sql: string, params: unknown[] = []): Promise<T[]> {
     return (await this.client.query<T>(sql, params)).rows;
   }
 
+  /** For read-only statements: a connection of their own, so that only their locks are released after them. */
+  #reader?: Promise<{ client: pg.Client; restricted: boolean }>;
+  #roles: string[] = [];
+  #note?: string;
+
   async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
-    await this.client.query("BEGIN TRANSACTION READ ONLY");
+    const reader = await (this.#reader ??= this.#openReader());
+    // Passed on: a `search_path` of this user or session doesn't apply to the reader's.
+    const [{ path } = { path: "" }] = await this.query<{ path: string }>("SELECT string_agg(quote_ident(s), ', ') AS path FROM unnest(current_schemas(false)) AS s");
+    await reader.client.query("BEGIN TRANSACTION READ ONLY");
     try {
+      await reader.client.query("SELECT set_config('search_path', $1, true)", [path ?? ""]);
       // The extended protocol takes one statement; the simple one would run "SELECT 1; COMMIT; DELETE …".
-      return (await this.client.query<T>({ text: sql, queryMode: "extended" } as pg.QueryConfig)).rows;
+      return (await reader.client.query<T>({ text: sql, queryMode: "extended" } as pg.QueryConfig)).rows;
+    } catch (e) {
+      if (reader.restricted && (e as { code?: string }).code === "42501") (e as Error).message += "\n  read-only statements run as a role that may only read";
+      throw e;
     } finally {
-      await this.client.query("ROLLBACK");
+      // Advisory locks outlast the rollback, and the app would find them taken.
+      await reader.client.query("ROLLBACK; SELECT pg_advisory_unlock_all()").catch(() => {});
     }
+  }
+
+  readOnlyNote() {
+    return this.#note;
+  }
+
+  // Not `SET ROLE` on this user: one SELECT can set the role back and carry on with all it may do.
+  async #openReader() {
+    let client: pg.Client | undefined;
+    let restricted = true;
+    try {
+      const login = await this.#createReaderRole();
+      const u = new URL(this.url);
+      // As parameters, which win over the authority: a socket URL has no host to put a user before.
+      u.searchParams.set("user", login.role);
+      u.searchParams.set("password", login.password);
+      client = await open(u.toString());
+    } catch (e) {
+      restricted = false;
+      this.#note = `slicetest: this ran as the database's own user, not as a role that may only read, so it could do what that user may besides writing (end connections, read server files): ${(e as Error).message}`;
+      client = await open(this.url);
+    }
+    // A connection that dropped is replaced on the next statement.
+    client.once("end", () => (this.#reader = undefined));
+    return { client, restricted };
+  }
+
+  async #createReaderRole() {
+    const [me] = await this.query<{ bypasses: boolean; secured: boolean; database: string }>(
+      `SELECT rolsuper OR rolbypassrls AS bypasses, current_database() AS database,
+              EXISTS (SELECT 1 FROM pg_class WHERE relrowsecurity) AS secured
+         FROM pg_roles WHERE rolname = current_user`,
+    );
+    if (!me!.bypasses && me!.secured) throw new Error("tables have row level security, and another role would see fewer rows");
+    const role = `${readerRoles(me!.database)}${randomBytes(4).toString("hex")}`;
+    const password = randomBytes(24).toString("hex");
+    // A run that is killed leaves the role behind: its password stops working after a day.
+    const until = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await this.client.query(`CREATE ROLE ${quote(role)} LOGIN PASSWORD '${password}' VALID UNTIL '${until}'${me!.bypasses ? " BYPASSRLS" : ""} IN ROLE pg_read_all_data`);
+    this.#roles.push(role);
+    return { role, password };
   }
 
   async queryAll(sqls: string[]): Promise<Row[][]> {
@@ -250,6 +320,9 @@ export class PostgresDriver implements Driver {
   }
 
   async close() {
+    const reader = await this.#reader?.catch(() => undefined);
+    await reader?.client.end().catch(() => {});
+    for (const role of this.#roles) await this.client.query(`DROP ROLE IF EXISTS ${quote(role)}`).catch(() => {});
     await this.client.end();
   }
 }
@@ -287,6 +360,9 @@ class PostgresAdmin implements Admin {
 
   async drop(name: string) {
     await this.client.query(`DROP DATABASE IF EXISTS ${quote(name)} WITH (FORCE)`);
+    // Roles belong to the server, not the database: those of a run that was killed are still there.
+    const { rows } = await this.client.query<{ rolname: string }>("SELECT rolname FROM pg_roles WHERE starts_with(rolname, $1)", [readerRoles(name)]);
+    for (const { rolname } of rows) await this.client.query(`DROP ROLE IF EXISTS ${quote(rolname)}`).catch(() => {});
   }
 
   async withLock<T>(key: string, fn: () => Promise<T>) {

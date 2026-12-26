@@ -208,7 +208,8 @@
       "required": ["schemaVersion", "rows"],
       "properties": {
         "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/row" } }
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/row" } },
+        "note": { "type": "string", "description": "Why a read-only query could not be held to reading alone." }
       }
     },
     "reset": {

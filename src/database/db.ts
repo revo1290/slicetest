@@ -106,6 +106,13 @@ export interface RowEditor {
 
 const editors = new WeakMap<Db, RowEditor>();
 
+const notes = new WeakMap<Db, () => string | undefined>();
+
+/** What `readOnly()` couldn't keep a statement from, on this database. Not a method, like `countRows()`. */
+export function readOnlyNote(db: Db) {
+  return notes.get(db)?.();
+}
+
 /** Not a method, like `countRows()`: a scenario has `insert()` and SQL. */
 export function rowEditor(db: Db) {
   return editors.get(db);
@@ -144,6 +151,7 @@ export class Db {
       return counts;
     });
     editors.set(this, this.#editor());
+    notes.set(this, () => driver.readOnlyNote?.());
     this.#factory = new Factory(
       (table) => driver.describe(table),
       (table, row) => this.#insertRow(table, row),
@@ -205,7 +213,7 @@ export class Db {
 
   /**
    * One statement that only reads, in a transaction the engine keeps read-only: for SQL from a caller
-   * that may not write (`slicetest mcp`). On a superuser connection a query can still read server files.
+   * that may not write (`slicetest mcp`). On its own connection; on Postgres as a role that may only read.
    */
   async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
     // Not enough alone (WITH … DELETE passes), and needed beside the transaction (Postgres's COPY … TO PROGRAM reads).

@@ -87,6 +87,7 @@ session stub schemaVersion (required)
 session stub stub (required)
 session make rows (required)
 session make schemaVersion (required)
+session db note
 session db rows (required)
 session db schemaVersion (required)
 session reset reset (required)

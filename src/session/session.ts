@@ -4,6 +4,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { ResolvedOptions } from "../config/config.js";
+import { readOnlyNote } from "../database/db.js";
 import { buildAll } from "../environment/build.js";
 import { buildScenario, lookupJson, loosen, type Entry, type Exchange } from "../scenario-yaml/recorded-scenario.js";
 import type { GrpcStatus } from "../protocols/grpc.js";
@@ -201,7 +202,8 @@ export async function runSession(runtime: Runtime, opts: ResolvedOptions, setup:
     async db(p) {
       if (p.sql) {
         const found = p.readOnly ? await ctx.db.readOnly(String(p.sql)).catch((e: Error) => Promise.reject(new SessionError(e.message))) : await ctx.db.query(String(p.sql), p.params ?? []);
-        return { rows: found.map((r) => redactor.row(undefined, r)) };
+        const note = p.readOnly ? readOnlyNote(ctx.db) : undefined;
+        return { rows: found.map((r) => redactor.row(undefined, r)), ...(note ? { note: redactor.text(note) } : {}) };
       }
       if (!p.table) throw new SessionError("db needs a table or --sql: session db polls, session db --sql 'select count(*) from polls'");
       const rows = await ctx.db.rows(String(p.table), p.where ?? {}, { ...(p.limit !== undefined ? { limit: Number(p.limit) } : {}) });

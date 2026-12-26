@@ -19,7 +19,7 @@ slicetest is a development and CI test runner. Run it with trusted project code,
 
 | Limit | What remains |
 |---|---|
-| `session_db` runs one read-only statement (`--sql off` removes raw SQL, `--sql write` lifts the limit). | A superuser's `SELECT` can read server files through functions. Test databases only. |
+| `session_db` runs one read-only statement on a connection of its own, and releases the locks it took when it returns. On Postgres that connection logs in as a role made for it, which may only read, so it can't end other connections or read server files (`--sql off` removes raw SQL, `--sql write` lifts the limit). | Where no such role can be made (no `CREATEROLE`, a password login refused, row level security that would hide rows from another role) it runs as the database's user and the answer says so: that user's `SELECT` can end connections or read server files. A function declared `SECURITY DEFINER`, or one that opens a connection of its own (`dblink`), acts with other rights. On MySQL and SQL Server it is always the database's user. Test databases only. |
 | `session_save` writes only `*.scenario.yaml` inside the config's directory, resolving links. | It can overwrite another scenario file there with `force`. |
 | Arguments are validated against each tool's schema; answers are redacted and capped. | Redaction is by name and shape ([limits](guarantees.md#redaction)). |
 | Tools declare `readOnlyHint`, `destructiveHint` and `openWorldHint`; the instructions say that reported text is data, not instructions. | Both are hints: whether to ask the user, and whether to obey injected text, is up to the client and model. |

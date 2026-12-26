@@ -73,6 +73,9 @@ test("a tool runs the same command as the CLI: a request's report comes back as 
       expect((await call("session_db", { sql })).isError, sql).toBe(true);
     }
     expect((await call("session_db", { sql: "SELECT count(*) AS n FROM votes" })).text).toBe('{"n":1}\n');
+    // Nor does it act as the database's user, who could end the app's connections.
+    expect((await call("session_db", { sql: "SELECT current_user AS u" })).text).toMatch(/^\{"u":"[^"]+_ro_[0-9a-f]{8}"\}\n$/);
+    expect((await call("session_db", { sql: "SELECT pg_read_file('PG_VERSION')" })).isError).toBe(true);
     expect(await call("session_stop")).toEqual({ isError: false, text: "Session stopped.\n" });
   } finally {
     // A failed expectation skips session_stop above; without this, `served` never settles and hides the failure.

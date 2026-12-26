@@ -57,16 +57,20 @@ export function isMariaDb(version: string) {
 export class MysqlDriver implements Driver {
   #keys = new Map<string, string[]>();
 
+  /** For read-only statements: a connection of their own, so that only their locks are released after them. */
+  #reader?: Promise<Connection>;
+
   private constructor(
     private readonly conn: Connection,
     private readonly maria: boolean,
+    private readonly url: string,
   ) {}
 
   static async connect(url: string) {
     const conn = await connect(url);
     try {
       const [rows] = await conn.query("SELECT VERSION() AS v");
-      return new MysqlDriver(conn, isMariaDb(String(rowsOf(rows)[0]?.v ?? "")));
+      return new MysqlDriver(conn, isMariaDb(String(rowsOf(rows)[0]?.v ?? "")), url);
     } catch (e) {
       await conn.end().catch(() => {});
       throw e;
@@ -81,13 +85,16 @@ export class MysqlDriver implements Driver {
   async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
     // The transaction stops neither: an executable comment can hide DDL, which commits it, and OUTFILE writes a file.
     if (/\/\*M?!|\b(outfile|dumpfile)\b/i.test(sql)) throw new Error("slicetest: executable comments (/*! … */), OUTFILE and DUMPFILE aren't run read-only");
-    await this.conn.query("START TRANSACTION READ ONLY");
+    const reader = await (this.#reader ??= connect(this.url).then((c) => c.once("end", () => (this.#reader = undefined))));
+    await reader.query("START TRANSACTION READ ONLY");
     try {
       // A prepared statement is one statement; `query` runs several (multipleStatements).
-      const [rows] = await this.conn.execute(sql);
+      const [rows] = await reader.execute(sql);
       return rowsOf(rows) as T[];
     } finally {
-      await this.conn.query("ROLLBACK");
+      await reader.query("ROLLBACK");
+      // GET_LOCK outlasts the rollback, and the app would find the lock taken. MariaDB has this since 10.5.
+      await reader.query("SELECT RELEASE_ALL_LOCKS()").catch(() => {});
     }
   }
 
@@ -315,6 +322,7 @@ export class MysqlDriver implements Driver {
   }
 
   async close() {
+    await (await this.#reader?.catch(() => undefined))?.end().catch(() => {});
     await this.conn.end();
   }
 }
