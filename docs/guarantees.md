@@ -62,8 +62,8 @@ To notice changes in the real service, re-record on a schedule (delete the entri
 
 | Hides | Can't hide |
 |---|---|
-| Values under credential names, and the names, headers and columns the config lists, in JSON, forms, query strings, headers and rows. | A secret under a name that doesn't say so and isn't listed (`data`, `value`), or in a path segment (`/reset/abc123`). |
-| `name=value`, `name: value` and quoted forms in logs, messages and SQL; JWTs, `Bearer` / `Basic` credentials and URL passwords anywhere; whatever `redact.patterns` match. | Other free text: `your code is 123456`, positional SQL values (`VALUES ('a', 'hunter2')`). Use `redact.patterns`. |
+| Values under credential names, also at the end of a longer name (`DB_PASSWORD`, `githubToken`, `aws_secret_access_key`), and the names, headers and columns the config lists, in JSON, forms, query strings, headers and rows. | A secret under a name that doesn't say so and isn't listed (`data`, `value`), or in a path segment (`/reset/abc123`). |
+| `name=value`, `name: value` and quoted forms in logs, messages and SQL; JWTs, `Bearer` / `Basic` credentials and URL passwords anywhere; whatever `redact.patterns` match. An unquoted value with spaces is hidden whole after `name: `, and on a line that starts with `name=`, up to a `,`, `;`, `&`, quote, bracket or the next `name=` or `name:`. | Other free text: `your code is 123456`, positional SQL values (`VALUES ('a', 'hunter2')`). In the middle of a line, what follows the first space of `name=two words`; quote such values. Use `redact.patterns`. |
 | `redact.columns` in changes, rows and `db` results. In a query's result or an assertion, which don't say their table, a listed column name is hidden under any. | A listed column selected under another name (`SELECT ssn AS n`). |
 | The same values re-encoded as a JSON string inside JSON. | Transformed values (base64, hashes, reversed, split across lines). |
 | Assertion messages, stacks and diffs of a scenario. | The source lines a test runner quotes (a literal written in the test file), and what your own test code or the app writes elsewhere (`console.log` in a test, files). |

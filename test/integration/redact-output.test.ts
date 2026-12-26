@@ -49,6 +49,9 @@ test("what failed is still readable: the key, the row, the column and the log li
   expect(output).toMatch(/"password_hash":"\[redacted\]"/);
   expect(output).toMatch(/"ssn":"\[redacted\]"/);
   expect(output).toContain("login ann@example.test password=[redacted] token=[redacted]");
+  expect(output).toContain("DB_PASSWORD=[redacted]");
+  expect(output).toContain('config {"github_token":"[redacted]","privateToken":"[redacted]"}');
+  expect(output).toContain("connect postgres://app:[redacted]@db.invalid/app");
   expect(output).toContain("[redacted: actual]");
   expect(output).toContain("[redacted: expected]");
 });

@@ -4,7 +4,7 @@ import tls from "node:tls";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 import { send, Upstream } from "../network/network.js";
-import { bodySecret as namedSecret, oneBoundary, REDACTED, Redactor, redactMultipart, SECRET } from "../reporting/redact.js";
+import { bodySecret as namedSecret, oneBoundary, REDACTED, Redactor, redactMultipart, secretName } from "../reporting/redact.js";
 import { sentBytes } from "./http-wire.js";
 import type { GrpcAnswer, RecordedCall, StubResponse } from "./stub.js";
 import { GrpcClient } from "../protocols/grpc-client.js";
@@ -196,7 +196,7 @@ const FORM_BODY = /^[^\s=&]+=[^\s&]*(&[^\s=&]+=[^\s&]*)*$/;
  * they are compared. The built-in names apply even with `redact: false`: files already hold them redacted.
  */
 export function redactRequest(r: Recording["request"], redactor = Redactor.from(undefined)): Recording["request"] {
-  const param = (k: string) => SECRET.test(k) || namedSecret(k) || redactor.param(k);
+  const param = (k: string) => secretName(k) || namedSecret(k) || redactor.param(k);
   const field = (k: string) => namedSecret(k) || redactor.key(k);
   const json = (v: unknown): unknown => {
     if (typeof v === "string") return redactor.string(v);
