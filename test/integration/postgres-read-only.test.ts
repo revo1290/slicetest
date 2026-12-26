@@ -111,6 +111,13 @@ test("it still reads what the database's user reads: every schema, rows under ro
   }
 });
 
+test("a statement started while another runs is in a read-only transaction too", async () => {
+  const slow = db.readOnly("SELECT pg_sleep(0.3)");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(await db.readOnly("SELECT current_setting('transaction_read_only') AS ro")).toEqual([{ ro: "on" }]);
+  await slow;
+});
+
 test("the role made for it goes with the connection", async () => {
   const own = await connect(at(name));
   const before = await readers();

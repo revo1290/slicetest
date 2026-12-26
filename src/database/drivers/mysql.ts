@@ -59,6 +59,7 @@ export class MysqlDriver implements Driver {
 
   /** For read-only statements: a connection of their own, so that only their locks are released after them. */
   #reader?: Promise<Connection>;
+  #reading: Promise<unknown> = Promise.resolve();
 
   private constructor(
     private readonly conn: Connection,
@@ -82,10 +83,23 @@ export class MysqlDriver implements Driver {
     return rowsOf(rows) as T[];
   }
 
-  async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
+  readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
+    // One at a time: a second statement could run after the first's ROLLBACK, and write.
+    const turn = this.#reading.then(() => this.#read<T>(sql));
+    this.#reading = turn.catch(() => {});
+    return turn;
+  }
+
+  async #read<T extends Row>(sql: string): Promise<T[]> {
     // The transaction stops neither: an executable comment can hide DDL, which commits it, and OUTFILE writes a file.
     if (/\/\*M?!|\b(outfile|dumpfile)\b/i.test(sql)) throw new Error("slicetest: executable comments (/*! … */), OUTFILE and DUMPFILE aren't run read-only");
-    const reader = await (this.#reader ??= connect(this.url).then((c) => c.once("end", () => (this.#reader = undefined))));
+    const reader = await (this.#reader ??= connect(this.url).then(
+      (c) => c.once("end", () => (this.#reader = undefined)),
+      (e) => {
+        this.#reader = undefined;
+        throw e;
+      },
+    ));
     await reader.query("START TRANSACTION READ ONLY");
     try {
       // A prepared statement is one statement; `query` runs several (multipleStatements).

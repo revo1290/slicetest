@@ -52,9 +52,20 @@ export class PostgresDriver implements Driver {
   #reader?: Promise<{ client: pg.Client; restricted: boolean }>;
   #roles: string[] = [];
   #note?: string;
+  #reading: Promise<unknown> = Promise.resolve();
 
-  async readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
-    const reader = await (this.#reader ??= this.#openReader());
+  readOnly<T extends Row = Row>(sql: string): Promise<T[]> {
+    // One at a time: a second statement could run after the first's ROLLBACK, outside any transaction.
+    const turn = this.#reading.then(() => this.#read<T>(sql));
+    this.#reading = turn.catch(() => {});
+    return turn;
+  }
+
+  async #read<T extends Row>(sql: string): Promise<T[]> {
+    const reader = await (this.#reader ??= this.#openReader().catch((e) => {
+      this.#reader = undefined;
+      throw e;
+    }));
     // Passed on: a `search_path` of this user or session doesn't apply to the reader's.
     const [{ path } = { path: "" }] = await this.query<{ path: string }>("SELECT string_agg(quote_ident(s), ', ') AS path FROM unnest(current_schemas(false)) AS s");
     await reader.client.query("BEGIN TRANSACTION READ ONLY");

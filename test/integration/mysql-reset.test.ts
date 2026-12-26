@@ -70,6 +70,19 @@ describe.skipIf(noServer)("MySQL reset", () => {
     }
   });
 
+  test("a statement started while another runs read-only can't write either", async () => {
+    await driver.exec("CREATE FUNCTION ro_write() RETURNS INT BEGIN INSERT INTO settings VALUES ('ro', 'x'); RETURN 1; END");
+    try {
+      const slow = db.readOnly("SELECT SLEEP(0.3)");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await expect(db.readOnly("SELECT ro_write()")).rejects.toThrow(/READ ONLY/i);
+      await slow;
+      expect(await db.count("settings")).toBe(0);
+    } finally {
+      await driver.exec("DROP FUNCTION ro_write");
+    }
+  });
+
   test("an empty table whose ids were used starts at 1 again", async () => {
     await db.query("INSERT INTO users (name) VALUES ('a'), ('b')");
     await db.query("DELETE FROM users");
