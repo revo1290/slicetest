@@ -89,7 +89,7 @@ export function matchConditions(match: MatchOptions, call: RecordedCall) {
     const g = call.graphql;
     if (!g) return false;
     const { operation, variables } = match.graphql;
-    if (operation !== undefined && !(operation instanceof RegExp ? g.operation !== undefined && operation.test(g.operation) : g.operation === operation)) return false;
+    if (operation !== undefined && !testOperation(operation, g.operation)) return false;
     if (variables !== undefined && !subset(variables, g.variables)) return false;
   }
   return true;
@@ -123,7 +123,7 @@ export function conditionMismatch(match: MatchOptions, call: RecordedCall): stri
     const g = call.graphql;
     if (!g) return "graphql: the call isn't a GraphQL request";
     const { operation, variables } = match.graphql;
-    if (operation !== undefined && !(operation instanceof RegExp ? g.operation !== undefined && operation.test(g.operation) : g.operation === operation)) {
+    if (operation !== undefined && !testOperation(operation, g.operation)) {
       return `graphql operation: expected ${show(operation)}, got ${g.operation ?? "an anonymous operation"}`;
     }
     if (variables !== undefined) {
@@ -189,18 +189,35 @@ function testQuery(m: Matcher | Matcher[], query: URLSearchParams, key: string) 
   return values.length === m.length && m.every((x, i) => test(x, values[i]));
 }
 
+function testOperation(expected: string | RegExp, name: string | undefined) {
+  return expected instanceof RegExp ? name !== undefined && testRegExp(expected, name) : name === expected;
+}
+
+/** With `g` or `y`, `test()` resumes after its last match: the same call matched only every other time. */
+function testRegExp(re: RegExp, value: string) {
+  re.lastIndex = 0;
+  return re.test(value);
+}
+
+/** `expect.stringMatching()` keeps one RegExp for every call, so that one is rewound too. */
+function testMatcher(m: { asymmetricMatch(value: unknown): boolean }, value: unknown) {
+  const { sample } = m as { sample?: unknown };
+  if (sample instanceof RegExp) sample.lastIndex = 0;
+  return m.asymmetricMatch(value);
+}
+
 export function test(m: Matcher, value: string | undefined): boolean {
-  if (isAsymmetric(m)) return m.asymmetricMatch(value);
+  if (isAsymmetric(m)) return testMatcher(m, value);
   if (typeof m === "function") return m(value);
   if (value === undefined) return false;
   if (typeof m === "number" || typeof m === "boolean") return String(m) === value;
-  return m instanceof RegExp ? m.test(value) : m === value;
+  return m instanceof RegExp ? testRegExp(m, value) : m === value;
 }
 
 /** `expected` is contained in `actual`: objects compare key by key, arrays element-wise. */
 export function subset(expected: unknown, actual: unknown): boolean {
-  if (isAsymmetric(expected)) return expected.asymmetricMatch(actual);
-  if (expected instanceof RegExp) return typeof actual === "string" && expected.test(actual);
+  if (isAsymmetric(expected)) return testMatcher(expected, actual);
+  if (expected instanceof RegExp) return typeof actual === "string" && testRegExp(expected, actual);
   if (Array.isArray(expected)) {
     return Array.isArray(actual) && actual.length === expected.length && expected.every((e, i) => subset(e, actual[i]));
   }

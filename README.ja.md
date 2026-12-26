@@ -191,7 +191,7 @@ TypeError: Cannot read properties of undefined (reading 'email')
 
 ### 出力中の秘密情報: `redact`
 
-失敗時の出力、GitHub Actions の注釈、`trace()`、シーケンス図、`session` と MCP のレポート、記録ファイルでは、認証情報を `[redacted]` にします（比較には実際の値を使います）。既定では `password`、`token`、`api_key` などの名前の値、`authorization` や `cookie` などのヘッダー、JWT、`Bearer` / `Basic`、URL 内のパスワードが対象です。追加は設定で指定します。
+失敗時の出力、GitHub Actions の注釈、`trace()`、シーケンス図、`session` と MCP のレポート、記録ファイルでは、認証情報を `[redacted]` にします（比較には実際の値を使います）。既定では `password`、`token`、`api_key` などの名前（`DB_PASSWORD`、`github_token` のように末尾がそれらの名前も）の値、`authorization` や `cookie` などのヘッダー、JWT、`Bearer` / `Basic`、URL 内のパスワードが対象です。追加は設定で指定します。
 
 ```yaml
 redact:

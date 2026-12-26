@@ -63,6 +63,7 @@ test("a proxy URL's credentials become Basic authorization and stay out of messa
   expect(parseProxy("https://proxy.corp", "network.proxy")).toMatchObject({ secure: true, port: 443, auth: undefined });
   expect(() => parseProxy("socks5://proxy.corp:1080", "ALL_PROXY")).toThrow(/ALL_PROXY is socks5:\/\/….*not SOCKS/);
   expect(() => parseProxy("http://user:secret@[bad", "HTTPS_PROXY")).toThrow(/HTTPS_PROXY must be a proxy URL.*user:\*\*\*@/);
+  expect(() => parseProxy("http://user:p@ss@[bad", "HTTPS_PROXY")).toThrow(/user:\*\*\*@\[bad/);
 });
 
 test("a tunnel through the proxy carries the client's bytes; refusals and missing credentials say what to do", async () => {

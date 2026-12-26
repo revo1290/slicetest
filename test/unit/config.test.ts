@@ -105,6 +105,7 @@ test.each([
   [{ ...valid, network: { proxy: "socks5://proxy:1080" } }, 'network.proxy must be an http(s) URL such as http://proxy.example.com:8080 (credentials as http://user:password@host:port), or false to connect directly; got "socks5://proxy:1080"'],
   [{ ...valid, network: { proxy: "proxy.corp:8080" } }, 'network.proxy must be an http(s) URL'],
   [{ ...valid, network: { proxy: "ftp://jane:secret@proxy" } }, 'got "ftp://jane:***@proxy"'],
+  [{ ...valid, network: { proxy: "ftp://jane:p@ss@proxy" } }, 'got "ftp://jane:***@proxy"'],
   [{ ...valid, network: { proxy: true } }, "network.proxy must be an http(s) URL"],
   [{ ...valid, network: { noProxy: "internal.corp" } }, 'network.noProxy must be a list of hosts, domains or CIDR ranges, e.g. [internal.example.com, .corp.example.com, 10.0.0.0/8], got "internal.corp"'],
   [{ ...valid, network: { ca: "certs/corp.pem" } }, 'network.ca must be a list of CA certificate files (PEM or DER), e.g. [certs/corp-root.pem], got "certs/corp.pem"'],
