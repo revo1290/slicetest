@@ -18,6 +18,10 @@ async function route(req, res) {
   if (req.method === "POST" && pathname === "/login") {
     const { email, password } = JSON.parse(text);
     console.log(`login ${email} password=${password} token=${TOKEN}`);
+    console.log(`DB_PASSWORD=pw-S3CRET-env`);
+    console.log(`password: two S3CRET-words`);
+    console.log(`config {"github_token":"tok-S3CRET-github","privateToken":"tok-S3CRET-private"}`);
+    console.log(`connect postgres://app:p@S3CRET-url@db.invalid/app`);
     const { lastInsertRowid } = db.prepare("INSERT INTO users (email, password_hash, api_token, ssn) VALUES (?, ?, ?, ?)").run(email, `hash-${password}`, TOKEN, "S3CRET-ssn");
     await fetch(`${process.env.SLACK_URL}/hook?api_key=S3CRET-query`, {
       method: "POST",

@@ -26,11 +26,30 @@ export const REDACTED = "[redacted]";
 export const SECRET =
   /^(api[-_]?key|apikey|key|(access|refresh|id|auth|session|csrf|api)[-_]?token|token|client[-_]?secret|app[-_]?secret|secret|((old|new|current)[-_]?)?password([-_]?(confirmation|hash|digest))?|passwd|appid|private[-_]?key|signature|sig|x-amz-(signature|credential|security-token))$/i;
 
+// Not `key`, `id` or `signature` at the end of any name: `primary_key`, `app_id` and `email_signature` are data.
+const ENDING = /(?:^|_)(?:[a-z0-9]*(?:password|passwd|apikey|secretkey|privatekey|accesstoken|authtoken)|token|secret|(?:api|secret|private|access|signing|encryption|master)_key)(?:_(?:confirmation|confirm|hash|digest|base|value|prod|production|staging|dev|test))?$/;
+// Cursors and a model's vocabulary, which failure output has to show: `next_page_token`, `eos_token`.
+const NOT_A_CREDENTIAL = /(?:^|_)(?:page|next|prev|previous|continuation|sync|pagination|cursor|idempotency|cancellation|eos|bos|pad|stop)_token$/;
+
+/** `SECRET`, or a longer name that ends in a credential's words: `DB_PASSWORD`, `githubToken`, `aws_secret_access_key`. */
+export function secretName(name: string) {
+  if (SECRET.test(name)) return true;
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[-.]/g, "_")
+    // Not `/_?\d+$/`: started at every digit of a long run that doesn't end the name, it is quadratic.
+    .replace(/(?<!\d)\d+$/, "")
+    .replace(/_$/, "");
+  return ENDING.test(words) && !NOT_A_CREDENTIAL.test(words);
+}
+
 /** `user[password]` names its field by what is in the brackets too. */
 const parts = (name: string) => [name, ...name.split(/[[\]]+/).filter(Boolean)];
 
 /** In bodies and rows, a bare `key` is usually data (a KV store's key, a record's key) that tells things apart. */
-export const bodySecret = (name: string) => parts(name).some((k) => SECRET.test(k) && k.toLowerCase() !== "key");
+export const bodySecret = (name: string) => parts(name).some((k) => secretName(k) && k.toLowerCase() !== "key");
 
 const HEADERS = ["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token"];
 
@@ -39,13 +58,28 @@ const SHAPES: [RegExp, string][] = [
   [/\beyJ[\w-]{4,}\.eyJ[\w-]{4,}\.[\w-]*/g, REDACTED],
   [/\b(Bearer|Basic) (?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}/g, `$1 ${REDACTED}`],
   // The password in a URL, e.g. a database URL an app logs when it can't connect.
-  [/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s:/@"']*):[^\s/@"']+@/gi, `$1:${REDACTED}@`],
+  // Not up to the first `@`: a password may hold one, and the rest of it was printed.
+  [/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s:/@"']*):[^\s/"']+@/gi, `$1:${REDACTED}@`],
 ];
 
 const FORM_BODY = /^[^\s=&]+=[^\s&]*(&[^\s=&]+=[^\s&]*)*$/;
 const QUERY_PAIR = /([?&])([\w.%[\]-]+)=([^&#\s"'`]*)/g;
+/** A character of an unquoted value. */
+const BARE = "[^\\s\"'`,&;(){}[\\]<>\\\\]";
+/** A whole unquoted word, not the name of a call. */
+const WORD = String.raw`${BARE}+(?!${BARE})(?!\()`;
+/** The words after it, up to one that begins the next `name:` or `name=`. */
+const MORE = String.raw`(?:[ \t]+(?![:=])(?![A-Za-z_][\w.-]*[ \t]*[:=])${WORD})*`;
+const QUOTED = "(\\\\?[\"'`])((?:(?!\\4)(?:\\\\.|[^\\\\\\n]))*)(\\4|(?=\\n|$))";
 /** `name: value`, `"name":"value"`, `name = 'value'`, also inside a JSON string (`\"name\":\"value\"`). */
-const PAIR = /(\\?["'])?(?<![\w-])([A-Za-z_][\w-]*)\1([ \t]*(?:=>|===?|[:=])[ \t]*)(?:(\\?["'`])((?:(?!\4)(?:\\.|[^\\\n]))*)(\4|(?=\n|$))|([^\s"'`,&;(){}[\]<>\\]+)(?![^\s"'`,&;(){}[\]<>\\])(?!\())/g;
+const PAIR = new RegExp(String.raw`(\\?["'])?(?<![\w-])([A-Za-z_][\w-]*)\1([ \t]*(?:=>|===?|[:=])[ \t]*)(?:${QUOTED}|(${WORD})(${MORE}))`, "g");
+
+/** Whether only indentation, `export` or a diff's mark stand before `at` on its line. */
+function startsLine(s: string, at: number) {
+  // A slice, not `lastIndexOf("\n")`: on one long line that is quadratic.
+  const before = s.slice(Math.max(0, at - 80), at);
+  return /(?:\n|\\n)(?:[-+] )?[ \t]*(?:export[ \t]+)?$/.test(at <= 80 ? `\n${before}` : before);
+}
 /** A line break, as it is or escaped inside a quoted string, with what a diff puts before a line. */
 const NL = String.raw`(?:\r?\n(?:[-+] )?[ \t]*|\\r\\n|\\n)`;
 const REST = String.raw`(?:(?!\\[rn])[^\r\n])*`;
@@ -120,7 +154,7 @@ export class Redactor {
 
   /** A query parameter: as `key()`, and by default a bare `key` too. */
   param(name: string) {
-    return this.key(name) || (this.defaults && SECRET.test(name));
+    return this.key(name) || (this.defaults && secretName(name));
   }
 
   header(name: string) {
@@ -159,11 +193,14 @@ export class Redactor {
       return `${at}${mid}${hide(want)}${sep}${hide(got)}`;
     });
     if (this.#headerLine) out = out.replace(this.#headerLine, (m, name: string, sep: string, v: string) => (v.startsWith(REDACTED) ? m : `${name}${sep}${REDACTED}`));
-    return out.replace(PAIR, (m: string, q: string | undefined, name: string, sep: string, open: string | undefined, quoted: string | undefined, close: string | undefined, bare: string | undefined) => {
+    return out.replace(PAIR, (m: string, q: string | undefined, name: string, sep: string, open: string | undefined, quoted: string | undefined, close: string | undefined, bare: string | undefined, more: string | undefined, at: number, all: string) => {
       if (!this.key(name)) return m;
       const head = `${q ?? ""}${name}${q ?? ""}${sep}`;
       if (open !== undefined) return quoted && !quoted.startsWith("[redacted") ? `${head}${open}${REDACTED}${close}` : m;
-      return NOT_A_VALUE.test(bare!) ? m : `${head}${REDACTED}`;
+      if (NOT_A_VALUE.test(bare!)) return m;
+      // Elsewhere `name=value` ends at a space, as in logfmt and connection strings.
+      const spaced = /^[ \t]*:[ \t]/.test(sep) || startsLine(all, at);
+      return `${head}${REDACTED}${spaced ? "" : more}`;
     });
   }
 

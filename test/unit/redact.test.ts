@@ -188,3 +188,83 @@ test("a field named with brackets is a secret by any of its parts", () => {
     body: `user%5Bpassword%5D=${REDACTED}`,
   });
 });
+
+test("a credential name with a prefix or a suffix is one too, in every form it comes in", () => {
+  const r = Redactor.from(undefined);
+  const names = [
+    "DB_PASSWORD", "db_password", "PGPASSWORD", "dbPasswd", "new_password2", "user_password_hash",
+    "github_token", "privateToken", "X-Shopify-Access-Token", "SLACK_BOT_TOKEN", "openai_api_key", "OPENAI_APIKEY",
+    "stripe_secret_key", "aws_secret_access_key", "AWSSecretAccessKey", "SECRET_KEY_BASE", "rsa_private_key", "jwt_signing_key",
+    "STRIPE_WEBHOOK_SECRET", "clientSecretValue", "DB_PASSWORD_PROD",
+  ];
+  for (const name of names) {
+    expect(r.value({ [name]: "hunter2" }), name).toEqual({ [name]: REDACTED });
+    expect(r.body(JSON.stringify({ [name]: "hunter2" })), name).toBe(`{"${name}":"${REDACTED}"}`);
+    expect(r.text(`${name}=hunter2`), name).toBe(`${name}=${REDACTED}`);
+    expect(r.url(`/cb?${name}=hunter2`), name).toBe(`/cb?${name}=${REDACTED}`);
+  }
+  expect(r.headers({ "x-goog-api-key": "hunter2", "x-gitlab-token": "hunter2" })).toEqual({ "x-goog-api-key": REDACTED, "x-gitlab-token": REDACTED });
+});
+
+test("an ordinary name that only resembles a credential's is left alone", () => {
+  const r = Redactor.from(undefined);
+  const names = [
+    "data", "value", "name", "key", "primary_key", "sort_key", "cache_key", "idempotency_key", "public_key", "key_id", "monkey",
+    "token_type", "token_count", "max_tokens", "prompt_tokens", "tokenizer", "next_page_token", "nextPageToken", "page_token",
+    "continuation_token", "sync_token", "password_changed_at", "password_policy", "secretary", "secret_name", "passwordless",
+    "email_signature", "access_key_id",
+  ];
+  for (const name of names) {
+    expect(r.value({ [name]: "hunter2" }), name).toEqual({ [name]: "hunter2" });
+    expect(r.text(`${name}=hunter2`), name).toBe(`${name}=hunter2`);
+    expect(r.url(`/cb?${name}=hunter2`), name).toBe(name === "key" ? `/cb?key=${REDACTED}` : `/cb?${name}=hunter2`);
+  }
+});
+
+test("a value with spaces after `name:`, or on a `name=` line of its own, is hidden whole", () => {
+  const r = Redactor.from(undefined);
+  expect(r.text("password: hunter two")).toBe(`password: ${REDACTED}`);
+  expect(r.text("db_password: correct horse battery\nnext line")).toBe(`db_password: ${REDACTED}\nnext line`);
+  expect(r.text("DB_PASSWORD=hunter two")).toBe(`DB_PASSWORD=${REDACTED}`);
+  expect(r.text("boot\n  export GITHUB_TOKEN=hunter two\ndone")).toBe(`boot\n  export GITHUB_TOKEN=${REDACTED}\ndone`);
+  expect(r.text("password = hunter two")).toBe(`password = ${REDACTED}`);
+  // What follows the value is kept: another pair, a delimiter, a call.
+  expect(r.text("password: hunter two user: ann id=7")).toBe(`password: ${REDACTED} user: ann id=7`);
+  expect(r.text("password: hunter two, user ann")).toBe(`password: ${REDACTED}, user ann`);
+  expect(r.text("password: hunter two (attempt 2)")).toBe(`password: ${REDACTED} (attempt 2)`);
+  expect(r.text("token = await getToken(x)")).toBe(`token = ${REDACTED} getToken(x)`);
+  expect(r.text("password: null value in column")).toBe("password: null value in column");
+  // In the middle of a line `name=value` ends at the space, as in logfmt and connection strings.
+  expect(r.text("retry password=hunter2 in 5s")).toBe(`retry password=${REDACTED} in 5s`);
+  expect(r.text("note: hello big world")).toBe("note: hello big world");
+});
+
+test("a URL password that holds an @ is hidden to its end", () => {
+  const r = Redactor.from(undefined);
+  expect(r.text("postgres://u:p@ss@host/db")).toBe(`postgres://u:${REDACTED}@host/db`);
+  expect(r.value({ url: "redis://:a@b@c@cache:6379" })).toEqual({ url: `redis://:${REDACTED}@cache:6379` });
+  expect(r.text('{"url":"amqp://u:p@ss@mq","email":"ann@example.test"}')).toBe(`{"url":"amqp://u:${REDACTED}@mq","email":"ann@example.test"}`);
+  expect(r.text("redis://:a@h1:6379,redis://:b@h2")).toBe(`redis://:${REDACTED}@h1:6379,redis://:${REDACTED}@h2`);
+});
+
+test("a recorded request hides the values of prefixed names, so another key replays it", () => {
+  const request = { method: "POST", path: "/s", query: { bot_token: "t1", page_token: "p2" }, json: { db_password: "t2", next_page_token: "p3" } };
+  expect(redactRequest(request)).toEqual({ method: "POST", path: "/s", query: { bot_token: REDACTED, page_token: "p2" }, json: { db_password: REDACTED, next_page_token: "p3" } });
+});
+
+// Both patterns look past a word, which must not turn into backtracking over a long one.
+test("long runs of words and @ signs are redacted in linear time", () => {
+  const r = Redactor.from(undefined);
+  const chunks = [`password: ${"a ".repeat(100_000)}`, `password: ${"a.".repeat(100_000)}(`, "password: a\n".repeat(20_000), `x://u:${"a@".repeat(100_000)}`, "x://u:@".repeat(20_000)];
+  const started = performance.now();
+  for (const c of chunks) r.text(c);
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+// A name is as long as whatever the app logged before its `=`.
+test("a very long name is judged in linear time", () => {
+  const r = Redactor.from(undefined);
+  const started = performance.now();
+  for (const name of [`a${"1".repeat(200_000)}a`, `a${"_a".repeat(100_000)}`, `a${"aB".repeat(100_000)}`]) r.text(`${name}=x`);
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
