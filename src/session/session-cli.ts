@@ -158,8 +158,9 @@ export async function runSessionAction(configPath: string, action: SessionAction
     }
     case "db": {
       const { command: _, ...payload } = action;
-      const result = await call<{ rows: unknown[] }>("db", payload);
-      return done(result, result.rows.length ? `${result.rows.map((r) => JSON.stringify(r)).join("\n")}\n` : "(no rows)\n");
+      const result = await call<{ rows: unknown[]; note?: string }>("db", payload);
+      const rows = result.rows.length ? `${result.rows.map((r) => JSON.stringify(r)).join("\n")}\n` : "(no rows)\n";
+      return done(result, result.note ? `${rows}${result.note}\n` : rows);
     }
     case "reset":
       return done(await call("reset"), "Reset: the database is back to the migrated schema (and seed), stubs and cookies are cleared.\n");

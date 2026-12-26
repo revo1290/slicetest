@@ -28,7 +28,7 @@ Clients configured with JSON take `{ "mcpServers": { "slicetest": { "command": "
 
 The server treats its caller as less trusted than the person at the terminal:
 
-- `session_db`'s `sql` runs **one read-only query** (`SELECT`, `WITH`, `EXPLAIN`, `SHOW`, …) in a transaction the database keeps read-only. `slicetest mcp --sql off` takes raw SQL away; `--sql write` lets it write.
+- `session_db`'s `sql` runs **one read-only query** (`SELECT`, `WITH`, `EXPLAIN`, `SHOW`, …) in a transaction the database keeps read-only, on Postgres as a role that may only read. `slicetest mcp --sql off` takes raw SQL away; `--sql write` lets it write.
 - `session_save` writes only a `*.scenario.yaml` inside the project (links followed). The CLI's `--out` writes anywhere.
 - Arguments are checked against each tool's schema, and a call with an unknown or mistyped one is refused.
 - Reports are [redacted](configuration.md#secrets-in-output-redact), a table is returned 100 rows at a time unless `limit` says otherwise, and an answer over 40,000 characters is cut in the middle.

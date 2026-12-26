@@ -53,7 +53,7 @@ await db.rows("votes", { poll_id: [1, 2], deleted_at: null }, { orderBy: "-id", 
 await db.count("votes", { choice: "a" });
 await db.sql`SELECT * FROM users WHERE id = ${user.id}`;          // values become bind parameters
 await db.query("UPDATE users SET name = $1", ["b"]);
-await db.readOnly("SELECT count(*) FROM votes");                   // one statement, in a transaction that can't write
+await db.readOnly("SELECT count(*) FROM votes");                   // one statement that can't write, on a connection of its own
 ```
 
 In `where`, `null` means `IS NULL` and an array means `IN (...)`.
