@@ -71,7 +71,7 @@ describe.skipIf(noServer)("MySQL reset", () => {
   });
 
   test("a statement started while another runs read-only can't write either", async () => {
-    await driver.exec("CREATE FUNCTION ro_write() RETURNS INT BEGIN INSERT INTO settings VALUES ('ro', 'x'); RETURN 1; END");
+    await driver.exec("CREATE FUNCTION ro_write() RETURNS INT DETERMINISTIC BEGIN INSERT INTO settings VALUES ('ro', 'x'); RETURN 1; END");
     try {
       const slow = db.readOnly("SELECT SLEEP(0.3)");
       await new Promise((resolve) => setTimeout(resolve, 100));
