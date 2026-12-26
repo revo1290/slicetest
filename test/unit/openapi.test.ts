@@ -324,3 +324,16 @@ test("a required deepObject query parameter is sent as name[key]; its absence is
   expect(form.checkRequest("GET", "/near", { body: "", query: new URLSearchParams("lat=1&lng=2") })).toEqual([]);
   expect(form.checkRequest("GET", "/near", { body: "", query: new URLSearchParams("q=x") })).toEqual(['GET /near: required query parameter "point" is missing']);
 });
+
+test("a request with a trailing slash is the documented operation, templated or not", async () => {
+  const s = await spec({
+    openapi: "3.1.0",
+    servers: [{ url: "https://api.example.com/v2" }],
+    paths: { "/users": { get: { responses: {} } }, "/users/{id}": { get: { responses: {} } } },
+  });
+
+  expect(s.find("GET", "/users/")?.template).toBe("/users");
+  expect(s.find("GET", "/users/42/")?.template).toBe("/users/{id}");
+  expect(s.find("GET", "/v2/users/42/")?.template).toBe("/users/{id}");
+  expect(s.find("GET", "/users/42//")).toBeUndefined();
+});

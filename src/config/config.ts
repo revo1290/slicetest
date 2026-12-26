@@ -656,7 +656,7 @@ function validate(opts: SlicetestOptions) {
     checkKeys(network, NETWORK_KEYS, "network.");
     const { proxy, noProxy, ca } = network;
     if (proxy !== undefined && proxy !== false && !(typeof proxy === "string" && /^https?:\/\/[^/]/.test(proxy))) {
-      fail(`network.proxy must be an http(s) URL such as http://proxy.example.com:8080 (credentials as http://user:password@host:port), or false to connect directly; got ${JSON.stringify(typeof proxy === "string" ? proxy.replace(/\/\/([^:/@]*):[^@/]*@/, "//$1:***@") : proxy)}`);
+      fail(`network.proxy must be an http(s) URL such as http://proxy.example.com:8080 (credentials as http://user:password@host:port), or false to connect directly; got ${JSON.stringify(typeof proxy === "string" ? proxy.replace(/\/\/([^:/@]*):[^/]*@/, "//$1:***@") : proxy)}`);
     }
     if (noProxy !== undefined && !(Array.isArray(noProxy) && noProxy.every((h) => typeof h === "string" && h.trim()))) fail(`network.noProxy must be a list of hosts, domains or CIDR ranges, e.g. [internal.example.com, .corp.example.com, 10.0.0.0/8], got ${JSON.stringify(noProxy)}`);
     if (ca !== undefined && !(Array.isArray(ca) && ca.every((f) => typeof f === "string" && f.trim()))) fail(`network.ca must be a list of CA certificate files (PEM or DER), e.g. [certs/corp-root.pem], got ${JSON.stringify(ca)}`);
