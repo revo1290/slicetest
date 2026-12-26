@@ -21,7 +21,7 @@ The [README](../README.md) says what slicetest is, when it fits and when it does
 | [TypeScript API](api.md) | `http`, forms, `db` (`make`, `changes`, `queries`), `stub`, matchers, services, containers, races, mail, auth, webhooks, asynchronous side effects, `trace()`, sequence diagrams, the HTML report, `scenario` options and tags |
 | [Stubs, contracts and protocols](stubs-and-contracts.md) | OpenAPI contracts for the app and for stubs, `autoReply`, SSE, GraphQL, chaos, gRPC, hard-coded hosts, recording a real service, HAR import |
 | [YAML scenarios](yaml-scenarios.md) | Scenarios as data: steps, matchers, captures, `each`, `define` and `use` |
-| [Command line](cli.md) | `npx slicetest` and its flags, `--watch`, `--failed`, `--mutate` (which bugs no scenario notices), `gen`, `record`, `session`, GitHub Actions, `doctor` |
+| [Command line](cli.md) | `npx slicetest` and its flags, `--watch`, `--failed`, `--mutate` (which bugs no scenario notices), `gen`, `record`, `session`, GitHub Actions, GitLab CI, Azure Pipelines, `doctor` |
 | [Using a coding agent](coding-agents.md) | The `session` loop, the Claude Code skill, the MCP server and what it lets its caller do |
 
 ## Environments and stacks

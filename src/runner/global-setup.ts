@@ -5,7 +5,7 @@ import type { TestProject } from "vitest/node";
 import type { ResolvedOptions } from "../config/config.js";
 import { startDatabase } from "../database/provision.js";
 import { buildAll } from "../environment/build.js";
-import { annotation, appendSummary, failureAnnotations, failureSummary, onGitHub, repoPath, yamlFailures } from "../reporting/ci.js";
+import { annotate, appendSummary, failureAnnotations, failureSummary, onAzure, onGitHub, repoPath, scenarioSummary, uploadAzureSummary, writeCodeQuality, yamlFailures } from "../reporting/ci.js";
 import { appSpecFile, coverageCacheFile, formatCoverage, formatUsage, OpenApiSpec } from "../protocols/openapi.js";
 import { ProtoSchema } from "../protocols/grpc.js";
 import { formatGrpcCoverage, formatGrpcUsage } from "../protocols/grpc-report.js";
@@ -19,6 +19,7 @@ import { clearRecords, writeReport, type ReportCoverage, type ScenarioRecord } f
 import { packageVersion } from "../cli/cli-run.js";
 import "./provided.js";
 import { markSetupFailed } from "./setup-state.js";
+import { runFailures } from "./run-failures.js";
 import { updateLastFailed } from "./last-failed.js";
 
 /** Runs once per vitest run: start the database server, migrate a template database, hand its location to the workers. */
@@ -92,6 +93,7 @@ export default async function setup(project: TestProject) {
       if (usageDir) await reportUsage(opts, usageDir);
       if (recordDir) await saveRecordings(opts, recordDir);
       if (ciDir) await reportToGitHub(ciDir);
+      await reportElsewhere(project, opts);
       if (reportDir) await renderReport(reportDir, project, opts, coverage);
       await recordResults(project, opts.root);
     }
@@ -108,7 +110,23 @@ function failSetup(project: TestProject, opts: ResolvedOptions, error: unknown) 
   Redactor.from(opts.redact).error(error);
   project.provide("slicetestDb", { adminUrl: "", template: "", prefix: "" });
   project.provide("slicetestSetupError", error instanceof Error ? error.message : String(error));
-  return async () => {};
+  return () => reportElsewhere(project, opts);
+}
+
+/** The run's failures for Azure Pipelines and in a Code Quality report. A report that can't be written never fails the run. */
+async function reportElsewhere(project: TestProject, opts: ResolvedOptions) {
+  try {
+    const redactor = Redactor.from(opts.redact);
+    // Of every project: each one writes this file as it ends, and the last would leave only its own failures.
+    if (process.env.SLICETEST_CODE_QUALITY) await writeCodeQuality(path.resolve(opts.root, process.env.SLICETEST_CODE_QUALITY), runFailures(project.vitest, redactor));
+    if (!onAzure()) return;
+    const failures = runFailures(project.vitest, redactor, project.name);
+    for (const f of failures) annotate("error", f.message, { file: repoPath(f.file), line: f.line, title: f.scenario });
+    await appendSummary(scenarioSummary(failures));
+    await uploadAzureSummary();
+  } catch (e) {
+    process.stderr.write(`slicetest: couldn't write the CI report: ${(e as Error).message}\n`);
+  }
 }
 
 /** The HTML report of the run. A page that can't be written is said so; it never fails the run. */
@@ -193,7 +211,7 @@ async function readCoverageHits(dir: string) {
 function failCoverage(kind: "OpenAPI" | "gRPC", message: string, file?: string) {
   // Throwing from teardown is reported as a crash by Vitest.
   console.error(`slicetest: ${message}\n`);
-  if (onGitHub() && file) console.log(annotation("error", message, { file: repoPath(file), title: `slicetest: ${kind} coverage` }));
+  if (file) annotate("error", message, { file: repoPath(file), title: `slicetest: ${kind} coverage` });
   process.exitCode = 1;
 }
 
@@ -292,8 +310,8 @@ async function reportUsage(opts: ResolvedOptions, dir: string) {
       const report = formatGrpcUsage(name, await ProtoSchema.load(p.proto, p.include, opts.root, `stubs.${name}.grpc.proto`), keys);
       console.log(`\n${report.text}\n`);
       await appendSummary(report.markdown);
-      if (onGitHub() && report.deprecated.length) {
-        console.log(annotation("warning", `The app calls methods ${p.proto.join(", ")} marks deprecated: ${report.deprecated.join(", ")}`, { file: repoPath(path.resolve(opts.root, p.proto[0]!)), title: `slicetest: deprecated ${name} API` }));
+      if (report.deprecated.length) {
+        annotate("warning", `The app calls methods ${p.proto.join(", ")} marks deprecated: ${report.deprecated.join(", ")}`, { file: repoPath(path.resolve(opts.root, p.proto[0]!)), title: `slicetest: deprecated ${name} API` });
       }
     }
     for (const [name, file] of Object.entries(opts.openapi.stubs)) {
@@ -302,8 +320,8 @@ async function reportUsage(opts: ResolvedOptions, dir: string) {
       const report = formatUsage(name, await OpenApiSpec.load(path.resolve(opts.root, file), file), keys);
       console.log(`\n${report.text}\n`);
       await appendSummary(report.markdown);
-      if (onGitHub() && report.deprecated.length) {
-        console.log(annotation("warning", `The app calls operations ${file} marks deprecated: ${report.deprecated.join(", ")}`, { file: repoPath(path.resolve(opts.root, file)), title: `slicetest: deprecated ${name} API` }));
+      if (report.deprecated.length) {
+        annotate("warning", `The app calls operations ${file} marks deprecated: ${report.deprecated.join(", ")}`, { file: repoPath(path.resolve(opts.root, file)), title: `slicetest: deprecated ${name} API` });
       }
     }
   } catch (e) {

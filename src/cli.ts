@@ -177,6 +177,7 @@ async function runScenarios(configPath: string, values: ReturnType<typeof parseC
     process.env.SLICETEST_REPORT = path.resolve(values.report ?? process.env.SLICETEST_REPORT ?? "slicetest-report");
   }
   if (trace === "off") delete process.env.SLICETEST_REPORT;
+  if (values["code-quality"]) process.env.SLICETEST_CODE_QUALITY = path.resolve(values["code-quality"]);
   if (values.tag?.length) process.env.SLICETEST_TAGS = values.tag.join(",");
   const { loadVitest } = await import("./cli/vitest-support.js");
   const vitestNode = await loadVitest();

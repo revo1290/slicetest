@@ -222,6 +222,7 @@ redact:
 - Postgres / MySQL / SQL Server / SQLite で、同じシナリオと同じヘルパーが使えます。SQL Server は `db: { engine: "mssql" }` と `npm i -D mssql @testcontainers/mssqlserver` で使えます。コンテナを起動するには、[Microsoft SQL Server の EULA](https://go.microsoft.com/fwlink/?linkid=857698) を読んだうえで `acceptEula: true` を書いてください（slicetest が代わりに同意することはありません。`db.url` を使う場合は不要）。SQL を書くときのプレースホルダは `@p1`、`@p2`… です。テンプレートの複製方法やリセットの違いは英語の [SQL Server](docs/databases.md#sql-server) を見てください。Redis や MinIO なども `containers` で起動し、シナリオごとにリセットできます。
 - `npx slicetest --report out/report`（Vitest では `SLICETEST_REPORT`）は、実行の終わりに `out/report/index.html` を 1 ファイルで書き出します。各シナリオのアプリとスタブへの呼び出しを時系列に並べ、本文、変更された行、失敗時のメッセージと出力まで見返せます。YAML の各手順からはソース行、DB 差分、SQL、メール、ログを確認できます。`--trace retain-on-failure` は失敗した実行だけを保持し、`slicetest show-report` で開けます。内容は `redact` を通り、外部リソースを読み込みません（[スクリーンショットと詳細](docs/api.md#html-report-of-a-run---trace-and---report)）。
 - GitHub Actions では失敗した YAML の手順を PR の該当行に注釈し、ジョブサマリーに失敗の一覧と OpenAPI カバレッジを出します。設定は不要です。
+- GitLab CI では `--code-quality` のレポートで、失敗を MR の該当行に表示できます。Azure Pipelines では、設定なしで失敗をファイルと行つきで記録します（[設定例](docs/cli.md#on-gitlab-ci)、英語）。
 
 `openapi.minCoverage` と `grpc.minCoverage` は全件実行に適用されます。対象の呼び出しがゼロなら 0% として扱い、丸め前の割合で判定します。正の閾値を指定した全件実行で仕様を取得できないなど、カバレッジを計算できない場合も失敗します。
 

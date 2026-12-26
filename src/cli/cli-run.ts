@@ -17,6 +17,9 @@ export interface RunFlags {
   timeout?: string;
 }
 
+/** GitLab takes a failed test's file from an attribute Vitest writes only when asked. */
+const reporter = (name: string): string | ["junit", { addFileAttribute: true }] => (name === "junit" ? ["junit", { addFileAttribute: true }] : name);
+
 /** Vitest options for the run flags of `npx slicetest`; paths are taken from where the command runs, like `--diagrams`. */
 export function runOptions(flags: RunFlags, cwd = process.cwd()) {
   if (flags.shard !== undefined) {
@@ -36,7 +39,7 @@ export function runOptions(flags: RunFlags, cwd = process.cwd()) {
     ...(flags.repeats !== undefined ? { repeats: Number(flags.repeats) } : {}),
     ...(flags.timeout !== undefined ? { testTimeout: Number(flags.timeout) } : {}),
     ...(flags.shuffle ? { sequence: { shuffle: true, ...(flags.seed ? { seed: Number(flags.seed) } : {}) } } : {}),
-    ...(flags.reporter?.length ? { reporters: flags.reporter } : {}),
+    ...(flags.reporter?.length ? { reporters: flags.reporter.map(reporter) } : {}),
     ...(flags["output-file"] ? { outputFile: path.resolve(cwd, flags["output-file"]) } : {}),
     ...(flags.shard ? { shard: flags.shard } : {}),
   };
@@ -56,6 +59,7 @@ export const OPTIONS = {
   port: { type: "string" },
   diagrams: { type: "string" },
   report: { type: "string" },
+  "code-quality": { type: "string" },
   trace: { type: "string" },
   stub: { type: "string" },
   upstream: { type: "string" },
