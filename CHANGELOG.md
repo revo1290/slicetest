@@ -17,6 +17,9 @@
 - **`slicetest --failed` forgets a scenario that was renamed or deleted** once its file has run again. It stayed on the list for good, and a list of only such names selected nothing.
 - **Fixes `slicetest record` failing when the browser gave up mid-request** (a reload or a cancelled upload): it ended with an unhandled `aborted` error.
 - **A stub handler that fails after its scenario ended no longer fails the next one.**
+- **Fixes `BACKUP DATABASE is terminating abnormally` on SQL Server with several workers.** The template is backed up once and each worker's database restored from that file. When the backup finished in the same second the template was created in, the next worker took it for an old one and wrote it again, which fails while another worker restores from it.
+- **SQL Server errors include their reason.** `Could not create constraint or index. See previous errors.` came without the previous errors, from migrations, `db` calls and the template's backup and restore; they now follow it.
+- **`app.idle` says what the app answered.** When its timeout cut the last request short, the message read `last answered: The operation was aborted due to timeout`, and the `503` before it was lost. Both are shown, and an app that never answered is no longer said to have.
 
 ## 0.15.0
 

@@ -1,11 +1,19 @@
 name: CI
 
+# Not every push: a branch with a pull request ran all jobs twice, and the second macOS job took the first one's runner.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push to a pull request ends its older run. On main each commit keeps its own.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   linux:
