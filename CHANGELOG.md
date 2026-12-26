@@ -18,6 +18,7 @@
 - **`slicetest --failed` forgets a scenario that was renamed or deleted** once its file has run again. It stayed on the list for good, and a list of only such names selected nothing.
 - **Fixes `slicetest record` failing when the browser gave up mid-request** (a reload or a cancelled upload): it ended with an unhandled `aborted` error.
 - **A stub handler that fails after its scenario ended no longer fails the next one.**
+- **Fixes a regexp condition with the `g` or `y` flag, which matched only every other time.** A RegExp with such a flag, `expect.stringMatching()` with one, or YAML `{ $regex, $options: g }` in a stub condition, a call assertion or an expected value resumed after its last match, so the same call matched, then didn't, then matched. A call count that passed (`toHaveReceivedTimes`, `once()`) can change, since calls that were skipped now match.
 
 ## 0.15.0
 
