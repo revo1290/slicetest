@@ -1,7 +1,9 @@
 import { expect } from "vitest";
 import { scenario } from "slicetest";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Under `idle` the write has to come by itself. Otherwise the next scenario triggers it: a timer landed before the
+// reset, or not within 5 s, when the Windows and macOS runners were busy.
+const delayMs = process.env.ISOLATION_MODE?.includes("idle") ? 300 : 600_000;
 
 // Order matters: each pair relies on the first scenario leaving state for the second.
 
@@ -16,11 +18,10 @@ scenario("cache: the next scenario starts from an empty database, and so does th
 });
 
 scenario("delayed write: a scenario schedules a write and ends before it happens", async ({ http }) => {
-  expect(await http.post("/items/later", { delayMs: 1500 })).toHaveStatus(202);
+  expect(await http.post("/items/later", { delayMs })).toHaveStatus(202);
 });
 
-// Polled, not one look after a fixed sleep: the write landed 2.4 s after it was scheduled on a Windows runner.
-scenario("delayed write: the next scenario doesn't receive the previous one's write", async ({ db }) => {
-  for (const start = Date.now(); Date.now() - start < 5000 && (await db.count("items")) === 0; ) await sleep(50);
+scenario("delayed write: the next scenario doesn't receive the previous one's write", async ({ http, db }) => {
+  expect(await http.post("/items/later/now")).toHaveStatus(204);
   expect(await db.count("items")).toBe(0);
-}, 15_000);
+});
