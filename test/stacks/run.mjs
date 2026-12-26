@@ -5,7 +5,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
+import { registryOutage } from "./outage.mjs";
 
 const here = import.meta.dirname;
 const root = path.join(here, "../..");
@@ -66,7 +68,15 @@ const pkg = tarball();
 const failures = [];
 for (const name of stacks) {
   console.log(`${name}:`);
-  const result = runStack(name, pkg);
+  let result = runStack(name, pkg);
+  // From a new directory: a framework's generator doesn't run twice in one.
+  for (const wait of [30, 90]) {
+    const outage = result.failed && registryOutage(result.output);
+    if (!outage) break;
+    console.log(`  … ${result.label}: ${outage}\n    trying again in ${wait} s`);
+    await sleep(wait * 1000);
+    result = runStack(name, pkg);
+  }
   if (result.failed) {
     console.log(`  ✗ ${result.label}\n${result.output.split("\n").slice(-60).join("\n")}`);
     failures.push(name);

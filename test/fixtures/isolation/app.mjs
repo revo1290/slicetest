@@ -7,7 +7,7 @@ const db = new DatabaseSync(process.env.DATABASE_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = OFF");
 
 let cachedCount;
-const pending = new Set();
+const pending = new Map();
 const heldOpen = [];
 
 const send = (res, status, body, headers = {}) => {
@@ -39,12 +39,20 @@ http
       if (route === "POST /items/later") {
         const { delayMs = 150, body = "late" } = await readJson(req);
         // Pending until the row is written, so app.idle doesn't report idle while the insert runs.
-        const timer = setTimeout(() => {
+        const write = () => {
           db.prepare("INSERT INTO items (owner, body) VALUES ('', ?)").run(body);
           pending.delete(timer);
-        }, delayMs);
-        pending.add(timer);
+        };
+        const timer = setTimeout(write, delayMs);
+        pending.set(timer, write);
         return send(res, 202, {});
+      }
+      if (route === "POST /items/later/now") {
+        for (const [timer, write] of pending) {
+          clearTimeout(timer);
+          write();
+        }
+        return send(res, 204);
       }
       if (route === "POST /items/held") {
         // A transaction that is opened and never ended, as a handler that returns early leaves one.
@@ -61,7 +69,7 @@ http
       }
       if (route === "POST /__test/reset") {
         cachedCount = undefined;
-        for (const timer of pending) clearTimeout(timer);
+        for (const timer of pending.keys()) clearTimeout(timer);
         pending.clear();
         return send(res, 204);
       }

@@ -253,9 +253,9 @@ Report vulnerabilities privately using the [security policy](SECURITY.md). See t
 
 ## Compatibility and releases
 
-A combination is supported to the extent covered by [CI](.github/workflows/ci.yml) on pushes and pull requests. We test selected combinations and the minimum Node.js versions in the table. Use a maintained [Node.js LTS](https://nodejs.org/en/about/previous-releases) line from the table and its latest patch. We review Node.js lines as their release and maintenance status changes, and add Vitest majors, operating systems and database versions after adding CI coverage.
+A combination is supported to the extent covered by [CI](.github/workflows/ci.yml) on pull requests and pushes to `main`. We test selected combinations and the minimum Node.js versions in the table. Use a maintained [Node.js LTS](https://nodejs.org/en/about/previous-releases) line from the table and its latest patch. We review Node.js lines as their release and maintenance status changes, and add Vitest majors, operating systems and database versions after adding CI coverage.
 
-| Component | Tested on pushes and pull requests |
+| Component | Tested on pull requests and pushes to `main` |
 |---|---|
 | Node.js and Vitest on Ubuntu | Node **22.22.0** with Vitest **4.1.12** and **5.0.3**, Node **24.7.0** with the lockfile's Vitest, and Node **26.0.0** with the latest Vitest **5.x**. Each job type-checks and builds slicetest using the lockfile, then runs the full Node/Python suite, built-package tests and CLI with its selected Vitest version. The npm ranges are Node `^22.22.0 \|\| ^24.7.0 \|\| ^26.0.0` and Vitest `^4.1.12 \|\| ^5.0.3`. |
 | macOS and Windows | Node **24.x** and the lockfile's Vitest. Both run type checking, the source tests (unit, integration and repository) and the built-package and CLI tests with `SLICETEST_DB_SERVER=local`. |
