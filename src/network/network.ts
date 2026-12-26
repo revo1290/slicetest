@@ -67,7 +67,7 @@ export function parseProxy(value: string, source: string): ProxyServer {
   };
 }
 
-const redactUrl = (s: string) => s.replace(/\/\/([^:/@]*):[^@/]*@/, "//$1:***@");
+const redactUrl = (s: string) => s.replace(/\/\/([^:/@]*):[^/]*@/, "//$1:***@");
 
 /** A NO_PROXY list: names (and their subdomains), `*`, IP addresses and CIDR ranges, each optionally with `:port`. */
 export class NoProxy {
