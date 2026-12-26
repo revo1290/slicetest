@@ -55,9 +55,9 @@ beforeAll(async () => {
     await Promise.all([
       ...modes.map(async (m) => (leak[m] = await run("isolation", { env: { ISOLATION_MODE: m, ISOLATION_FILES: "leak" } }))),
       ...(["idle", "restart", "reset+idle"] as const).map(async (m) => (afterFailure[m] = await run("isolation", { env: { ISOLATION_MODE: m, ISOLATION_FILES: "after-failure" } }))),
-      (async () => (idleTimeout = await run("isolation", { env: { ISOLATION_MODE: "idle", ISOLATION_IDLE_TIMEOUT: "300", ISOLATION_FILES: "idle-timeout" } })))(),
+      (async () => (idleTimeout = await run("isolation", { env: { ISOLATION_MODE: "idle", ISOLATION_IDLE_TIMEOUT: "1000", ISOLATION_FILES: "idle-timeout" } })))(),
       (async () => (idleDefault = await run("isolation", { env: { ISOLATION_MODE: "idle", ISOLATION_IDLE_TIMEOUT: "default", ISOLATION_FILES: "idle-timeout" } })))(),
-      (async () => (twoBusy = await run("isolation", { env: { ISOLATION_MODE: "idle", ISOLATION_IDLE_TIMEOUT: "300", ISOLATION_SERVICE: "1", ISOLATION_FILES: "two-busy" } })))(),
+      (async () => (twoBusy = await run("isolation", { env: { ISOLATION_MODE: "idle", ISOLATION_IDLE_TIMEOUT: "1000", ISOLATION_SERVICE: "1", ISOLATION_FILES: "two-busy" } })))(),
       (async () => (order = await Promise.all([undefined, 1, 2, 3].map((seed) =>
         run("isolation", { env: { ISOLATION_MODE: "reset", ISOLATION_FILES: "order" }, args: seed ? ["--sequence.shuffle.tests", `--sequence.seed=${seed}`] : [] })))))(),
       (async () => (orderDefault = await run("isolation", { env: { ISOLATION_MODE: "default", ISOLATION_FILES: "order" } })))(),

@@ -29,13 +29,15 @@ const workflow = (file: string) => parse(read(`.github/workflows/${file}`)) as W
 const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
 
 test("the expected workflows exist", () => {
-  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "performance.yml", "release.yml", "scorecard.yml"]);
+  expect(workflowFiles.sort()).toEqual(["ci.yml", "codeql.yml", "compatibility.yml", "performance.yml", "release.yml", "rerun-unstarted.yml", "scorecard.yml"]);
 });
 
 describe.each(workflowFiles)("%s", (file) => {
   const text = read(`.github/workflows/${file}`);
 
   test("pins every external Action to a commit SHA, with the version in a comment", () => {
+    // It has a token that writes and runs after a fork's pull request: no Action, no checkout.
+    if (file === "rerun-unstarted.yml") return expect(text).not.toMatch(/^\s*(?:-\s+)?uses:/m);
     const uses = [...text.matchAll(/^\s*(?:-\s+)?uses:\s*(.+)$/gm)].map((m) => m[1]!.trim());
     expect(uses.length).toBeGreaterThan(0);
     // Dependabot updates the SHA and the comment together only when the comment names the version.
@@ -135,6 +137,51 @@ describe("compatibility", () => {
     expect(runs(notify!)).toContain("gh issue list");
     expect(runs(notify!)).toContain("gh issue create");
     expect(notify!.steps.every((step) => !step.uses)).toBe(true);
+  });
+});
+
+test("CI runs once per change: on pull requests and on main, with a pull request's older run ended", () => {
+  const ci = workflow("ci.yml") as Workflow & { concurrency: { group: string; "cancel-in-progress": boolean } };
+  expect(ci.on).toEqual({ push: { branches: ["main"] }, pull_request: null, workflow_dispatch: null });
+  expect(ci.concurrency).toEqual({ group: "ci-${{ github.event.pull_request.number || github.run_id }}", "cancel-in-progress": true });
+});
+
+// The step's jq runs for real: whether it picks the right jobs is the point.
+describe.skipIf(process.platform === "win32" || spawnSync("jq", ["--version"]).status !== 0)("rerun-unstarted.yml", () => {
+  const rerun = (jobs: object[]) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "slicetest-rerun-"));
+    try {
+      writeFileSync(path.join(dir, "jobs.json"), JSON.stringify({ jobs }));
+      writeFileSync(path.join(dir, "gh"), `#!/bin/sh
+if [ "$2" = "--method" ]; then echo "$*"; else jq -r "$4" "$JOBS"; fi\n`, { mode: 0o755 });
+      const result = spawnSync("bash", ["-e", "-c", runs(workflow("rerun-unstarted.yml").jobs.rerun!)], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, JOBS: path.join(dir, "jobs.json"), GITHUB_REPOSITORY: "revo1290/slicetest", RUN_ID: "7" },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const passed = { id: 1, conclusion: "success", runner_id: 5, steps: [{}] };
+  const failed = { id: 2, conclusion: "failure", runner_id: 6, steps: [{}] };
+  const stopped = { id: 3, conclusion: "cancelled", runner_id: 8, steps: [{}] };
+  const unstarted = (id: number) => ({ id, conclusion: "cancelled", runner_id: 0, steps: [] });
+
+  test("starts a job that never got a runner again, one per attempt", () => {
+    expect(rerun([passed, unstarted(4), unstarted(5)])).toBe("api --method POST repos/revo1290/slicetest/actions/jobs/4/rerun");
+  });
+
+  test("leaves jobs that ran alone, whether they failed or were stopped", () => {
+    expect(rerun([passed, failed, stopped])).toBe("Every job got a runner; nothing to start again.");
+  });
+
+  test("runs only after a failed CI run, a limited number of times, with a token that can only start runs", () => {
+    const { on, jobs } = workflow("rerun-unstarted.yml");
+    expect(on).toEqual({ workflow_run: { workflows: ["CI"], types: ["completed"] } });
+    expect(jobs.rerun!.if).toBe("github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4");
+    expect(jobs.rerun!.permissions).toEqual({ actions: "write" });
   });
 });
 

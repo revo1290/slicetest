@@ -4,8 +4,11 @@ import { slicetest } from "../../../src/vitest.js";
 
 // Env, not several configs: test/integration/isolation.test.ts runs one project per mode (default restart reset idle reset+idle).
 const mode = (process.env.ISOLATION_MODE ?? "default").split("+");
-const idleTimeout = process.env.ISOLATION_IDLE_TIMEOUT ?? "3000";
+const idleTimeout = process.env.ISOLATION_IDLE_TIMEOUT ?? "15000";
 const files = (process.env.ISOLATION_FILES ?? "leak").split(",");
+
+// These two are about running into Vitest's own 5 s. The others only have to finish, on a busy runner too.
+const testTimeout = idleTimeout === "default" || files.includes("held-lock") ? 5_000 : 30_000;
 
 export default defineConfig({
   root: import.meta.dirname,
@@ -29,5 +32,5 @@ export default defineConfig({
       workers: Number(process.env.ISOLATION_WORKERS ?? 1),
     }),
   ],
-  test: { name: "isolation", include: files.map((f) => `${f}.scenario.ts`) },
+  test: { name: "isolation", include: files.map((f) => `${f}.scenario.ts`), testTimeout },
 });
