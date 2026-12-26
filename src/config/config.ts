@@ -288,7 +288,7 @@ export interface DbOptions {
   seed?: string | string[];
   /** Schemas whose tables are reset between scenarios. Default `["public"]`, or `["dbo"]` for SQL Server. */
   schemas?: string[];
-  /** Extra tables kept across resets, in addition to known migration bookkeeping tables. */
+  /** Extra tables kept across resets, in addition to known migration bookkeeping tables. On Postgres, also sequences not to set back. */
   keep?: string[];
   /**
    * Columns and tables `db.changes()`, YAML `changes` steps, `trace()` and the failure output leave out:

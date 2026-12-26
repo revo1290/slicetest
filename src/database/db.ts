@@ -189,6 +189,7 @@ export class Db {
   }
 
   static async connect(driver: Driver, url: string, opts: { schemas: string[]; keep: string[]; ignoreChanges?: string[]; epoch?: string; seedFiles?: string[] }) {
+    await driver.rememberSequences?.();
     const db = new Db(driver, url, opts);
     db.#seeds = await Promise.all((opts.seedFiles ?? []).map(async (file) => {
       const text = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
@@ -316,7 +317,7 @@ export class Db {
     // Listed again each time: a table the app or a scenario created since the last reset must be emptied too.
     this.#tables = await this.#listTables();
     const tables = this.#tables;
-    await this.#unblocked((wait) => this.#driver.truncate(tables, wait));
+    await this.#unblocked((wait) => this.#driver.truncate(tables, wait, this.opts));
     this.#factory.reset();
     this.#start = undefined;
     this.#checkpoint = undefined;

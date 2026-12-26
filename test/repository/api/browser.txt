@@ -171,7 +171,8 @@ interface Driver {
     limit?(n: number): string;
     inList(column: string, values: unknown[], params: unknown[]): string;
     listTables(schemas: string[], keep: string[]): Promise<Table[]>;
-    truncate(tables: Table[], waitMs: number): Promise<void>;
+    truncate(tables: Table[], waitMs: number, scope?: Scope): Promise<void>;
+    rememberSequences?(): Promise<void>;
     bounded<T>(waitMs: number, fn: () => Promise<T>): Promise<T>;
     insert(table: string, row: Row, ownId?: boolean): Promise<Row[]>;
     writable(table: string): Promise<WritableColumn[]>;
@@ -190,6 +191,12 @@ interface ForeignKey {
 // database/drivers/driver: Row
 interface Row {
     [column: string]: unknown;
+}
+
+// database/drivers/driver: Scope
+interface Scope {
+    schemas: string[];
+    keep: string[];
 }
 
 // database/drivers/driver: Table

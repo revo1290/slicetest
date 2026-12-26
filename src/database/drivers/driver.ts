@@ -100,9 +100,12 @@ export interface Driver {
   listTables(schemas: string[], keep: string[]): Promise<Table[]>;
   /**
    * Empty `tables` and restart their id sequences, without dropping the app's connections. Waits at most about
-   * `waitMs` for a lock another connection holds, then throws a `LockWaitError`.
+   * `waitMs` for a lock another connection holds, then throws a `LockWaitError`. On Postgres, the other sequences
+   * of `scope` are set back too.
    */
-  truncate(tables: Table[], waitMs: number): Promise<void>;
+  truncate(tables: Table[], waitMs: number, scope?: Scope): Promise<void>;
+  /** Keep what the sequences hold, the first time a database is connected to: before anything ran on it. Postgres only. */
+  rememberSequences?(): Promise<void>;
   /** Run `fn`, whose statements wait for a lock at most about `waitMs`, then fail with a `LockWaitError`. */
   bounded<T>(waitMs: number, fn: () => Promise<T>): Promise<T>;
   /**
@@ -120,6 +123,12 @@ export interface Driver {
   /** Columns, foreign keys and checks of `table`. Throws when there is no such table. */
   describe(table: string): Promise<TableShape>;
   close(): Promise<void>;
+}
+
+/** What a reset covers: `db.schemas` and `db.keep`. */
+export interface Scope {
+  schemas: string[];
+  keep: string[];
 }
 
 /** Server-level operations: the databases slicetest creates for templates and workers. */
