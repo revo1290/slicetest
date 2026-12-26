@@ -44,22 +44,26 @@ export async function pollIdle(proc: App, hook: HookOptions, where: string, dead
   const start = Date.now();
   const limit = Math.min(start + timeout, deadline ?? Infinity);
   const method = (hook.method ?? "GET").toUpperCase();
-  let last = "no answer";
+  let answered: string | undefined;
+  let unanswered: string | undefined;
   for (;;) {
     try {
       const res = await fetch(hookUrl(proc, hook), { method, redirect: "manual", signal: AbortSignal.timeout(Math.max(100, Math.min(1000, limit - Date.now()))) });
       const body = (await res.text().catch(() => "")).trim().slice(0, 200);
       if (res.ok) return;
-      last = `${res.status}${body ? ` ${body}` : ""}`;
+      answered = `last answered: ${res.status}${body ? ` ${body}` : ""}`;
+      unanswered = undefined;
     } catch (e) {
-      last = (e as Error).message;
+      unanswered = `got no answer: ${(e as Error).message}`;
     }
     if (Date.now() >= limit) break;
     await sleep(50);
   }
+  // Not the last look alone: the limit cuts it short on a busy machine, and "aborted" hid the 503 that says why.
+  const last = answered && unanswered ? `${answered}; the latest request ${unanswered}` : (answered ?? unanswered);
   const cut = limit < start + timeout ? `; the test's own timeout left no more (raise it, or lower ${where}.timeout)` : "";
   throw new Error(
-    `slicetest: ${where}: the ${proc.label} still had background work after ${Date.now() - start}ms (${method} ${hook.path} last answered: ${last})${cut}. ` +
+    `slicetest: ${where}: the ${proc.label} still had background work after ${Date.now() - start}ms (${method} ${hook.path} ${last})${cut}. ` +
       `Left running, it would write into a later scenario, so the ${proc.label} is restarted before the next one. Finish the work before the scenario ends, wait for it in the scenario, or raise the timeout.`,
   );
 }

@@ -214,6 +214,43 @@ describe.skipIf(noServer)("SQL Server", () => {
     await db.reset();
   });
 
+  // msdb keeps backup_finish_date in whole seconds and create_date in milliseconds: compared as they are, a backup taken
+  // in the second its template was created looked older, and was written again while another worker restored from it.
+  test("a template is backed up once, also when its copies are made in the second it was created", async () => {
+    const backups = (template: string) => driver.query("SELECT backup_set_id FROM msdb.dbo.backupset WHERE database_name = @p1", [template]);
+    for (const round of [1, 2, 3]) {
+      const template = `${name}_once${round}`;
+      await admin.create(template);
+      await admin.clone(template, `${name}_once${round}_w1`);
+      await admin.clone(template, `${name}_once${round}_w2`);
+      expect(await backups(template), `round ${round}`).toHaveLength(1);
+      await admin.drop(template);
+      // A template made again under that name must not be copied from the old backup.
+      expect(await backups(template), `round ${round}`).toHaveLength(0);
+      for (const w of [1, 2]) await admin.drop(`${template}_w${w}`);
+    }
+  });
+
+  test("workers that copy the template at the same time all get their database", async () => {
+    const template = `${name}_race`;
+    await admin.create(template);
+    const admins = await Promise.all([1, 2, 3, 4].map(() => mssqlEngine.admin(given ?? server!.url)));
+    try {
+      await Promise.all(admins.map((a, i) => a.clone(template, `${template}_w${i}`)));
+      expect(await admin.databases(`${template}_w`)).toHaveLength(4);
+    } finally {
+      await Promise.all(admins.map((a) => a.close()));
+      for (const d of await admin.databases(template)) await admin.drop(d);
+    }
+  });
+
+  test("an error that ends in \"see previous errors\" includes them", async () => {
+    // A name used twice: SQL Server sends 2714 (which name), then 1750, and the mssql package throws only the last.
+    const failure = driver.exec("CREATE TABLE twice (id INT, CONSTRAINT x_y CHECK (id > 0))");
+    await expect(failure).rejects.toThrow(/See previous errors/);
+    await expect(failure).rejects.toThrow(/already an object named 'x_y'/);
+  });
+
   test("a copy of a template has its tables and rows; dropping it removes the copy and the template's backup", async () => {
     const template = `${name}_tpl`;
     await admin.create(template);

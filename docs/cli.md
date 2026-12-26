@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [README](../README.md)
 
-`npx slicetest` runs YAML scenarios without a Vitest config, and its subcommands help write and debug them: `--watch` and `--failed`, `--mutate` to check the scenarios themselves, `gen` from an OpenAPI spec, `record` by using the app, `session` to try a change against the running app, and `doctor` to check a machine before a run. `init` is covered in [Getting started](getting-started.md), `import` in [Stubs, contracts and protocols](stubs-and-contracts.md#from-a-har-file-npx-slicetest-import) and `mcp` in [Using a coding agent](coding-agents.md).
+`npx slicetest` runs YAML scenarios without a Vitest config, and its subcommands help write and debug them: `--watch` and `--failed`, `--mutate` to check the scenarios themselves, `gen` from an OpenAPI spec, `record` by using the app, `session` to try a change against the running app, reports for [GitHub Actions](#on-github-actions), [GitLab](#on-gitlab-ci) and [Azure Pipelines](#on-azure-pipelines), and `doctor` to check a machine before a run. `init` is covered in [Getting started](getting-started.md), `import` in [Stubs, contracts and protocols](stubs-and-contracts.md#from-a-har-file-npx-slicetest-import) and `mcp` in [Using a coding agent](coding-agents.md).
 
 ## Without any JavaScript: `npx slicetest`
 
@@ -27,6 +27,7 @@ npx slicetest --failed        # only the scenarios that failed the last time the
 npx slicetest list --tag smoke # what would run: file, line, tags, steps (--json for tools: schema/list-output.schema.json)
 npx slicetest -u              # rewrite `snapshot: true` snapshots that no longer match
 npx slicetest --reporter junit --output-file reports/slicetest.xml   # GitLab, Jenkins, CircleCI test reports
+npx slicetest --code-quality gl-code-quality-report.json   # the failures on their lines in a GitLab merge request (below)
 npx slicetest --shard 2/4     # the second of four parts, for parallel CI jobs
 npx slicetest --shuffle       # scenarios in a random order (the seed is printed): a scenario that only passes after another one leans on state the reset doesn't clear
 npx slicetest --shuffle --seed 1791208846  # that order again
@@ -193,6 +194,50 @@ One session runs per project; its address is in `node_modules/.cache/slicetest/s
 ## On GitHub Actions
 
 Nothing to configure. When `GITHUB_ACTIONS` is set, a failing YAML step is annotated on its own line of the `.scenario.yaml` file in the pull request (Vitest already does this for TypeScript tests), and the job summary gets a table of the failed steps and the OpenAPI coverage table, with ✅ / ❌ per documented response. A coverage below `minCoverage` is annotated on the spec file.
+
+## On GitLab CI
+
+Two reports show failures in the merge request. JUnit lists the failed scenarios, with their file. `--code-quality <file>` (`SLICETEST_CODE_QUALITY` with Vitest) writes a [Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/) that puts each failure on its line: the failed step of a YAML scenario, the failed assertion of a TypeScript one. A run without failures writes an empty list.
+
+```yaml
+# .gitlab-ci.yml
+slicetest:
+  image: node:24
+  services: ["postgres:18"]
+  variables:
+    POSTGRES_PASSWORD: test
+    SLICETEST_DATABASE_URL: postgres://postgres:test@postgres:5432/postgres
+  script:
+    - npm ci
+    - npx slicetest --reporter default --reporter junit --output-file slicetest.xml --code-quality gl-code-quality-report.json
+  artifacts:
+    when: always
+    reports:
+      junit: slicetest.xml
+      codequality: gl-code-quality-report.json
+```
+
+GitLab compares the Code Quality report with the target branch's, so run the job there too. Paths in it start at `CI_PROJECT_DIR`.
+
+## On Azure Pipelines
+
+Nothing to configure. When `TF_BUILD` is set, each failed scenario is logged as an issue with its file and line, YAML and TypeScript, and the run's summary page gets a table of them and the OpenAPI coverage. A coverage below `minCoverage` is logged on the spec file. For the Tests tab, publish the JUnit file:
+
+```yaml
+# azure-pipelines.yml
+steps:
+  - script: npm ci
+  - script: npx slicetest --reporter default --reporter junit --output-file slicetest.xml
+  - task: PublishTestResults@2
+    condition: succeededOrFailed()
+    inputs: { testResultsFormat: JUnit, testResultsFiles: slicetest.xml }
+```
+
+## On Jenkins and other CI systems
+
+`--reporter junit --output-file slicetest.xml` is what they read (`junit 'slicetest.xml'` in a Jenkinsfile, `store_test_results` on CircleCI). A failed YAML step's file and line are at the start of its message.
+
+This repository's CI runs on GitHub Actions. The output for the others is tested against their documented formats, not on their servers.
 
 ## Checking the setup: `npx slicetest doctor`
 

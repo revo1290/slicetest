@@ -50,6 +50,18 @@ function normalize(recordset: sql.IRecordSet<Row> | undefined): Row[] {
   });
 }
 
+/** The mssql package throws a statement's last error ("See previous errors.") and leaves the reason in `precedingErrors`. */
+async function withReasons<T>(result: Promise<T>): Promise<T> {
+  try {
+    return await result;
+  } catch (e) {
+    const { precedingErrors = [] } = e as { precedingErrors?: Error[] };
+    const reasons = new Set(precedingErrors.map((p) => p.message).filter((m) => m && !(e as Error).message.includes(m)));
+    for (const reason of reasons) (e as Error).message += `\n  ${reason}`;
+    throw e;
+  }
+}
+
 /** Bind `params` as @p1, @p2, …; integers past 32 bits as BIGINT, dates as DATETIME2, objects as JSON. */
 function bind(request: sql.Request, params: unknown[]) {
   params.forEach((v, i) => {
@@ -92,7 +104,7 @@ export class MssqlDriver implements Driver {
   }
 
   async query<T extends Row = Row>(text: string, params: unknown[] = []): Promise<T[]> {
-    const result = await bind(this.pool.request(), params).query(text);
+    const result = await withReasons(bind(this.pool.request(), params).query(text));
     return normalize(result.recordset) as T[];
   }
 
@@ -108,7 +120,7 @@ export class MssqlDriver implements Driver {
       await tx.request().batch("SET SHOWPLAN_XML ON");
       let plan: sql.IResult<Row>;
       try {
-        plan = await tx.request().batch(text);
+        plan = await withReasons(tx.request().batch(text));
       } finally {
         await tx.request().batch("SET SHOWPLAN_XML OFF");
       }
@@ -119,7 +131,7 @@ export class MssqlDriver implements Driver {
       if (kinds.length !== 1 || !(kinds[0] === "SELECT" || kinds[0] === "SELECT WITHOUT QUERY")) {
         throw new Error(`slicetest: only one statement that reads runs here; SQL Server plans this as ${kinds.join(", ") || "nothing it can run"}`);
       }
-      const result = await tx.request().query(text);
+      const result = await withReasons(tx.request().query(text));
       return normalize(result.recordset) as T[];
     } finally {
       await tx.rollback().catch(() => {});
@@ -128,13 +140,13 @@ export class MssqlDriver implements Driver {
 
   async queryAll(sqls: string[]): Promise<Row[][]> {
     if (sqls.length === 0) return [];
-    const result = await this.pool.request().query(sqls.join(";\n"));
+    const result = await withReasons(this.pool.request().query(sqls.join(";\n")));
     const sets = result.recordsets as sql.IRecordSet<Row>[];
     return sqls.map((_, i) => normalize(sets[i]));
   }
 
   async exec(script: string) {
-    for (const batch of batches(script)) await this.pool.request().batch(batch);
+    for (const batch of batches(script)) await withReasons(this.pool.request().batch(batch));
   }
 
   ident(name: string) {
@@ -281,7 +293,7 @@ export class MssqlDriver implements Driver {
       ...[...dirty].filter((t) => reseed.has(t)).map((t) => `DBCC CHECKIDENT ('${t.replace(/'/g, "''")}', RESEED, ${reseed.get(t)}) WITH NO_INFOMSGS`),
     ];
     try {
-      await this.pool.request().batch(`SET XACT_ABORT ON; BEGIN TRANSACTION; ${statements.join("; ")}; COMMIT`);
+      await withReasons(this.pool.request().batch(`SET XACT_ABORT ON; BEGIN TRANSACTION; ${statements.join("; ")}; COMMIT`));
     } finally {
       // The pool's one connection also runs the test's own queries, which expect a statement error to end only that statement.
       await this.pool.request().batch("SET XACT_ABORT OFF");
@@ -307,9 +319,9 @@ export class MssqlDriver implements Driver {
     const values = (output: string) =>
       cols.length === 0 ? `INSERT INTO ${target}${output} DEFAULT VALUES` : `INSERT INTO ${target} (${cols.map((c) => this.column(c)).join(", ")})${output} VALUES (${cols.map((_, i) => `@p${i + 1}`).join(", ")})`;
     const run = async (text: string) => {
-      if (!explicit) return bind(this.pool.request(), Object.values(row)).query(text);
+      if (!explicit) return withReasons(bind(this.pool.request(), Object.values(row)).query(text));
       try {
-        return await bind(this.pool.request(), Object.values(row)).query(`SET IDENTITY_INSERT ${target} ON; ${text}; SET IDENTITY_INSERT ${target} OFF`);
+        return await withReasons(bind(this.pool.request(), Object.values(row)).query(`SET IDENTITY_INSERT ${target} ON; ${text}; SET IDENTITY_INSERT ${target} OFF`));
       } catch (e) {
         // Left on after an error, it would refuse the next explicit id in any other table of this session.
         await this.pool.request().batch(`SET IDENTITY_INSERT ${target} OFF`).catch(() => {});
@@ -428,7 +440,7 @@ class MssqlAdmin implements Admin {
   ) {}
 
   async #query(text: string, params: unknown[] = []) {
-    return normalize((await bind(this.pool.request(), params).query(text)).recordset);
+    return normalize((await withReasons(bind(this.pool.request(), params).query(text))).recordset);
   }
 
   async databases(prefix: string) {
@@ -436,7 +448,7 @@ class MssqlAdmin implements Admin {
   }
 
   async create(name: string) {
-    await this.pool.request().batch(`CREATE DATABASE ${quote(name)}`);
+    await withReasons(this.pool.request().batch(`CREATE DATABASE ${quote(name)}`));
   }
 
   async #paths() {
@@ -454,20 +466,21 @@ class MssqlAdmin implements Admin {
     const paths = await this.#paths();
     const file = serverPath(paths.backup, `${template}.bak`);
     await this.withLock(`slicetest_backup_${template}`, async () => {
-      // A backup taken after the template was created is of the migrated template: it isn't written again.
+      // Not finish date >= create_date alone: msdb cuts its dates to the second, so a backup from the template's first
+      // second looked older and was written again, which fails while another worker restores from the file.
       const [done] = await this.#query(
         `SELECT TOP 1 1 AS x FROM msdb.dbo.backupset b JOIN msdb.dbo.backupmediafamily m ON m.media_set_id = b.media_set_id
-          WHERE b.database_name = @p1 AND m.physical_device_name = @p2 AND b.backup_finish_date >= (SELECT create_date FROM sys.databases WHERE name = @p1)`,
+          WHERE b.database_name = @p1 AND m.physical_device_name = @p2 AND b.backup_finish_date >= (SELECT DATEADD(ms, -DATEPART(ms, create_date), create_date) FROM sys.databases WHERE name = @p1)`,
         [template, file],
       );
-      if (!done) await this.pool.request().batch(`BACKUP DATABASE ${quote(template)} TO DISK = ${literal(file)} WITH INIT, COPY_ONLY`);
+      if (!done) await withReasons(this.pool.request().batch(`BACKUP DATABASE ${quote(template)} TO DISK = ${literal(file)} WITH INIT, COPY_ONLY`));
     });
     const files = await this.#query(`RESTORE FILELISTONLY FROM DISK = ${literal(file)}`);
     const moves = files.map((f, i) => {
       const log = f.Type === "L";
       return `MOVE ${literal(String(f.LogicalName))} TO ${literal(serverPath(log ? paths.log : paths.data, `${name}_${i}.${log ? "ldf" : i === 0 ? "mdf" : "ndf"}`))}`;
     });
-    await this.pool.request().batch(`RESTORE DATABASE ${quote(name)} FROM DISK = ${literal(file)} WITH ${moves.join(", ")}, RECOVERY`);
+    await withReasons(this.pool.request().batch(`RESTORE DATABASE ${quote(name)} FROM DISK = ${literal(file)} WITH ${moves.join(", ")}, RECOVERY`));
   }
 
   /** DROP DATABASE refuses a database in use: everyone using it is disconnected first. A template's backup goes too. */
@@ -482,6 +495,8 @@ class MssqlAdmin implements Admin {
     );
     // sys.xp_delete_files is SQL Server 2019+; on an older server the file stays.
     for (const b of backups) await this.pool.request().batch(`EXEC master.sys.xp_delete_files ${literal(String(b.file))}`).catch(() => {});
+    // Its history too: a template made again within the second would be taken for the one backed up.
+    if (backups.length) await bind(this.pool.request(), [name]).query("EXEC msdb.dbo.sp_delete_database_backuphistory @database_name = @p1").catch(() => {});
   }
 
   async withLock<T>(key: string, fn: () => Promise<T>) {

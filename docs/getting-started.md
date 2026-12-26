@@ -128,7 +128,7 @@ jobs:
       - run: npx slicetest
 ```
 
-Add the steps your app needs to start (a Python venv, `bundle install`, a JDK) before `npx slicetest`. Other CI systems read `--reporter junit --output-file reports/slicetest.xml`.
+Add the steps your app needs to start (a Python venv, `bundle install`, a JDK) before `npx slicetest`. For [GitLab CI](cli.md#on-gitlab-ci), [Azure Pipelines](cli.md#on-azure-pipelines) and [others](cli.md#on-jenkins-and-other-ci-systems), see the command line page.
 
 ## Next steps
 
