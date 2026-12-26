@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { azureIssue, codeQuality, type RunFailure } from "../../src/reporting/ci.js";
+import { azureIssue, codeQuality, failureSummary, scenarioSummary, type RunFailure } from "../../src/reporting/ci.js";
 import { runFailingFixture, runFixture } from "../support/run-fixture.js";
 import { repoRoot } from "../support/paths.js";
 
@@ -73,6 +73,13 @@ describe("the Code Quality report", () => {
     expect(text).toContain("[redacted]");
     expect(text).not.toContain("S3CRET");
   }, 120_000);
+});
+
+test("a backslash before a pipe doesn't end a summary's table cell", () => {
+  const failure = { file: "/repo/a.scenario.yaml", line: 1, scenario: "a\\|b", message: "C:\\x" };
+  const env = { GITHUB_WORKSPACE: "/repo" };
+  expect(scenarioSummary([failure], env)).toContain("| a\\\\\\|b | C:\\\\x |");
+  expect(failureSummary([{ ...failure, step: "s" }], env)).toContain("| a\\\\\\|b | s | C:\\\\x |");
 });
 
 describe("on Azure Pipelines", () => {

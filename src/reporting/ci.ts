@@ -122,7 +122,7 @@ export function failureAnnotations(failures: YamlFailure[], env = process.env) {
   return failures.map((f) => annotation("error", f.message, { file: repoPath(f.file, env), line: f.line, title: `${f.scenario}: ${f.step}` }));
 }
 
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+const cell = (s: string) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
 
 export function failureSummary(failures: YamlFailure[], env = process.env) {
   if (failures.length === 0) return "";
