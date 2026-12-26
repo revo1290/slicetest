@@ -101,6 +101,18 @@ function compare(op: string, arg: unknown, holds: (c: number) => boolean) {
   });
 }
 
+/** Rewound where it is made: `$oneOf`, `$not` and Vitest's `toEqual` call it without passing through `match.ts`. */
+function stringMatching(re: RegExp) {
+  const m = expect.stringMatching(re) as unknown as { sample: RegExp; asymmetricMatch(value: unknown): boolean };
+  const match = m.asymmetricMatch;
+  // With `g` or `y` its one RegExp resumes after the last match: every other call missed.
+  m.asymmetricMatch = (value) => {
+    m.sample.lastIndex = 0;
+    return match.call(m, value);
+  };
+  return m;
+}
+
 function equalsMatcher(expected: unknown, actual: unknown) {
   return isAsymmetric(expected) ? (expected as { asymmetricMatch(v: unknown): boolean }).asymmetricMatch(actual) : subsetEquals(expected, actual);
 }
@@ -132,7 +144,7 @@ function single(key: string, arg: unknown, options?: unknown): unknown {
       if (typeof arg === "string" && arg in TYPES) return TYPES[arg];
       throw new Error(`$type must be one of ${Object.keys(TYPES).join(", ")}, integer, null`);
     case "$regex":
-      return expect.stringMatching(regexOf(arg, options));
+      return stringMatching(regexOf(arg, options));
     case "$contains":
       return matcher(`$contains ${JSON.stringify(arg)}`, (v) =>
         typeof v === "string" ? v.includes(String(arg)) : Array.isArray(v) ? v.some((item) => equalsMatcher(toMatchers(arg), item)) : false,
